@@ -11,6 +11,7 @@ from PIL import Image
 
 from markushreco.vision.models.common import BaseDetectionModel, ModelConfig
 from markushreco.vision.models.registry import register_detection_model
+from markushreco.core.utils.onnx_gpu import enable_mineru_onnx_cuda
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,8 @@ class TextDetectionModel(BaseDetectionModel):
     @classmethod
     def load_model(cls, config: ModelConfig) -> "TextDetectionModel":
         instance = cls(config)
+        # ONNX GPU 引导: 必须在 import mineru / 创建 ORT 会话之前完成 CUDA 库预加载
+        enable_mineru_onnx_cuda()
         from mineru.model.ocr.pp_ocr_v6_onnx import TextDetectorONNX
 
         resolved_file = _resolve_text_det_model_dir(config.model_path)

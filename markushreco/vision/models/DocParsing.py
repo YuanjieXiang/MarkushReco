@@ -23,6 +23,7 @@ from .registry import (
     register_doc_parsing_model,
     register_text_recognition_model,
 )
+from markushreco.core.utils.onnx_gpu import enable_mineru_onnx_cuda
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,8 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
     @classmethod
     def load_model(cls, config: ModelConfig) -> "OnnxTextRecEngine":
         instance = cls(config)
+        # ONNX GPU 引导: 必须在 import mineru / 创建 ORT 会话之前完成 CUDA 库预加载
+        enable_mineru_onnx_cuda()
         from mineru.model.ocr.pp_ocr_v6_onnx import TextRecognizerONNX
 
         onnx_path, yml_path = _resolve_onnx_rec_paths(config.model_path)
@@ -226,26 +229,11 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
         except Exception:
             pass
 
-        # 启用 MinerU 全面 GPU 加速 (通过 onnxruntime-gpu 与 CUDAExecutionProvider)
+        # 启用 MinerU 全面 GPU 加速 (onnxruntime-gpu CUDAExecutionProvider + nvidia pip 库预加载)
         try:
-            import torch
-            import onnxruntime as ort
-            if torch.cuda.is_available() and "CUDAExecutionProvider" in ort.get_available_providers():
-                os.environ["MINERU_TABLE_DEVICE"] = "cuda"
+            if enable_mineru_onnx_cuda():
+                import onnxruntime as ort
                 import mineru.model.runtime.onnx as rto
-                cuda_provider = (
-                    "CUDAExecutionProvider",
-                    {
-                        "device_id": 0,
-                        "cudnn_conv_algo_search": "HEURISTIC",
-                        "do_copy_in_default_stream": True,
-                        "arena_extend_strategy": "kSameAsRequested",
-                    },
-                )
-                rto.ort_providers = lambda device=None: [
-                    cuda_provider,
-                    ("CPUExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}),
-                ]
                 orig_table_session = rto.table_ort_session
                 from markushreco.core.utils.system_limits import get_safe_thread_quota
                 num_safe_threads = get_safe_thread_quota()
@@ -261,6 +249,8 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
 
                 rto.table_ort_session = _clean_table_ort_session
                 logger.info("MinerUDocParsingEngine: ONNX CUDAExecutionProvider enabled successfully on GPU.")
+            else:
+                logger.warning("MinerUDocParsingEngine: ONNX CUDA unavailable, using CPU.")
 
         except Exception as e_gpu:
             logger.warning("MinerUDocParsingEngine: Failed to activate ONNX GPU providers (%s), using CPU.", e_gpu)
