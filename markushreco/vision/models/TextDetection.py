@@ -1,0 +1,128 @@
+"""PP-OCR document text detection (PP-OCRv5_server_det) — estimates page font height."""
+
+import logging
+import os
+from pathlib import Path
+from typing import Dict, Any, List, Union, Optional
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from markushreco.vision.models.common import BaseDetectionModel, ModelConfig
+from markushreco.vision.models.registry import register_detection_model
+
+log = logging.getLogger(__name__)
+
+
+def _resolve_text_det_model_dir(model_path: Optional[str] = None) -> Optional[str]:
+    """跨平台自动发现与解析 PP-OCR 检测模型权重目录。"""
+    candidates = []
+    if model_path:
+        candidates.append(Path(model_path))
+    env_det = os.environ.get("PPOCR_DET_PATH")
+    if env_det:
+        candidates.append(Path(env_det))
+
+    for p in candidates:
+        if p.is_file() and p.exists():
+            return str(p)
+        if p.is_dir() and (p / "ch_PP-OCRv6_tiny_det_infer.onnx").exists():
+            return str(p / "ch_PP-OCRv6_tiny_det_infer.onnx")
+
+    mineru_base = os.environ.get("MINERU_MODEL_DIR")
+    if mineru_base:
+        p = Path(mineru_base) / "OCR" / "paddleocr" / "ch_PP-OCRv6_tiny_det_infer.onnx"
+        if p.exists():
+            return str(p)
+
+    default_onnx = Path.home() / ".mineru" / "models" / "MinerU-4_models_onnx" / "OCR" / "paddleocr" / "ch_PP-OCRv6_tiny_det_infer.onnx"
+    if default_onnx.exists():
+        return str(default_onnx)
+    return None
+
+
+@register_detection_model("paddle_text_det", "doc_text_det", "pp_ocr_det", "onnx_text_det")
+class TextDetectionModel(BaseDetectionModel):
+    """纯 ONNX 文档文本框检测器 (基于 PP-OCRv6 Tiny Det ONNX)。
+
+    无需 Paddle 依赖，高速检测页面行文本区域，提供几何外接矩形与页面字符基准高度。
+    """
+
+    def __init__(self, config: ModelConfig):
+        super().__init__(config)
+        self.model = None
+
+    @classmethod
+    def load_model(cls, config: ModelConfig) -> "TextDetectionModel":
+        instance = cls(config)
+        from mineru.model.ocr.pp_ocr_v6_onnx import TextDetectorONNX
+
+        resolved_file = _resolve_text_det_model_dir(config.model_path)
+        if not resolved_file:
+            raise FileNotFoundError("未找到 PP-OCR 检测 ONNX 模型文件。")
+
+        device = config.device or "cuda"
+        det_device = "cuda" if device.startswith("cuda") or device.startswith("gpu") else "cpu"
+
+        instance.model = TextDetectorONNX(model_path=resolved_file, device=det_device)
+        instance.is_ready = True
+        log.info("TextDetectionModel loaded (model_file=%s, device=%s)", resolved_file, det_device)
+        return instance
+
+    def predict(
+        self,
+        images: List[Union[Image.Image, np.ndarray]],
+        return_polygons: bool = False,
+        **kwargs
+    ) -> List[List[Dict[str, Any]]]:
+        super().predict(images)
+        np_imgs = []
+        for img in images:
+            if isinstance(img, Image.Image):
+                mat = cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2BGR)
+            elif isinstance(img, np.ndarray):
+                mat = img
+            else:
+                mat = np.array(img)
+            np_imgs.append(mat)
+
+        batch_out = self.model.batch_predict(np_imgs)
+        results = []
+        for (boxes_array, elapsed) in batch_out:
+            boxes = []
+            if boxes_array is not None and len(boxes_array) > 0:
+                polys = np.asarray(boxes_array)
+                for p in polys:
+                    if p.shape[0] >= 4:
+                        xs, ys = p[:, 0], p[:, 1]
+                        xmin, ymin = float(xs.min()), float(ys.min())
+                        xmax, ymax = float(xs.max()), float(ys.max())
+                        if xmax <= xmin or ymax <= ymin:
+                            continue
+                        item = {"bbox": [xmin, ymin, xmax, ymax]}
+                        if return_polygons:
+                            item["polygon"] = p.tolist()
+                        boxes.append(item)
+            results.append(boxes)
+        return results
+
+    @staticmethod
+    def visualize(image: Union[Image.Image, np.ndarray], prediction: Any, **kwargs) -> np.ndarray:
+        if isinstance(image, Image.Image):
+            img = np.array(image.convert("RGB"))
+        else:
+            img = image.copy()
+
+        # 支持列表或字典格式输入
+        items = prediction if isinstance(prediction, list) else prediction.get("boxes", [])
+        for item in items:
+            polygon = item.get("polygon")
+            bbox = item.get("bbox")
+            if polygon and len(polygon) >= 3:
+                pts = np.asarray(polygon, dtype=np.int32).reshape((-1, 1, 2))
+                cv2.polylines(img, [pts], isClosed=True, color=(255, 0, 0), thickness=1)
+            elif bbox:
+                xmin, ymin, xmax, ymax = (int(v) for v in bbox)
+                cv2.rectangle(img, (xmin, ymin), (xmax, ymax), (255, 0, 0), 1)
+        return img

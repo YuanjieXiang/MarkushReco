@@ -1,0 +1,58 @@
+# ==========================================================
+# MarkushReco Models Configuration
+# 仅保留基础、部署级与通用环境设置，算法内部默认超参下沉至具体类实现中
+# ==========================================================
+
+# 1. 分子文本与括号定向检测模型: BracketText-OBB (Unified YOLO-OBB v2)
+# bracket_det (括号与下标) / attach_det (连接点) / text_det (取代基文本) 三任务共享单一模型
+unified_obb_det:
+  model_path: "${YOLO_OBB_PATH:experiments/ckpts/yolo_obb_v2.pt}"
+  device: "cuda"
+  use_fp16: false
+
+# 2. 马库什专用拓扑结构识别模型: MolScribe-Markush (微调 MolScribe V3 生产基准)
+mol_rec:
+  model_path: "${MOLSCRIBE_CKPT_PATH:experiments/ckpts/swin_base_transformer_best_v3.pth}"
+  model_name: "molscribe"
+  device: "cuda"
+  use_fp16: false
+
+# 3. 文本 OCR 识别 (专用高精度轻量切片模型，提取括号下标及变位基团修补)
+# 采用纯 ONNX Runtime PP-OCRv6，提供 5-6 倍高吞吐并消除 Paddle 依赖
+text_rec:
+  model_path: "${PPOCR_REC_PATH:}"
+  device: "cuda"
+  model_name: "onnx_rec"
+
+# 4. 文档级版面分析与结构解析 (DocStage / CompoundStage)
+# 基于 MinerU 4.0 (支持 basic: 纯ONNX小模型, auto: 自动判断+VLM兜底, standard: 1.2B多模态大模型)
+doc_parsing:
+  model_path: "${MINERU_PATH:}"
+  device: "cuda"
+  model_name: "mineru"
+  extra_params:
+    tier: "basic"  # 可选: "basic" (极速纯ONNX), "auto" (自适应判断+VLM兜底), "standard" (VLM大模型)
+    clean_latex: true
+
+# 4.5 页面文本行检测 (PP-OCRv6 Tiny Det ONNX)
+doc_text_det:
+  model_path: "${PPOCR_DET_PATH:}"
+  device: "cuda"
+  model_name: "onnx_text_det"
+
+# 5. LLM 大模型解析 (大文本与化合物信息抽取)
+# 密钥统一从环境变量或 .env 读取，禁止在配置文件中硬编码
+llm:
+  provider: "gemini"               # 可选: gemini, deepseek, openai
+  model: "gemini-3.5-flash-lite"   # 推荐极速轻量模型: gemini-3.5-flash-lite (或 deepseek-chat)
+  api_key_env: "GEMINI_API_KEY"    # 环境变量名，密钥请存放于项目根目录 .env
+  prompt_template: "llm/prompts/compound_extraction.txt"
+  extra_params:
+    temperature: 0.0
+    timeout: 30.0
+
+# 6. 页面级分子提取与检测 (UniParser/MolDetv2 YOLO11n, 支持超高速 GPU 批处理)
+mol_extract:
+  model_path: "${MOLDET_CKPT_PATH:experiments/ckpts/moldet_v2_yolo11n_640_general.pt}"
+  device: "cuda"
+  model_name: "moldetv2"

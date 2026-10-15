@@ -1,0 +1,70 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ===== IDE & Agent Configs =====
+.idea/
+.vscode/
+.agents/
+skills-lock.json
+
+# ===== 私有开发规范、部署脚本、内部文档、测试与脚本（禁止开源）=====
+AGENT*.md
+deploy/
+docs/
+scripts/
+tests/
+**/tests/
+pytest.ini
+
+# ===== 环境 / 密钥 =====
+.env
+*.env
+
+# ===== 日志 =====
+*.log
+
+# ===== 大数据 / 产物（可重新生成或下载，不入库）=====
+data/
+experiments/
+
+# ===== 数据库与运行时缓存 =====
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+cache/
+**/cache/
+
+# ===== 外部大型数据集/基准库 =====
+external/MolRecBench-Wild/
+
+# ===== 模型权重 =====
+*.pt
+*.pth
+*.onnx
+*.ckpt
+
+# ===== 压缩包 / 临时文件 / 归档 =====
+*.zip
+*.7z
+*.tar*
+tmp.py
+user_req*.txt
+_backup/
+_archive/
+scripts/_archive/
+work/
+scratch/
+Microsoft/
+
+# ===== 测试截图与导出临时文件 =====
+tools/pipeline_annotator/tests/e2e_screenshots/
+tools/pipeline_annotator/tests/*_report.json
+tools/pipeline_annotator/tests/test_report.json
+tools/exports/

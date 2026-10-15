@@ -1,0 +1,50 @@
+# ==========================================================
+# MarkushReco Dependencies
+# ==========================================================
+
+# 深度学习底座 (建议根据本地 CUDA 版本安装对应 PyTorch)
+torch>=2.0.0
+torchvision>=0.15.0
+
+# 计算机视觉与 OBB 几何检测
+ultralytics>=8.0.0
+opencv-python>=4.8.0
+pillow>=9.5.0
+scikit-image>=0.20.0
+matplotlib>=3.7.0
+shapely>=2.0.0
+
+# 化学信息学与分子拓扑处理
+rdkit>=2023.03.1
+networkx>=3.0
+JPype1>=1.5.0
+
+# 文档解析与文本 OCR 识别 (MinerU 4.0 纯 ONNX 引擎)
+mineru>=4.0.10
+onnxruntime>=1.18.0
+pymupdf>=1.23.0
+
+# 分子识别模型 (MolScribe-Markush 底座依赖)
+timm==0.4.12
+OpenNMT-py>=2.2.0
+albumentations==1.1.0
+SmilesPE>=0.0.3
+
+# 配置校验、Web 服务与数据模型
+pydantic>=2.0.0
+fastapi>=0.100.0
+uvicorn>=0.20.0
+python-dotenv>=1.0.0
+
+# 科学计算、数据处理与基础工具
+numpy>=1.23.0
+scipy>=1.10.0
+pandas>=2.0.0
+scikit-learn>=1.2.0
+pyyaml>=6.0
+tqdm>=4.65.0
+requests>=2.28.0
+
+# 测试与代码质量
+pytest>=7.0.0
+

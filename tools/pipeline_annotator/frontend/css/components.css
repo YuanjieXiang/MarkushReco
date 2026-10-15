@@ -1,0 +1,330 @@
+/* ==========================================================================
+   MarkushReco IDE Unified Workbench & Smart Inspector Components
+   ========================================================================== */
+
+/* Draggable Split Sash between Canvas Viewport and Right Inspector */
+.ide-split-sash {
+  width: 5px;
+  min-width: 5px;
+  background-color: var(--border-color, #313848);
+  cursor: col-resize;
+  position: relative;
+  z-index: 35;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+  user-select: none;
+}
+
+.ide-split-sash::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 1px;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 32px;
+  border-radius: 2px;
+  background-color: rgba(148, 163, 184, 0.45);
+  transition: background-color 0.15s ease;
+}
+
+.ide-split-sash:hover,
+.ide-split-sash.dragging {
+  background-color: var(--accent-cyan, #38bdf8);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+}
+
+.ide-split-sash:hover::after,
+.ide-split-sash.dragging::after {
+  background-color: #ffffff;
+}
+
+/* Pulsing Amber Dirty Boxes Warning Badge */
+.dirty-warning-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--accent-amber, #f59e0b);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dirty-warning-badge:hover {
+  background: rgba(245, 158, 11, 0.26);
+}
+
+body.theme-light .dirty-warning-badge {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+/* Toolbar Lock & Marquee Active States */
+.btn-lock-toggle.active {
+  background-color: var(--accent-blue) !important;
+  border-color: var(--accent-blue) !important;
+  color: #ffffff !important;
+}
+
+.btn-marquee-toggle.active {
+  background-color: var(--accent-blue) !important;
+  border-color: var(--accent-blue) !important;
+  color: #ffffff !important;
+}
+
+/* State A: Dirty Warning Banner at Top of Inspector */
+.inspector-dirty-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--text-main);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.inspector-dirty-banner-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.btn-dirty-rerecognize {
+  background: var(--accent-blue);
+  color: #ffffff;
+  border: none;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.btn-dirty-rerecognize:hover {
+  background: var(--accent-blue-hover);
+}
+
+/* State B: Multi-Selection Batch Inspector Card */
+.batch-select-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.batch-cat-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.batch-cat-pill {
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+}
+
+.batch-cat-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+/* State C: Single Molecule Quick Inspector & Atom Table */
+.mol-quick-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cxsmiles-readonly-box {
+  width: 100%;
+  min-height: 54px;
+  max-height: 92px;
+  padding: 7px 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-main);
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.quick-atom-table-wrap {
+  max-height: 210px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-dark);
+}
+
+.quick-atom-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.quick-atom-table th,
+.quick-atom-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+  color: var(--text-main);
+}
+
+.quick-atom-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-weight: 700;
+  z-index: 1;
+}
+
+.quick-atom-input {
+  width: 100%;
+  padding: 2px 6px;
+  font-size: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-main);
+  box-sizing: border-box;
+}
+
+.quick-atom-input:focus {
+  border-color: var(--accent-blue);
+  outline: none;
+}
+
+.btn-topology-jump {
+  background: var(--accent-blue) !important;
+  border: 1px solid var(--accent-blue) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 12px !important;
+  padding: 7px 12px !important;
+}
+
+.btn-topology-jump:hover {
+  background: var(--accent-blue-hover) !important;
+}
+
+.btn-pip-workbench {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  margin-left: auto;
+  margin-right: 6px;
+}
+
+.btn-pip-workbench:hover {
+  background: var(--accent-blue);
+  color: #ffffff;
+  border-color: var(--accent-blue);
+}
+
+/* Adaptive Scrollbar & Anti-Compression for Right Property Inspector */
+.inspector-scroll-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  scrollbar-gutter: stable;
+}
+
+.region-body {
+  flex: 0 0 auto !important;
+  overflow: visible !important;
+}
+
+.region-body > *,
+.sidebar-section-scroll > * {
+  flex-shrink: 0;
+}
+
+#table-view-grid,
+#table-view-md {
+  flex: 0 0 auto !important;
+  overflow: visible !important;
+}
+
+.ocr-table-container {
+  flex: 0 0 auto !important;
+  min-height: 210px;
+  max-height: 360px;
+  overflow: auto;
+}
+
+#table-md-textarea {
+  flex: 0 0 auto !important;
+  min-height: 200px;
+  resize: vertical !important;
+}
+
+#text-editor {
+  flex: 0 0 auto !important;
+  min-height: 120px;
+  resize: vertical !important;
+}
+
+.paired-mol-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.paired-mol-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--accent-blue);
+  border: 1px solid var(--border-color);
+  line-height: 1.4;
+}
+
+.paired-mol-chip-del {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.paired-mol-chip-del:hover {
+  color: var(--accent-red);
+}
+
