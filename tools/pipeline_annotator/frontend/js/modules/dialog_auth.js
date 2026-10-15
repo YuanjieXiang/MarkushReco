@@ -56,7 +56,10 @@
     async syncStatus() {
       try {
         const res = await API.getAuthStatus();
-        if (res && res.status === 'ok') {
+        // 后端 /api/auth/status 返回 {success, role, is_localhost, ...}（无 status 字段）。
+        // 这里只以 role 是否存在为准，避免因响应封装字段不一致导致角色徽标与登录入口
+        // 完全不渲染 —— 那样远端访客既看不到自己的身份，也找不到输入密码的入口。
+        if (res && res.role) {
           this.authStatus = res;
           this._renderBadge();
           this._manageHeartbeat();
@@ -76,7 +79,7 @@
         this.heartbeatIntervalId = setInterval(async () => {
           try {
             const res = await API.sendHeartbeat();
-            if (!res || res.status !== 'ok') {
+            if (!res || res.renewed === false) {
               this.syncStatus();
             }
           } catch (e) {
@@ -87,11 +90,22 @@
     },
 
     _renderBadge() {
+      const { role, is_localhost: isLocal } = this.authStatus;
+
+      // 远端访客: 显示醒目横幅(含登录入口); 本机/操作员: 隐藏横幅
+      const isGuest = !isLocal && role !== 'operator';
+      const banner = document.getElementById('auth-guest-banner');
+      if (banner) banner.style.display = isGuest ? 'flex' : 'none';
+      const bannerBtn = document.getElementById('btn-guest-banner-login');
+      if (bannerBtn && !bannerBtn.dataset.authBound) {
+        bannerBtn.dataset.authBound = '1';
+        bannerBtn.addEventListener('click', () => this.openLoginModal());
+      }
+
       const container = document.getElementById('auth-role-container');
       if (!container) return;
 
       const isEn = typeof window !== 'undefined' && window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
-      const { role, is_localhost: isLocal } = this.authStatus;
 
       if (isLocal) {
         const label = window.MRI18n ? window.MRI18n.t('auth.roleLocalhost', '操作员 (本机)', 'Operator (Local)') : (isEn ? 'Operator (Local)' : '操作员 (本机)');

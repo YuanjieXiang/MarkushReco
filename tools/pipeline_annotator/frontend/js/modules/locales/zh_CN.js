@@ -353,6 +353,7 @@ const MRLocaleZh = {
   'auth.passwordPrompt': '请输入操作员访问密码以获取编辑权限：', 'auth.passwordPlaceholder': '请输入密码...',
   'auth.loginBtn': '登录', 'auth.cancelBtn': '取消', 'auth.loginSuccess': '已成功认证为操作员！',
   'auth.logoutSuccess': '已释放操作员控制权。', 'auth.guestActionBlocked': '当前为访客只读模式，请先登录为操作员后再执行编辑操作。',
+  'auth.guestBannerTitle': '访客模式（只读）', 'auth.guestBannerHint': '你可以浏览全部会话与结果，但编辑、保存、重跑算法需要操作员权限。',
 };
 
 if (typeof window !== 'undefined') {

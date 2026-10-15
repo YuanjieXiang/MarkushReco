@@ -2175,6 +2175,46 @@ body.theme-light .table-grid td {
   border: 1px solid rgba(245, 158, 11, 0.3);
 }
 
+/* LAN 访客只读横幅: 让远端用户一眼看清自己的身份, 并提供显式登录入口 */
+.auth-guest-banner {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.20), rgba(245, 158, 11, 0.05));
+  border-bottom: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--text-main);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.auth-guest-banner-icon {
+  font-size: 14px;
+  flex: 0 0 auto;
+}
+
+.auth-guest-banner-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.auth-guest-banner-text strong {
+  color: var(--accent-amber);
+  font-weight: 700;
+}
+
+.auth-guest-banner-text span {
+  color: var(--text-muted);
+}
+
+.auth-guest-banner > button {
+  margin-left: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .btn-topbar-pill {
   background: var(--bg-hover);
   border: 1px solid var(--border-color);

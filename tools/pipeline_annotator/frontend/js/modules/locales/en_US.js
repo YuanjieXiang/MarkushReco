@@ -479,6 +479,7 @@ const MRLocaleEn = {
   'auth.passwordPrompt': 'Enter operator passcode to gain edit permissions:', 'auth.passwordPlaceholder': 'Passcode...',
   'auth.loginBtn': 'Login', 'auth.cancelBtn': 'Cancel', 'auth.loginSuccess': 'Authenticated as Operator!',
   'auth.logoutSuccess': 'Operator control released.', 'auth.guestActionBlocked': 'Guest mode is read-only. Please log in as an operator to edit.',
+  'auth.guestBannerTitle': 'Guest Mode (Read-Only)', 'auth.guestBannerHint': 'You can browse every session and result, but editing, saving and re-running stages require operator rights.',
 };
 
 if (typeof window !== 'undefined') {

@@ -113,7 +113,46 @@ export PATH="$JAVA_HOME/bin:$PATH"
 EOS
 ```
 
-### 5. 启动交互工作台
+### 5. 工作台访客身份提示与登录入口修复（UX）
+
+**现象**：从局域网点进工作台，顶部没有任何身份提示，也找不到输入密码的地方，
+用户完全不知道自己处于"访客只读"状态。
+
+**根因**：后端 `/api/auth/status` 返回 `{success, role, is_localhost, ...}`（**无 `status` 字段**），
+而 `frontend/js/modules/dialog_auth.js::syncStatus()` 判断的是 `res.status === 'ok'` ——
+条件恒为假，`_renderBadge()` 从不执行，于是 `#auth-role-container` 永远为空，
+角色徽标与"登录为操作员"按钮**都**没有渲染。
+
+**修复**：
+
+1. `dialog_auth.js`：改为按 `res.role` 渲染（两种响应封装都健壮）；心跳判断改用 `renewed`；
+2. `index.html` + `pipeline.css`：新增**醒目访客横幅**（顶部黄条：身份 + 说明 + 登录按钮），
+   仅对"非本机访客"显示，本机与操作员自动隐藏；
+3. 后端 `routers/auth.py`：`AuthResponse` 与 logout/heartbeat 统一补上 `status: "ok"`，
+   与 `tasks.py` / `pipeline_ops.py` 的既有约定对齐；
+4. i18n：`auth.guestBannerTitle` / `auth.guestBannerHint` 双语补齐（zh_CN / en_US 各 823 键，零漂移）。
+
+**真实浏览器验证**（Playwright，`work/shot_auth_ui.py`）：
+
+| 步骤 | 结果 |
+|---|---|
+| 局域网访客打开页面 | 🟡 `Guest (Read-Only)` 徽标 + 顶部横幅 + "Login as Operator" 按钮 |
+| 点击登录 | 🔐 密码弹窗出现，密码框可输入 |
+| 输入操作员密码 | 🟢 `Operator` 徽标，横幅自动消失 |
+| 点击"释放控制权" | 回到 🟡 访客状态 |
+| 本机回环访问 | 🟢 `Operator (Local)`，横幅不显示 |
+| 未登录点任何编辑操作 | 弹 Toast + 自动弹出登录框（原有逻辑，现在可达） |
+
+截图：`work/shot_guest.png`、`work/shot_guest_login_modal.png`、`work/shot_operator_after_login.png`、`work/shot_operator.png`。
+
+**顺带发现（既有问题，与本次改动无关）**：安装 Playwright 后，此前一直被 `importorskip`
+跳过的 3 个 UI 测试首次真正执行，暴露出 `tests/test_e2e_ui.py` 的**硬编码中文断言**
+与界面默认语言（i18n 默认 `en-US`）冲突。已在测试内固定 `mr_lang=zh-CN`；修复后
+`test_ui_i18n_and_shortcuts.py` / `test_e2e_ui.py` / `test_i18n_coverage.py` 共 **9 项全部通过**
+（含 CJK 零容忍扫描）。⚠️ 界面**默认语言是英文**（`i18n.js: localStorage.getItem('mr_lang') || 'en-US'`），
+如需默认跟随浏览器语言，需改这一行。
+
+### 6. 启动交互工作台
 
 ```bash
 conda activate markush
@@ -129,7 +168,7 @@ python tools/pipeline_annotator/run.py \
 * 非白名单来源 403（含静态资源）
 * 若置于反向代理之后，必须设置 `ANNOTATOR_TRUST_PROXY=1`，且代理需重写 `X-Forwarded-For`
 
-### 6. 已知既有问题（非本次引入，已用原始克隆对照确认）
+### 7. 已知既有问题（非本次引入，已用原始克隆对照确认）
 
 | 运行方式 | 原始克隆 | 当前 |
 |---|---|---|
@@ -143,7 +182,7 @@ python tools/pipeline_annotator/run.py \
 后续测试模块继续复用 → SQLite 文件被删后重建为空库 → `no such table: sessions`。
 属测试隔离缺陷，修复需把 cache 重定向改为带 teardown 的 fixture。
 
-### 7. 回退
+### 8. 回退
 
 ```bash
 git revert <fix(annotator) 提交>     # 安全修复

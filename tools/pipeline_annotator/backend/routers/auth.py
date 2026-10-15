@@ -29,6 +29,9 @@ class LoginRequest(BaseModel):
 
 
 class AuthResponse(BaseModel):
+    # status 字段与 tasks.py / pipeline_ops.py 等接口保持一致的 {"status": "ok"} 约定,
+    # 避免前端按该约定判断响应成功时拿到空的角色信息(历史上曾导致访客看不到身份与登录入口)。
+    status: str = "ok"
     success: bool
     role: str = "guest"
     detail: str = ""
@@ -92,7 +95,7 @@ def logout_operator(request: Request, response: Response):
     token = extract_token(request)
     released = auth_manager.logout(token, client_ip)
     response.delete_cookie("annotator_token")
-    return {"success": True, "released": released, "role": "guest"}
+    return {"status": "ok", "success": True, "released": released, "role": "guest"}
 
 
 @router.post("/heartbeat")
@@ -101,8 +104,8 @@ def heartbeat_operator(request: Request):
     client_ip = extract_client_ip(request)
     token = extract_token(request)
     if auth_manager.is_localhost(client_ip):
-        return {"success": True, "role": "operator", "renewed": True}
+        return {"status": "ok", "success": True, "role": "operator", "renewed": True}
     renewed = auth_manager.heartbeat(token, client_ip)
     if not renewed:
-        return {"success": False, "role": "guest", "renewed": False, "detail": "Lease expired or not an operator"}
-    return {"success": True, "role": "operator", "renewed": True}
+        return {"status": "ok", "success": False, "role": "guest", "renewed": False, "detail": "Lease expired or not an operator"}
+    return {"status": "ok", "success": True, "role": "operator", "renewed": True}

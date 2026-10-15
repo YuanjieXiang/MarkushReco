@@ -156,6 +156,16 @@
     </div>
   </header>
 
+  <!-- LAN Guest Read-Only Banner: 仅对"非本机访客"显示, 显隐由 DialogAuth._renderBadge 控制 -->
+  <div class="auth-guest-banner" id="auth-guest-banner" style="display:none;">
+    <span class="auth-guest-banner-icon">🟡</span>
+    <span class="auth-guest-banner-text">
+      <strong data-i18n="auth.guestBannerTitle">Guest Mode (Read-Only)</strong>
+      <span data-i18n="auth.guestBannerHint">You can browse every session, but editing and saving require operator rights.</span>
+    </span>
+    <button type="button" class="btn btn-xs btn-primary" id="btn-guest-banner-login" data-i18n="auth.switchOperator">Login as Operator</button>
+  </div>
+
   <!-- Shared Workbench Topbar (Breadcrumbs & Toggles) -->
   <div class="workbench-subtopbar" id="workbench-subtopbar">
     <div class="subtopbar-left">
