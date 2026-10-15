@@ -209,11 +209,26 @@ class AuthManager:
 auth_manager = AuthManager()
 
 
+def _trust_forwarded_for() -> bool:
+    """是否采信 X-Forwarded-For (仅在可信反向代理之后才应开启)。"""
+    return os.environ.get("ANNOTATOR_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def extract_client_ip(request: Request) -> str:
-    """Extract true client IP taking headers into account."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    """取真实客户端 IP。
+
+    默认只使用 TCP 对端地址 (``request.client.host``)。``X-Forwarded-For`` 是客户端
+    可任意伪造的请求头: 在 ``--host 0.0.0.0`` 直连场景下若采信它, 任何人加一行
+    ``X-Forwarded-For: 127.0.0.1`` 就会被判定为 localhost, 从而**绕过实验室网段白名单
+    并直接获得 operator 写权限**。
+
+    只有部署在可信反向代理 (nginx 等会重写该头) 之后时, 才通过环境变量
+    ``ANNOTATOR_TRUST_PROXY=1`` 显式开启采信。
+    """
+    if _trust_forwarded_for():
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
     return request.client.host if request.client else "127.0.0.1"
 
 
