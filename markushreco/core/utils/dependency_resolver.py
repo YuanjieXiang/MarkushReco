@@ -173,8 +173,41 @@ def resolve_molscribe_path(required: bool = True) -> Optional[Path]:
     return None
 
 
+def _ensure_legacy_torchtext_shim() -> bool:
+    """按需注入 OpenNMT-py 2.2.0 所需的 torchtext 兼容垫片。
+
+    背景：``OpenNMT-py==2.2.0`` 的 ``onmt/__init__.py`` 会 import ``onmt.inputters``，
+    后者依赖早已被 torchtext 移除的 ``torchtext.data`` / ``torchtext.vocab`` API；
+    而该 API 的最后一个可用版本无法运行在 Python 3.10 + PyTorch 2.x 上。
+
+    策略（跨平台安全）：
+    1. 若当前环境已有可导入的 ``torchtext``（例如 Windows 开发机），**什么都不做**；
+    2. 否则把仓库内置垫片 ``external/onmt_torchtext_shim`` 注入 ``sys.path``。
+
+    垫片只提供占位符号以满足上述**未被 MolScribe 使用**的导入链，因此不会改变推理行为。
+
+    Returns:
+        True 表示本次注入了垫片；False 表示环境已有 torchtext 或垫片缺失。
+    """
+    if _is_importable("torchtext"):
+        return False
+
+    shim_root = _REPO_ROOT / "external" / "onmt_torchtext_shim"
+    if not (shim_root / "torchtext" / "__init__.py").exists():
+        return False
+
+    shim_str = str(shim_root)
+    if shim_str not in sys.path:
+        sys.path.insert(0, shim_str)
+    if _is_importable("torchtext"):
+        logger.info("Loaded legacy torchtext shim from: %s", shim_root)
+        return True
+    return False
+
+
 def ensure_molscribe_available(required: bool = True) -> bool:
     """简易包装函数：确保 molscribe 依赖可用。"""
+    _ensure_legacy_torchtext_shim()
     try:
         resolve_molscribe_path(required=required)
         return _is_importable("molscribe")

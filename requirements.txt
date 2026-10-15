@@ -38,10 +38,12 @@ OpenNMT-py==2.2.0
 albumentations==1.1.0
 SmilesPE>=0.0.3
 
-# 说明 (Linux 运行时):
-#   * external/torchtext/ 是 OpenNMT-py 2.2.0 的 torchtext 兼容垫片
-#     (2.2.0 的 onmt/__init__.py 会导入已被 torchtext 删除的 torchtext.data API),
-#     安装方式: pip install --no-deps -e external/torchtext
+# 说明 (运行时):
+#   * OpenNMT-py 2.2.0 的 onmt/__init__.py 会导入早已被 torchtext 删除的
+#     torchtext.data API。仓库内置 external/onmt_torchtext_shim/ 提供占位垫片,
+#     由 markushreco.core.utils.dependency_resolver 在"环境中没有可导入的
+#     torchtext"时自动注入 sys.path —— 无需 pip install, 已装有 torchtext 的
+#     环境 (如 Windows 开发机) 完全不受影响。
 #   * OPSIN 依赖 JVM: 需 JAVA_HOME 指向含 lib/server/libjvm.so 的 JDK/JRE
 #     (conda 环境内可用: export JAVA_HOME=$CONDA_PREFIX/lib/jvm)。
 #   * ONNX GPU 加速默认开启, 需回退 CPU 时: export MARKUSHRECO_ONNX_DEVICE=cpu

@@ -10,13 +10,19 @@
 
 ## 2026-10-15 — Linux 运行时修复 / ONNX GPU 加速 / 标注台鉴权修复
 
-分支：`linux/env-onnx-gpu-src`（基于 `a3f83d6`），共 3 个提交：
+分支：`linux/env-onnx-gpu-src`（基于 `a3f83d6`），提交主题：
 
-| 提交 | 主题 |
-|---|---|
-| `46d92ed` | `chore(env)`: 锁定 Linux 运行时依赖并补齐 torchtext 兼容垫片 |
-| `56a5d28` | `feat(onnx)`: 启用 ONNX Runtime CUDA 加速 |
-| `684046d` | `fix(annotator)`: 修复 `X-Forwarded-For` 伪造导致的 operator 鉴权绕过 |
+| 主题 |
+|---|
+| `chore(env)`: 锁定 Linux 运行时依赖并补齐 torchtext 兼容垫片 |
+| `feat(onnx)`: 启用 ONNX Runtime CUDA 加速 |
+| `fix(annotator)`: 修复 `X-Forwarded-For` 伪造导致的 operator 鉴权绕过 |
+| `docs`: 新增根目录 CHANGELOG |
+| `refactor(env)`: torchtext 垫片改为按需自动注入（免除安装步骤，Windows 端零改动） |
+
+> **跨平台原则**：Windows 开发机当前已 100% 通过测试，本次全部改动对 Windows 端
+> **不需要任何环境操作**（无需 pip install、无需重装依赖）。所有自动引导逻辑都在
+> 「能力缺失时才生效」的前提下工作。
 
 ### 1. 安全修复（优先级最高）
 
@@ -74,13 +80,17 @@
 | `onnxruntime` | → `onnxruntime-gpu>=1.20.1` | 需要 `CUDAExecutionProvider`；两者共用 `onnxruntime` 模块，**不可共存**，`pip check` 会提示 mineru 缺 onnxruntime，属预期 |
 | `torch` 等 | 由 `constraints.txt` 锁 `2.6.0+cu126` | 防止 `OpenNMT-py>=3.5`（要求 `torch<2.3`）把 CUDA 12.6 栈降级成 2.2.2+cu121 |
 
-新增 `external/torchtext/`（垫片）：OpenNMT-py 2.2.0 的 `onmt/__init__.py` 会导入早已被
-torchtext 删除的 `torchtext.data` API，而 Python 3.10 + torch 2.x 不存在可用版本；MolScribe 推理
-并不经过该导入链，故用占位模块满足它。安装：
+新增 `external/onmt_torchtext_shim/`（垫片）：OpenNMT-py 2.2.0 的 `onmt/__init__.py`
+会导入早已被 torchtext 删除的 `torchtext.data` API，而 Python 3.10 + torch 2.x 不存在可用版本；
+MolScribe 推理并不经过该导入链，故用占位模块满足它。
 
-```bash
-pip install --no-deps -e external/torchtext
-```
+**加载方式（按需、跨平台安全）**：`markushreco.core.utils.dependency_resolver`
+在包导入时调用 `_ensure_legacy_torchtext_shim()`：
+
+1. 若环境中**已有可导入的 `torchtext`**（Windows 开发机的情形）→ 什么都不做；
+2. 否则把 `external/onmt_torchtext_shim` 注入 `sys.path`。
+
+因此**无需 `pip install`，也不会遮蔽任何既有依赖**；已装 torchtext 的环境零改动。
 
 ### 4. Linux 环境搭建步骤（换机器照做）
 
@@ -92,7 +102,7 @@ pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -c constraints.txt miner
 pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -c constraints.txt rdkit==2024.3.5
 pip uninstall -y onnxruntime
 pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -c constraints.txt onnxruntime-gpu==1.23.2
-pip install --no-deps -e external/torchtext
+# torchtext 垫片无需安装: 由 dependency_resolver 在缺 torchtext 时自动注入
 
 # OPSIN 需要 JVM（系统无 java 且 sudo 需密码，故装进 conda 环境）
 /opt/miniconda3/bin/conda install -n $ENV -c conda-forge openjdk=17 --no-deps -y
@@ -136,8 +146,9 @@ python tools/pipeline_annotator/run.py \
 ### 7. 回退
 
 ```bash
-git revert 684046d   # 安全修复
-git revert 56a5d28   # ONNX GPU
-git revert 46d92ed   # 环境依赖
+git revert <fix(annotator) 提交>     # 安全修复
+git revert <feat(onnx) 提交>         # ONNX GPU
+git revert <chore(env) 提交>         # 环境依赖
+git revert <refactor(env) 提交>      # 垫片自动注入
 export MARKUSHRECO_ONNX_DEVICE=cpu   # 仅运行时关闭 ONNX GPU
 ```

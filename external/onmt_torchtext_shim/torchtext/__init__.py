@@ -18,10 +18,15 @@ MolScribe inference never touches ``onmt.inputters`` (it only needs
 permissive placeholders for the legacy symbols purely to satisfy that unused
 import chain.
 
-This directory is importable because
-``markushreco.core.utils.dependency_resolver`` prepends the repository
-``external/`` folder to ``sys.path`` before ``molscribe`` (and therefore
-``onmt``) is imported.
+How it is loaded
+----------------
+**Only when the running environment has no importable ``torchtext``.**
+``markushreco.core.utils.dependency_resolver._ensure_legacy_torchtext_shim()`` runs at
+package import time and, if ``import torchtext`` fails, prepends
+``external/onmt_torchtext_shim`` to ``sys.path`` so that this package resolves.
+
+Environments that already ship a usable ``torchtext`` (e.g. the Windows dev box) are
+left completely untouched — nothing is shadowed, nothing needs to be installed.
 """
 
 from . import data, vocab
