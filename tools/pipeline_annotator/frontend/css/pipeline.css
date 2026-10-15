@@ -4099,14 +4099,18 @@ body.theme-light .dockable-panel-floating {
 #doc-img-base-card.dockable-panel-docked:not(.dockable-panel-collapsed),
 #sep-img-base-card.dockable-panel-docked:not(.dockable-panel-collapsed),
 #mol-overview-card.dockable-panel-docked:not(.dockable-panel-collapsed),
+#compound-overview-card.dockable-panel-docked:not(.dockable-panel-collapsed),
 .dockable-panel-auto.dockable-panel-docked:not(.dockable-panel-collapsed) {
   flex: 0 0 auto;
-  max-height: 240px;
-  min-height: 70px;
+  max-height: 420px;
+  min-height: 48px;
 }
 
 .dockable-panel-docked.dockable-panel-collapsed {
-  flex: 0 0 auto;
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  height: auto !important;
 }
 
 .dockable-panel-docked:not(.dockable-panel-collapsed) .card-body {
@@ -4117,10 +4121,13 @@ body.theme-light .dockable-panel-floating {
 }
 
 #doc-img-base-card.dockable-panel-docked:not(.dockable-panel-collapsed) .card-body,
-#sep-img-base-card.dockable-panel-docked:not(.dockable-panel-collapsed) .card-body {
+#sep-img-base-card.dockable-panel-docked:not(.dockable-panel-collapsed) .card-body,
+#mol-overview-card.dockable-panel-docked:not(.dockable-panel-collapsed) .card-body,
+#compound-overview-card.dockable-panel-docked:not(.dockable-panel-collapsed) .card-body,
+.dockable-panel-auto.dockable-panel-docked:not(.dockable-panel-collapsed) .card-body {
   flex: 1 1 auto;
   overflow-y: auto;
-  max-height: 200px;
+  max-height: 380px;
 }
 
 .card-dock-resizer {

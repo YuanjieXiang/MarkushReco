@@ -26,7 +26,6 @@
   const InspectorDockManager = {
     _states: {},
     _highestZIndex: 50,
-
     _loadState(stageKey) {
       try {
         const all = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
@@ -70,9 +69,7 @@
       this._decorateHeader(stageKey, el, header, config);
       this._applyDockState(stageKey, el, config, false);
       this._applyCollapseState(el, config);
-      this._bindDragging(stageKey, el, header, config);
-      this._bindReorder(stageKey, el, config);
-      this._bindVerticalResizer(stageKey, el, config);
+      this._bindDragging(stageKey, el, header, config); this._bindReorder(stageKey, el, config); this._bindVerticalResizer(stageKey, el, config);
     },
 
     _bindVerticalResizer(stageKey, el, config) {
@@ -133,7 +130,7 @@
         actionsWrap.appendChild(createBtn('btn-dock-action', config.docked ? '⧉' : '📌', config.docked ? (isEn() ? 'Float as Window' : '浮出为独立窗口 (Float)') : (isEn() ? 'Dock to Sidebar' : '停靠至右侧属性栏 (Dock)'), (e) => { e.stopPropagation(); this.toggleDock(stageKey, config.id); }));
       }
       if (!actionsWrap.querySelector('.btn-card-collapse')) {
-        actionsWrap.appendChild(createBtn('btn-card-collapse', config.collapsed ? '▲' : '▼', config.collapsed ? (isEn() ? 'Expand Card' : '展开卡片') : (isEn() ? 'Collapse Card' : '折叠卡片'), (e) => { e.stopPropagation(); this.toggleCollapse(stageKey, config.id); }));
+        actionsWrap.appendChild(createBtn('btn-card-collapse', config.collapsed ? '▶' : '▼', config.collapsed ? (isEn() ? 'Expand Card' : '展开卡片') : (isEn() ? 'Collapse Card' : '折叠卡片'), (e) => { e.stopPropagation(); this.toggleCollapse(stageKey, config.id); }));
       }
       header.querySelectorAll('.dock-arrow, .pip-arrow').forEach(a => a.remove());
       header.addEventListener('dblclick', (e) => {
@@ -149,7 +146,7 @@
         if (btnDock) { btnDock.textContent = '⧉'; btnDock.title = isEn() ? 'Float as Window' : '浮出为独立窗口 (Float)'; }
         el.style.left = ''; el.style.right = ''; el.style.top = ''; el.style.bottom = ''; el.style.width = '100%';
         if (config.height && !config.collapsed) { el.style.height = `${config.height}px`; el.style.maxHeight = 'none'; el.style.flex = '0 0 auto'; }
-        else { el.style.height = ''; el.style.maxHeight = ''; }
+        else { el.style.height = ''; el.style.maxHeight = ''; el.style.flex = ''; }
         el.removeAttribute('draggable');
         if (handle) handle.setAttribute('draggable', 'true');
         const dockTarget = document.getElementById(config.dockId) || document.getElementById(DOCK_SLOT) || document.getElementById('sidebar-right');
@@ -177,10 +174,16 @@
       const isCollapsed = Boolean(config.collapsed);
       el.classList.toggle('dockable-panel-collapsed', isCollapsed);
       if (el.id.includes('pip')) el.classList.toggle('pip-minimap-collapsed', isCollapsed);
-      if (isCollapsed) el.style.height = '';
-      else if (config.docked && config.height) { el.style.height = `${config.height}px`; el.style.maxHeight = 'none'; el.style.flex = '0 0 auto'; }
+      if (isCollapsed || !config.docked || !config.height) {
+        el.style.height = ''; el.style.maxHeight = ''; el.style.flex = '';
+      } else {
+        el.style.height = `${config.height}px`; el.style.maxHeight = 'none'; el.style.flex = '0 0 auto';
+      }
       const btnCol = el.querySelector('.btn-card-collapse');
-      if (btnCol) { btnCol.textContent = isCollapsed ? '▲' : '▼'; btnCol.title = isCollapsed ? (isEn() ? 'Expand Card' : '展开卡片') : (isEn() ? 'Collapse Card' : '折叠卡片'); }
+      if (btnCol) {
+        btnCol.textContent = isCollapsed ? '▶' : '▼';
+        btnCol.title = isCollapsed ? (isEn() ? 'Expand Card' : '展开卡片') : (isEn() ? 'Collapse Card' : '折叠卡片');
+      }
     },
 
     toggleCollapse(stageKey, panelId) {
@@ -263,7 +266,6 @@
       this._highestZIndex += 1;
       el.style.zIndex = this._highestZIndex;
     },
-
     bindSubAccordions(container = document.body) {
       let saved = {};
       try { saved = JSON.parse(localStorage.getItem(SUB_ACCORDION_KEY) || '{}'); } catch (e) {}
@@ -281,7 +283,6 @@
         }
       });
     },
-
     resetLayout(stageKey) {
       try {
         const all = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
@@ -294,6 +295,5 @@
       window.dispatchEvent(new CustomEvent('mri:layout-reset', { detail: { stageKey } }));
     }
   };
-
   window.InspectorDockManager = InspectorDockManager;
 })(window);
