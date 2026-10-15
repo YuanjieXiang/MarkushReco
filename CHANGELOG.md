@@ -152,7 +152,48 @@ EOS
 （含 CJK 零容忍扫描）。⚠️ 界面**默认语言是英文**（`i18n.js: localStorage.getItem('mr_lang') || 'en-US'`），
 如需默认跟随浏览器语言，需改这一行。
 
-### 6. 启动交互工作台
+### 6. 操作者租约加固（单编辑者互斥）与界面语言自动跟随
+
+**问题**：互斥本来就有，但"有人在编辑时别人仍能拿到编辑权"。两个成因（都被实测证实）：
+
+1. `login()` 只在 `_active_ip != client_ip` 时拒绝 —— **同一 IP**（同机第二个浏览器/标签页、
+   或 NAT 后）的第二次登录会直接覆盖 `_active_token`，正在编辑的人被**静默踢掉**
+   （他直到下次写入才收到 403）；
+2. `HEARTBEAT_TIMEOUT_SECONDS = 30`（仅 30 秒）过短，浏览器后台标签页的定时器被节流
+   （间隔 >30s 很常见）→ 租约被静默回收，他人趁虚而入。
+
+**修复**：
+
+* `login()`：只要存在**未过期**的租约，任何人（含同 IP）都不能顶替；唯一例外是持有者本人
+  带原 token 重新登录（幂等续期、不换 token）。被拒返回 409，消息含持有者 IP、已空闲秒数、
+  自动释放倒计时（同 IP 明确标注 `another browser/tab`）。
+* 空闲上限 30s → **480s (8 分钟)**，可用 `ANNOTATOR_IDLE_TIMEOUT_SECONDS` 调整。
+* 新增 `frontend/js/modules/auth_lease.js`：**只有真实用户输入**（mouse/key/wheel/touch）才续租；
+  无输入 2 分钟后停止心跳 → 服务端再等 8 分钟释放 → **净效果 ≈ 10 分钟不操作自动掉线**
+  （正是需求所述行为）。闲置时提示一次；租约失效时提示并自动退回访客。
+* 登录框新增提示条：显示"谁正在编辑 + 还剩多久自动释放"
+  （`/api/auth/status` 新增 `active_operator_idle_seconds` / `lease_auto_release_in_seconds`）。
+* 本机（回环）始终是最高权限，可随时释放他人租约：
+  `curl -X POST http://127.0.0.1:8000/api/auth/logout`。
+
+**实测**：
+
+| 场景 | 结果 |
+|---|---|
+| A 登录后，**同一 IP** 的 B 尝试登录 | 409，提示 `another browser/tab, idle 0s, auto-release in 480s` |
+| B 的登录框 | 显示租约持有者提示条；B 全程保持访客 |
+| A 是否被顶掉 | 否，仍是操作员 |
+| A 点"释放控制权"后 B 登录 | 成功 |
+| 空闲上限设为 5s 的实例：登录 → 8 秒不心跳 | 租约自动释放（`has_active_operator=False`），他人随后登录成功 |
+
+**界面语言自动跟随浏览器**：`i18n.js` 优先级改为
+`localStorage.mr_lang`（人工选择）→ `navigator.languages`（以 `zh` 开头→简体中文）→ **英文兜底**。
+实测 `locale=zh-CN` → 中文界面，`locale=en-US` → 英文界面，无保存值时按浏览器语言决定。
+
+**模块化**：为守住 Iron Law 5（≥70% 文件 <300 行），把租约逻辑从 `dialog_auth.js` 拆到
+`auth_lease.js`（239 + 116 行），比例回到 70.6%。
+
+### 7. 启动交互工作台
 
 ```bash
 conda activate markush
@@ -168,7 +209,7 @@ python tools/pipeline_annotator/run.py \
 * 非白名单来源 403（含静态资源）
 * 若置于反向代理之后，必须设置 `ANNOTATOR_TRUST_PROXY=1`，且代理需重写 `X-Forwarded-For`
 
-### 7. 已知既有问题（非本次引入，已用原始克隆对照确认）
+### 8. 已知既有问题（非本次引入，已用原始克隆对照确认）
 
 | 运行方式 | 原始克隆 | 当前 |
 |---|---|---|
@@ -182,7 +223,7 @@ python tools/pipeline_annotator/run.py \
 后续测试模块继续复用 → SQLite 文件被删后重建为空库 → `no such table: sessions`。
 属测试隔离缺陷，修复需把 cache 重定向改为带 teardown 的 fixture。
 
-### 8. 回退
+### 9. 回退
 
 ```bash
 git revert <fix(annotator) 提交>     # 安全修复

@@ -7,18 +7,47 @@
 
   class I18nManager {
     constructor() {
-      this.currentLang = localStorage.getItem('mr_lang') || 'en-US';
+      this.currentLang = this._resolveInitialLanguage();
       this.listeners = new Set();
       this.translations = {
         'en-US': (typeof window.MRLocaleEn !== 'undefined') ? window.MRLocaleEn : {},
         'zh-CN': (typeof window.MRLocaleZh !== 'undefined') ? window.MRLocaleZh : {},
       };
+      try {
+        document.documentElement.lang = this.currentLang;
+      } catch (e) {
+        /* ignore */
+      }
 
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => this.applyTranslations());
       } else {
         setTimeout(() => this.applyTranslations(), 0);
       }
+    }
+
+    /**
+     * 语言优先级: 用户显式选择(localStorage.mr_lang) > 浏览器语言 > 英文兜底。
+     * 浏览器语言以 zh 开头(zh-CN / zh-TW / zh-Hans...)时使用简体中文, 其余一律英文。
+     */
+    _resolveInitialLanguage() {
+      const saved = localStorage.getItem('mr_lang');
+      if (saved === 'zh-CN' || saved === 'en-US') return saved;
+
+      let candidates = [];
+      try {
+        if (navigator.languages && navigator.languages.length) {
+          candidates = Array.from(navigator.languages);
+        } else if (navigator.language) {
+          candidates = [navigator.language];
+        }
+      } catch (e) {
+        candidates = [];
+      }
+      for (const lang of candidates) {
+        if (typeof lang === 'string' && /^zh\b/i.test(lang.trim())) return 'zh-CN';
+      }
+      return 'en-US';
     }
 
     getLanguage() {

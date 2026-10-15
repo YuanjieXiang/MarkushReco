@@ -1,6 +1,7 @@
 /**
  * MarkushReco Pipeline Annotator - Dialog: LAN Authentication & Single-Operator Control
- * Handles local vs remote LAN detection, single-operator lease, guest mode guards, and heartbeats.
+ * Handles local vs remote LAN detection, role badge, login modal and guest read-only guards.
+ * 租约续期/闲置释放策略见 auth_lease.js (window.AuthLease)。
  */
 (function (window) {
   'use strict';
@@ -13,10 +14,15 @@
       operator_ip: null,
       current_client_ip: null,
     },
-    heartbeatIntervalId: null,
 
     init() {
       this._bindModalEvents();
+      if (window.AuthLease && typeof window.AuthLease.init === 'function') {
+        window.AuthLease.init({
+          getStatus: () => this.authStatus,
+          onResync: () => this.syncStatus(),
+        });
+      }
       if (typeof window !== 'undefined' && window.MRI18n && typeof window.MRI18n.onLanguageChange === 'function') {
         window.MRI18n.onLanguageChange(() => this._renderBadge());
       }
@@ -62,31 +68,44 @@
         if (res && res.role) {
           this.authStatus = res;
           this._renderBadge();
-          this._manageHeartbeat();
+          this._renderLeaseHolderHint();
+          if (window.AuthLease && typeof window.AuthLease.update === 'function') {
+            window.AuthLease.update(res);
+          }
         }
       } catch (err) {
         console.error('Failed to sync auth status:', err);
       }
     },
 
-    _manageHeartbeat() {
-      if (this.heartbeatIntervalId) {
-        clearInterval(this.heartbeatIntervalId);
-        this.heartbeatIntervalId = null;
+    /** 登录框内展示"谁正在编辑 + 还剩多久自动释放", 让接手的人心里有数。 */
+    _renderLeaseHolderHint() {
+      const hint = document.getElementById('auth-lease-holder-hint');
+      if (!hint) return;
+      const { has_active_operator: hasOp, active_operator_ip: ip, role, is_localhost: isLocal } = this.authStatus;
+      const show = Boolean(hasOp) && !isLocal && role !== 'operator';
+      if (!show) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+        return;
       }
-
-      if (this.authStatus.role === 'operator' && !this.authStatus.is_localhost && API.getToken()) {
-        this.heartbeatIntervalId = setInterval(async () => {
-          try {
-            const res = await API.sendHeartbeat();
-            if (!res || res.renewed === false) {
-              this.syncStatus();
-            }
-          } catch (e) {
-            this.syncStatus();
-          }
-        }, 10000);
-      }
+      const idle = this.authStatus.active_operator_idle_seconds;
+      const remain = this.authStatus.lease_auto_release_in_seconds;
+      const enTpl = `${ip || 'Another operator'} is editing (idle ${idle ?? 0}s, auto-release in ${remain ?? 0}s).`;
+      const template = window.MRI18n
+        ? window.MRI18n.t(
+            'auth.leaseHolderHint',
+            `当前 ${ip || '其他同事'} 正在编辑（已空闲 ${idle ?? 0}s，约 ${remain ?? 0}s 后自动释放）。`,
+            enTpl
+          )
+        : enTpl;
+      // 与仓库既有 i18n 约定一致: t() 不做插值, 字典里的 {ip}/{idle}/{remain} 由调用方替换
+      const detail = template
+        .replace('{ip}', String(ip || '—'))
+        .replace('{idle}', String(idle ?? 0))
+        .replace('{remain}', String(remain ?? 0));
+      hint.textContent = `⚠️ ${detail}`;
+      hint.style.display = 'block';
     },
 
     _renderBadge() {
@@ -144,6 +163,9 @@
       const errEl = document.getElementById('auth-login-error');
       if (errEl) errEl.textContent = '';
       if (inputPass) inputPass.value = '';
+      this._renderLeaseHolderHint();
+      // 拉一次最新状态, 让"谁在编辑 / 还剩多久释放"是实时的
+      this.syncStatus();
       if (modal) {
         modal.style.display = 'flex';
         setTimeout(() => { if (inputPass) inputPass.focus(); }, 50);
@@ -181,6 +203,8 @@
         if (errEl) {
           errEl.textContent = err.message || (typeof err === 'string' ? err : 'Authentication failed');
         }
+        // 被拒(409: 已有操作者)时刷新租约信息, 让提示里的"谁在编辑/剩余时间"即时更新
+        await this.syncStatus();
       }
     },
 

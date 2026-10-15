@@ -480,6 +480,9 @@ const MRLocaleEn = {
   'auth.loginBtn': 'Login', 'auth.cancelBtn': 'Cancel', 'auth.loginSuccess': 'Authenticated as Operator!',
   'auth.logoutSuccess': 'Operator control released.', 'auth.guestActionBlocked': 'Guest mode is read-only. Please log in as an operator to edit.',
   'auth.guestBannerTitle': 'Guest Mode (Read-Only)', 'auth.guestBannerHint': 'You can browse every session and result, but editing, saving and re-running stages require operator rights.',
+  'auth.leaseHolderHint': '{ip} is editing (idle {idle}s, auto-release in {remain}s).',
+  'auth.idleReleaseWarning': 'No activity detected for a while — edit control will be auto-released when the lease times out.',
+  'auth.leaseLost': 'Edit control was released (idle timeout or taken over). Please log in again to continue editing.',
 };
 
 if (typeof window !== 'undefined') {

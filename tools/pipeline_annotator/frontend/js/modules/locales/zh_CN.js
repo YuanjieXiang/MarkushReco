@@ -354,6 +354,9 @@ const MRLocaleZh = {
   'auth.loginBtn': '登录', 'auth.cancelBtn': '取消', 'auth.loginSuccess': '已成功认证为操作员！',
   'auth.logoutSuccess': '已释放操作员控制权。', 'auth.guestActionBlocked': '当前为访客只读模式，请先登录为操作员后再执行编辑操作。',
   'auth.guestBannerTitle': '访客模式（只读）', 'auth.guestBannerHint': '你可以浏览全部会话与结果，但编辑、保存、重跑算法需要操作员权限。',
+  'auth.leaseHolderHint': '当前 {ip} 正在编辑（已空闲 {idle}s，约 {remain}s 后自动释放）。',
+  'auth.idleReleaseWarning': '你已有一段时间未操作，编辑权将在空闲超时后自动释放（其他同事届时可接手）。',
+  'auth.leaseLost': '编辑权已释放（长时间未操作或被他人接管），如需继续编辑请重新登录。',
 };
 
 if (typeof window !== 'undefined') {

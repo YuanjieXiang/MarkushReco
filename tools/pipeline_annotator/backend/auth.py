@@ -25,7 +25,25 @@ log = logging.getLogger(__name__)
 # Default operator password (can be overridden via ANNOTATOR_PASSWORD env var)
 DEFAULT_OPERATOR_PASSWORD = os.environ.get("ANNOTATOR_PASSWORD", "markush2026")
 DEFAULT_ALLOWED_SUBNETS = os.environ.get("ANNOTATOR_ALLOWED_SUBNETS", "")
-HEARTBEAT_TIMEOUT_SECONDS = 30.0
+
+
+def _idle_timeout_seconds() -> float:
+    """操作者租约的空闲上限(秒)。
+
+    超过该时长没有任何心跳(即操作者本人已停止操作/关闭页面), 租约才会被自动释放,
+    他人才能接管编辑权。默认 480s(8 分钟): 前端在"无输入 2 分钟"后停止心跳,
+    因此实际表现为"约 10 分钟不操作即自动掉线"。
+    可通过环境变量 ANNOTATOR_IDLE_TIMEOUT_SECONDS 调整。
+    """
+    raw = os.environ.get("ANNOTATOR_IDLE_TIMEOUT_SECONDS", "480")
+    try:
+        value = float(raw)
+        return value if value > 0 else 480.0
+    except ValueError:
+        return 480.0
+
+
+HEARTBEAT_TIMEOUT_SECONDS = _idle_timeout_seconds()
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 
@@ -129,6 +147,11 @@ class AuthManager:
             )
             has_remote_operator = bool(self._active_token)
             operator_ip = self._active_ip
+            idle_seconds = None
+            expires_in = None
+            if has_remote_operator:
+                idle_seconds = max(0, int(time.time() - self._last_heartbeat))
+                expires_in = max(0, int(HEARTBEAT_TIMEOUT_SECONDS - idle_seconds))
 
         return {
             "is_localhost": is_local,
@@ -136,12 +159,26 @@ class AuthManager:
             "has_active_operator": has_remote_operator,
             "active_operator_ip": operator_ip if has_remote_operator else None,
             "requires_password": not is_local and not is_op,
+            "active_operator_idle_seconds": idle_seconds,
+            "lease_auto_release_in_seconds": expires_in,
         }
 
-    def login(self, password: str, client_ip: Optional[str]) -> Tuple[bool, str, Optional[str]]:
+    def login(
+        self,
+        password: str,
+        client_ip: Optional[str],
+        token: Optional[str] = None,
+    ) -> Tuple[bool, str, Optional[str]]:
         """
         Attempt to authenticate as the active operator.
         Returns: (success, message, token_or_none)
+
+        单操作者互斥规则:
+        * 已有人持有未过期的租约时, **任何人**(包括同一 IP 的第二个浏览器)都不能顶替;
+        * 例外: 请求方本身就是当前租约持有者(携带同一 token, 例如刷新页面后重新登录),
+          此时幂等返回原 token 并续期;
+        * 只有当持有者超过空闲上限(默认 8 分钟无心跳 ≈ 10 分钟无操作)未活动,
+          租约被自动回收后, 其他人才可以登录。
         """
         if not password or password != self.password:
             return False, "Incorrect operator password", None
@@ -149,10 +186,24 @@ class AuthManager:
         with self._lock:
             self._prune_expired_lease_locked()
 
-            # If there is already an active operator from another IP, reject login
-            if self._active_token and self._active_ip and self._active_ip != client_ip:
-                elapsed = time.time() - self._last_heartbeat
-                return False, f"Another operator is currently active ({self._active_ip}, active {int(elapsed)}s ago). Only one operator can edit at a time.", None
+            if self._active_token:
+                # 持有者本人重新登录: 幂等续期, 不换 token, 也不影响其正在进行的编辑
+                if token and token == self._active_token:
+                    self._last_heartbeat = time.time()
+                    return True, "Login successful (existing session renewed)", self._active_token
+
+                idle = max(0, int(time.time() - self._last_heartbeat))
+                remaining = max(0, int(HEARTBEAT_TIMEOUT_SECONDS - idle))
+                same_ip = bool(self._active_ip) and self._active_ip == client_ip
+                who = "this machine (another browser/tab)" if same_ip else str(self._active_ip)
+                return (
+                    False,
+                    "Another operator is currently active "
+                    f"({who}, idle {idle}s, auto-release in {remaining}s). "
+                    "Only one operator can edit at a time; "
+                    "please wait for the lease to be released or ask the holder to click 'Release Control'.",
+                    None,
+                )
 
             new_token = f"op_{uuid.uuid4().hex}"
             self._active_token = new_token

@@ -40,6 +40,9 @@ class AuthResponse(BaseModel):
     has_active_operator: bool = False
     active_operator_ip: Optional[str] = None
     requires_password: bool = False
+    # 当前操作者租约的空闲时长与自动释放倒计时(秒), 用于前端展示"谁在编辑 / 还能占多久"
+    active_operator_idle_seconds: Optional[int] = None
+    lease_auto_release_in_seconds: Optional[int] = None
 
 
 @router.get("/status", response_model=AuthResponse)
@@ -55,6 +58,8 @@ def get_auth_status(request: Request):
         has_active_operator=stat["has_active_operator"],
         active_operator_ip=stat["active_operator_ip"],
         requires_password=stat["requires_password"],
+        active_operator_idle_seconds=stat.get("active_operator_idle_seconds"),
+        lease_auto_release_in_seconds=stat.get("lease_auto_release_in_seconds"),
         detail="Authenticated" if stat["role"] == "operator" else "Guest read-only mode",
     )
 
@@ -63,7 +68,7 @@ def get_auth_status(request: Request):
 def login_operator(payload: LoginRequest, request: Request, response: Response):
     """Authenticate client as the exclusive operator."""
     client_ip = extract_client_ip(request)
-    ok, msg, token = auth_manager.login(payload.password, client_ip)
+    ok, msg, token = auth_manager.login(payload.password, client_ip, extract_token(request))
     if not ok:
         status_code = status.HTTP_409_CONFLICT if "Another operator" in msg else status.HTTP_401_UNAUTHORIZED
         raise HTTPException(status_code=status_code, detail=msg)
