@@ -1,0 +1,29 @@
+# ==========================================================
+# MarkushReco pip constraints — 锁死已验证的运行时栈
+# ----------------------------------------------------------
+# 用法:  pip install -r requirements.txt -c constraints.txt
+#
+# 存在的意义 (Linux 环境踩坑记录):
+#   * OpenNMT-py>=3.5 要求 torch<2.3, 裸装会把 CUDA 12.6 的 torch 2.6
+#     降级成 2.2.2 + cu121, 并连带破坏 torchvision 与 nvidia-* 运行时。
+#   * albumentations 1.1.0 / 黄金回归基准对 numpy、rdkit 版本敏感。
+# ==========================================================
+
+# CUDA 12.6 计算栈 (RTX 3090, 驱动 560.35.03)
+torch==2.6.0+cu126
+torchvision==0.21.0+cu126
+torchaudio==2.6.0+cu126
+
+# 科学计算底座 (albumentations 1.1.0 在 numpy 2.x 下仅剩未使用的
+# RandomGridShuffle / MaskDropout 两个旧别名, 推理链路已验证安全)
+numpy==2.2.6
+
+# MolScribe 底座与黄金回归基准版本
+OpenNMT-py==2.2.0
+timm==0.4.12
+albumentations==1.1.0
+rdkit==2024.3.5
+
+# ONNX Runtime GPU (CUDA EP 由 markushreco.core.utils.onnx_gpu 引导,
+# 复用 torch 的 nvidia-* pip 库; 与 onnxruntime 发行名互斥, 切勿同时安装)
+onnxruntime-gpu==1.23.2

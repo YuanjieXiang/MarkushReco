@@ -15,20 +15,37 @@ matplotlib>=3.7.0
 shapely>=2.0.0
 
 # 化学信息学与分子拓扑处理
-rdkit>=2023.03.1
+# rdkit 必须锁定: tests/fixtures/golden_predictions.json 冻结的是 2024.3.x 的
+# MolToCXSmiles 空字段逗号格式, 换版本会导致黄金回归出现纯格式差异。
+rdkit==2024.3.5
 networkx>=3.0
 JPype1>=1.5.0
 
 # 文档解析与文本 OCR 识别 (MinerU 4.0 纯 ONNX 引擎)
 mineru>=4.0.10
-onnxruntime>=1.18.0
+# GPU 版 ONNX Runtime: CUDA EP 依赖的 nvidia-* 动态库由
+# markushreco.core.utils.onnx_gpu 以 RTLD_GLOBAL 预加载 (无需 LD_LIBRARY_PATH)。
+# 注意: onnxruntime-gpu 与 onnxruntime 是两个 pip 发行名但共用 onnxruntime 模块,
+# 二者不可共存; pip check 会提示 "mineru requires onnxruntime", 属预期现象。
+onnxruntime-gpu>=1.20.1
 pymupdf>=1.23.0
 
 # 分子识别模型 (MolScribe-Markush 底座依赖)
 timm==0.4.12
-OpenNMT-py>=2.2.0
+# 切勿写成 >=2.2.0: pip 会解析到 OpenNMT-py 3.x, 其 MultiHeadedAttention 已删除
+# layer_cache/step 参数, MolScribe 解码器会直接报错并返回空预测。
+OpenNMT-py==2.2.0
 albumentations==1.1.0
 SmilesPE>=0.0.3
+
+# 说明 (Linux 运行时):
+#   * external/torchtext/ 是 OpenNMT-py 2.2.0 的 torchtext 兼容垫片
+#     (2.2.0 的 onmt/__init__.py 会导入已被 torchtext 删除的 torchtext.data API),
+#     安装方式: pip install --no-deps -e external/torchtext
+#   * OPSIN 依赖 JVM: 需 JAVA_HOME 指向含 lib/server/libjvm.so 的 JDK/JRE
+#     (conda 环境内可用: export JAVA_HOME=$CONDA_PREFIX/lib/jvm)。
+#   * ONNX GPU 加速默认开启, 需回退 CPU 时: export MARKUSHRECO_ONNX_DEVICE=cpu
+#   * 重新安装前务必加约束: pip install -r requirements.txt -c constraints.txt
 
 # 配置校验、Web 服务与数据模型
 pydantic>=2.0.0

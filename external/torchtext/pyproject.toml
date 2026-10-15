@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torchtext"
+version = "0.5.0+markushreco.compat"
+description = "Minimal legacy torchtext.data / torchtext.vocab shim required by OpenNMT-py 2.2.0 (MarkushReco Linux runtime)"
+requires-python = ">=3.8"
+# 无任何运行时依赖: 仅提供占位符号以通过 OpenNMT-py 2.2.0 未被使用的 inputters 导入链。
+dependencies = []
+
+# 扁平布局: 本目录自身即 torchtext 包 (external/torchtext/__init__.py)
+[tool.setuptools]
+packages = ["torchtext"]
+
+[tool.setuptools.package-dir]
+torchtext = "."
