@@ -1,11 +1,11 @@
-"""图像处理工具，从 RGReco 迁移并精简。"""
+"""Image processing utilities."""
 from typing import List
 
 import numpy as np
 
 
 def crop_masks(image: np.ndarray, masks: np.ndarray) -> List[np.ndarray]:
-    """按 (H, W, C) 形状的掩膜批量裁剪，返回每个实例的最小外接图像（背景置白）。"""
+    """Batch crop instances per (H, W, C) mask, returning bounding images with white background."""
     cropped_images: List[np.ndarray] = []
     for i in range(masks.shape[-1]):
         mask = masks[:, :, i]
@@ -26,7 +26,7 @@ def crop_masks(image: np.ndarray, masks: np.ndarray) -> List[np.ndarray]:
 
 
 def remove_masks(image: np.ndarray, masks: np.ndarray) -> np.ndarray:
-    """将原图中掩膜对应区域置白后返回。"""
+    """Return image with mask regions set to white."""
     combined_mask = np.any(masks > 0, axis=-1)
     combined_mask = combined_mask.astype(np.uint8) * 255
     fill_value = 255 if image.ndim == 2 else [255, 255, 255]

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MarkushReco 统一推理与后处理流水线包 (Pipeline Package)."""
+"""MarkushReco Unified Inference and Postprocessing Pipeline Package."""
 
 from .schemas import (
     AtomDict,
@@ -12,6 +12,7 @@ from .schemas import (
     MolRecBenchCarbonDict,
     MolRecBenchSmilesRecord,
     SubstituentDebugDict,
+    PostprocessOptions,
     validate_mol_pred,
     validate_repeat_unit,
     validate_position_variation,
@@ -26,9 +27,15 @@ from .formatters import (
     create_empty_smiles_record,
     try_build_from_cache,
 )
+from .postprocessing_batch import (
+    _process_batch_postprocess,
+    process_batch_postprocess,
+)
+from .batch_prefetcher import StreamingBatchLoader
 from .markush_pipeline import (
     process_markush_images_to_molrecbench,
     process_markush_images_to_cxsmiles,
+    stream_markush_images_to_cxsmiles,
 )
 
 __all__ = [
@@ -43,6 +50,7 @@ __all__ = [
     "MolRecBenchCarbonDict",
     "MolRecBenchSmilesRecord",
     "SubstituentDebugDict",
+    "PostprocessOptions",
     "validate_mol_pred",
     "validate_repeat_unit",
     "validate_position_variation",
@@ -51,12 +59,16 @@ __all__ = [
     "get_bond_endpoints",
     # Postprocessor
     "finalize_mol_pred_to_cxsmiles",
+    "_process_batch_postprocess",
+    "process_batch_postprocess",
     # Formatters
     "format_to_molrecbench",
     "create_empty_carbon_dict",
     "create_empty_smiles_record",
     "try_build_from_cache",
-    # Runner
+    # Runner & Streaming
+    "StreamingBatchLoader",
     "process_markush_images_to_molrecbench",
     "process_markush_images_to_cxsmiles",
+    "stream_markush_images_to_cxsmiles",
 ]

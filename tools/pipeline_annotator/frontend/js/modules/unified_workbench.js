@@ -120,7 +120,7 @@
           b.is_scaffold = !!(mol.is_scaffold || b.role === 'scaffold');
           if (mol.locked !== undefined) b.locked = Boolean(mol.locked);
           else if (b.locked !== undefined) mol.locked = Boolean(b.locked);
-          if (mol.crop_path) b.crop_path = mol.crop_path;
+          if (!b.crop_path && mol.crop_path) b.crop_path = mol.crop_path;
         }
       });
     },
@@ -237,10 +237,8 @@
       const statusMsg = useVlm
         ? t('workbench.reRecognizingVlmStatus', '正在使用 MinerU VLM 重新识别选区', 'Re-recognizing selected boxes with MinerU VLM')
         : t('workbench.reRecognizingStatus', '正在重新识别选区', 'Re-recognizing selected boxes');
-      if (app?._showCanvasFloatingStatus) {
-        app._showCanvasFloatingStatus(null, statusMsg, false);
-      }
-
+      if (app?._showCanvasFloatingStatus) app._showCanvasFloatingStatus(null, statusMsg, false);
+      if (app) app._isInPlaceReRecognizing = true;
       try {
         if (molBoxes.length > 0 && window.API?.reRecognizeSeparator) {
           const targetIds = new Set(molBoxes.map(b => b.id));
@@ -271,9 +269,11 @@
               smiles: b.smiles || '',
               cxsmiles: b.cxsmiles || b.smiles || '',
             }));
+          let hadVlmFallback = false, lastVlmDetails = '';
           for (const box of docBoxes) {
             const cat = box.category === 'table' ? 'table' : 'text';
             const res = await window.API.reOcr(taskId, box.bbox, cat, useVlm, liveMols);
+            if (res && res.vlm_failed) { hadVlmFallback = true; lastVlmDetails = res.vlm_error_details || ''; }
             const liveBox = (editor.boxes || []).find(b => b.id === box.id) || box;
             if (res) {
               [box, liveBox].forEach(tb => {
@@ -283,10 +283,7 @@
                 if (res.cells) tb.cells = res.cells;
                 if (res.cell_bboxes) tb.cell_bboxes = res.cell_bboxes;
                 if (cat === 'text' && !tb.user_text_type_override && (!tb.text_type || tb.text_type === 'other_text') && res.text_type) {
-                  tb.text_type = res.text_type;
-                  tb.role = res.text_type;
-                  tb.is_label = Boolean(res.is_label);
-                  tb.is_caption = (res.text_type === 'label_text');
+                  tb.text_type = res.text_type; tb.role = res.text_type; tb.is_label = Boolean(res.is_label); tb.is_caption = (res.text_type === 'label_text');
                   const hasLink = Boolean(tb.linked_mol_id || (Array.isArray(tb.linked_mol_ids) && tb.linked_mol_ids.length));
                   if (!hasLink && (res.linked_mol_id || (Array.isArray(res.linked_mol_ids) && res.linked_mol_ids.length))) {
                     tb.linked_mol_ids = Array.isArray(res.linked_mol_ids) && res.linked_mol_ids.length ? [...res.linked_mol_ids] : [res.linked_mol_id];
@@ -294,16 +291,27 @@
                   }
                 }
                 if (cat === 'text' && Array.isArray(res.markush_entries) && res.markush_entries.length > 0 && !tb.markush_manual_override) {
-                  tb.markush_entries = res.markush_entries;
-                  tb.markush_r_groups = Array.isArray(res.markush_r_groups) ? res.markush_r_groups : [];
+                  tb.markush_entries = res.markush_entries; tb.markush_r_groups = Array.isArray(res.markush_r_groups) ? res.markush_r_groups : [];
                 }
               });
+              box.is_dirty = false; liveBox.is_dirty = false;
+              editor.markBoxesDirty?.([box.id], false);
               if (window.StageDocMarkush?.recalcStructuredMarkush) {
                 await window.StageDocMarkush.recalcStructuredMarkush(app, liveBox, { useLlm: false, forceRule: true }).catch(() => {});
               }
+            } else {
+              box.is_dirty = false; liveBox.is_dirty = false;
+              editor.markBoxesDirty?.([box.id], false);
             }
-            box.is_dirty = false; liveBox.is_dirty = false;
-            editor.markBoxesDirty?.([box.id], false);
+          }
+          if (useVlm && hadVlmFallback) {
+            app?.showErrorDialog?.({
+              title: t('inspector.vlmMissingTitle', 'MinerU VLM 视觉大模型未就绪', 'MinerU VLM Engine Unavailable'),
+              code: 'VLM_NOT_CONFIGURED',
+              message: t('inspector.vlmMissingDesc', '当前服务器尚未安装 MinerU VLM 视觉模型权重或运行依赖，已为您自动降级至标准轻量 OCR 引擎。', 'MinerU VLM weights not found; fell back to standard OCR.'),
+              suggestion: '1. 若需启用 MinerU Standard Tier 视觉大模型，请确保服务器已下载完整权重；\n2. 轻量版纯 ONNX 引擎已为您正常完成本次识别。',
+              details: lastVlmDetails || null,
+            });
           }
         }
         editor.commitCheckpoint?.();
@@ -319,7 +327,13 @@
       } catch (err) {
         const errText = `${t('workbench.reRecognizeError', '重新识别失败:', 'Re-recognition failed:')} ${err.message || err}`;
         if (app?._stopProgressTracker) app._stopProgressTracker(errText, false);
-        app?.showToast?.(errText, 'error', 3000);
+        app?.showErrorDialog?.({
+          title: t('workbench.reRecognizeError', '选区重新识别失败', 'Re-recognition Failed'),
+          code: 'OCR_ERROR', message: err.message || String(err),
+          suggestion: '请检查后端服务日志与网络连接。', details: err.stack,
+        });
+      } finally {
+        setTimeout(() => { if (app) app._isInPlaceReRecognizing = false; }, 800);
       }
     },
 
@@ -447,16 +461,12 @@
       if (countEl) countEl.textContent = boxes ? boxes.length : 0;
       modal.style.display = 'flex';
       const confirmBtn = document.getElementById('btn-confirm-re-recognize');
-      const hideModal = () => {
-        modal.style.display = 'none';
-        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = t('common.confirm', '确认', 'Confirm'); }
-      };
+      const hideModal = () => { modal.style.display = 'none'; if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = t('common.confirm', '确认', 'Confirm'); } };
       document.getElementById('btn-close-re-recognize')?.addEventListener('click', hideModal, { once: true });
       document.getElementById('btn-cancel-re-recognize')?.addEventListener('click', hideModal, { once: true });
       if (confirmBtn) {
         confirmBtn.onclick = async () => {
-          confirmBtn.disabled = true;
-          confirmBtn.textContent = t('common.loading', '加载中...', 'Loading...');
+          confirmBtn.disabled = true; confirmBtn.textContent = t('common.loading', '加载中...', 'Loading...');
           try {
             const res = await window.API.reRecognizeSeparator(curTask.id, { boxes });
             if (res?.molecules && app) {
@@ -471,15 +481,13 @@
             }
             hideModal();
             app.showToast(t('workbench.reRecognizeDone', '选区增量重新识别已完成！', 'Incremental re-recognition completed!'), 'success', 3000);
-            app.updateTaskPill(curTask.id, 'separator', 'confirmed');
-            app.updateTaskPill(curTask.id, 'mol', 'pending');
+            app.updateTaskPill(curTask.id, 'separator', 'confirmed'); app.updateTaskPill(curTask.id, 'mol', 'pending');
             const activeStages = app.currentSession?.active_stages || [];
             if (activeStages.includes('mol')) app.switchStage('mol');
             else await app.loadStageData(curTask.id, app.currentStage);
           } catch (err) {
             app.showToast(`${t('workbench.reRecognizeError', '重新识别失败:', 'Re-recognition failed:')} ${err.message}`, 'error', 3500);
-            confirmBtn.disabled = false;
-            confirmBtn.textContent = t('common.confirm', '确认', 'Confirm');
+            confirmBtn.disabled = false; confirmBtn.textContent = t('common.confirm', '确认', 'Confirm');
           }
         };
       }

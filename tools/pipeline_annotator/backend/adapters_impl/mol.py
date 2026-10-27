@@ -288,7 +288,7 @@ class MolAdapter:
             return {
                 "mol_id": box.get("label", f"MOL_{idx:02d}"), "crop_path": crop_path,
                 "bbox": safe_bx, "crop_box": safe_bx, "atoms": [], "bonds": [],
-                "brackets": brackets, "position_variations": [], "smiles": "", "cxsmiles": "",
+                "brackets": [], "position_variations": [], "smiles": "", "cxsmiles": "",
                 "score": 0.0, "status": "error", "has_scaffold": False,
                 "warning": f"OCSR recognition error: {str(e)}", "role": "general", "is_scaffold": False,
             }

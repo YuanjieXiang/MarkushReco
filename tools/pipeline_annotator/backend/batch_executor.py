@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 
 
 class BatchExecutor:
-    """负责高吞吐微批次 (SEPARATOR / MOL) 批处理、增量重识与确认流转"""
+    """High-throughput micro-batch execution (SEPARATOR / MOL), incremental re-recognition, and workflow confirmation"""
 
     @classmethod
     def _execute_batch_stage(
@@ -317,6 +317,7 @@ class BatchExecutor:
                 "image_path": image_path,
                 "has_scaffold": any(m.get("is_scaffold") or m.get("role") == "scaffold" for m in merged_molecules),
             }
+            engine.storage.invalidate_stage(task_id, StageName.MOL.value, clear_confirmed=True, clear_raw=False)
             engine.storage.save_stage_data(task_id, StageName.MOL.value, merged_data, is_confirmed=False)
             engine.storage.update_stage_status(task_id, StageName.MOL.value, StageStatus.AWAITING_REVIEW, is_modified=True)
             TaskOrchestrator.sync_mol_doc_relations(engine, task_id, active_stages)
@@ -407,6 +408,11 @@ class BatchExecutor:
             "task_id": task_id, "stage": stage_name,
             "status": StageStatus.CONFIRMED.value, "is_modified": is_modified,
         })
+        if stage_name == StageName.COMPOUND.value and hasattr(engine.storage, "cleanup_task_cache"):
+            try:
+                engine.storage.cleanup_task_cache(task_id)
+            except Exception as ce:
+                log.debug(f"BatchExecutor: Post-review cleanup skipped: {ce}")
         if hasattr(engine, "submit_cpu_bg") and not engine.priority_queue.is_idle():
             engine.submit_cpu_bg(_sync_and_precalc)
         else:

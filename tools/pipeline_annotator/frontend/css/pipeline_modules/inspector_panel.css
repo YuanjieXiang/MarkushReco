@@ -1,0 +1,167 @@
+/* ==========================================================================
+   Right Sidebar (Inspector & Toolbox)
+   ========================================================================== */
+.sidebar-right {
+  width: 320px;
+  min-width: 260px;
+  max-width: 750px;
+  background-color: var(--bg-card);
+  border-left: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+  flex-shrink: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+}
+
+.sidebar-right::-webkit-scrollbar,
+.sidebar-cards-container::-webkit-scrollbar,
+.dockable-panel .card-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sidebar-right::-webkit-scrollbar-track,
+.sidebar-cards-container::-webkit-scrollbar-track,
+.dockable-panel .card-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-right::-webkit-scrollbar-thumb,
+.sidebar-cards-container::-webkit-scrollbar-thumb,
+.dockable-panel .card-body::-webkit-scrollbar-thumb {
+  background-color: var(--border-color);
+  border-radius: 3px;
+}
+
+.sidebar-right::-webkit-scrollbar-thumb:hover,
+.sidebar-cards-container::-webkit-scrollbar-thumb:hover,
+.dockable-panel .card-body::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+
+.dockable-panel-docked .card-body {
+  max-height: 520px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+}
+
+.btn-edit-topology {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.panel-section {
+  border-bottom: 1px solid var(--border-color);
+  padding: 12px 14px;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.panel-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-dark);
+  color: var(--accent-cyan);
+}
+
+.panel-body {
+  font-size: 12px;
+  color: var(--text-main);
+}
+
+.panel-divider {
+  height: 1px;
+  background: var(--border-color);
+  margin: 10px 0;
+}
+
+.empty-hint {
+  font-size: 12px;
+  color: var(--text-dim);
+  text-align: center;
+  padding: 20px 0;
+}
+
+.btn-danger-outline {
+  background: transparent;
+  border: 1px solid var(--accent-red);
+  color: var(--accent-red);
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.btn-danger-outline:hover {
+  background: var(--accent-red);
+  color: #fff;
+}
+
+.progress-bar-container {
+  width: 100%;
+  height: 6px;
+  background: var(--bg-dark);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-blue), var(--accent-cyan));
+  transition: width 0.3s ease;
+}
+
+.progress-stats-text {
+  font-size: 11px;
+  color: var(--text-dim);
+  text-align: right;
+}
+
+.current-session-row {
+  background: rgba(59, 130, 246, 0.12) !important;
+}
+
+.badge-mode-mol_only {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.badge-mode-mol_extract {
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.badge-mode-full {
+  background: rgba(139, 92, 246, 0.15);
+  color: #c084fc;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+

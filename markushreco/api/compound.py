@@ -186,10 +186,16 @@ def assemble_compounds(
     assembled_compounds: List[Dict[str, Any]] = []
 
     for cmpd_id, r_groups, properties in normalized_items:
-        assembled_smi, success, hl_atoms, hl_bonds = assemble_compound_with_highlights(
+        res = assemble_compound_with_highlights(
             scaffold_cxsmiles=scaffold_cxsmiles,
             r_groups=r_groups,
+            include_pos_vars=True,
         )
+        if len(res) == 5:
+            assembled_smi, success, hl_atoms, hl_bonds, deriv_pos_vars = res
+        else:
+            assembled_smi, success, hl_atoms, hl_bonds = res
+            deriv_pos_vars = []
 
         props = calculate_mol_props(assembled_smi)
         valid = props["valid"]
@@ -217,6 +223,7 @@ def assemble_compounds(
             "assembled_successfully": success,
             "highlight_atoms": hl_atoms,
             "highlight_bonds": hl_bonds,
+            "position_variations": deriv_pos_vars,
         })
 
     return assembled_compounds

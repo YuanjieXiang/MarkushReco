@@ -1,7 +1,7 @@
 /**
  * MarkushReco Pipeline Annotator - Tree Hierarchy Module
- * 统一管理三级文件树 (Document / PDF -> Page / Task -> Entity / Molecule & Table)
- * 以及收纳箱折叠、视口联动聚焦与自适应模式降级
+ * Unified 3-level tree management (Document/PDF -> Page/Task -> Entity/Molecule & Table)
+ * along with storage box toggling, viewport focus, and adaptive mode fallback.
  */
 (function (window) {
   'use strict';
@@ -375,9 +375,10 @@
       try {
         const raw = localStorage.getItem('mr_task_review_statuses');
         const map = raw ? JSON.parse(raw) : {};
-        if (t.id && map[t.id]) {
-          t.review_status = map[t.id];
-          return map[t.id];
+        const key = t.session_id ? `${t.session_id}:${t.id}` : t.id;
+        if (key && map[key]) {
+          t.review_status = map[key];
+          return map[key];
         }
       } catch (_) {}
       const statuses = Object.values(t.stage_statuses || {});
@@ -391,7 +392,8 @@
       try {
         const raw = localStorage.getItem('mr_task_review_statuses');
         const map = raw ? JSON.parse(raw) : {};
-        if (t.id) map[t.id] = reviewStatus;
+        const key = t.session_id ? `${t.session_id}:${t.id}` : t.id;
+        if (key) map[key] = reviewStatus;
         localStorage.setItem('mr_task_review_statuses', JSON.stringify(map));
       } catch (_) {}
       if (t.id && window.API?.setTaskReviewStatus) {
@@ -402,6 +404,7 @@
     },
 
     getStatusDotInfo(t, app) {
+      const effApp = app || window.app;
       const tr = (k, zh, en) => {
         const isEn = window.MRI18n && typeof window.MRI18n.getLang === 'function' && window.MRI18n.getLang() === 'en-US';
         return window.MRI18n ? window.MRI18n.t(k, isEn ? en : zh) : (isEn ? en : zh);
@@ -409,32 +412,51 @@
       const rev = this.getTaskReviewStatus(t);
       const stMap = t?.stage_statuses || {};
       const statuses = Object.values(stMap);
-
-      if (rev === 'rejected' || t?.is_archived || statuses.includes('failed')) {
-        return { cls: 'dot-rejected', label: tr('status.dotRejected', '废弃 / 不通过', 'Rejected / Discarded') };
+      const isDone = (s) => s === 'awaiting_review' || s === 'confirmed' || s === 'skipped';
+      const mode = effApp?.pipelineMode || effApp?.currentSession?.mode || 'full';
+      
+      let coreStages;
+      const sessActive = effApp?.currentSession?.active_stages;
+      if (Array.isArray(sessActive) && sessActive.length > 0) {
+        coreStages = sessActive.filter(s => s !== 'compound');
+        if (coreStages.length === 0) coreStages = sessActive.slice();
+      } else if (mode === 'mol_only') {
+        coreStages = ['mol'];
+      } else if (mode === 'mol_extract') {
+        coreStages = ['separator', 'mol'];
+      } else {
+        coreStages = ['separator', 'mol', 'doc'];
       }
-      if (rev === 'approved' || (statuses.length > 0 && statuses.every(s => s === 'confirmed' || s === 'skipped'))) {
+      const allPredicted = coreStages.length > 0 && coreStages.every(s => isDone(stMap[s]));
+      const hasRunningOrQueued = statuses.some(s => s === 'running' || s === 'queued') || t?.status === 'processing';
+
+      // 严格守则：红色 (dot-rejected) 仅且仅有人工审核显式拒绝时显示！未拒绝绝不显示红色
+      if (rev === 'rejected') {
+        return { cls: 'dot-rejected', label: tr('status.dotRejected', '废弃 / 审核不通过', 'Rejected / Discarded') };
+      }
+      if (t?.is_archived) {
+        return { cls: 'dot-archived', label: tr('status.dotArchived', '已收纳 (无分子)', 'Archived (No Molecules)') };
+      }
+      if (rev === 'approved' || (statuses.length > 0 && coreStages.every(s => stMap[s] === 'confirmed' || stMap[s] === 'skipped'))) {
         return { cls: 'dot-confirmed', label: tr('status.dotApproved', '审核通过', 'Approved') };
       }
-      if (statuses.includes('running') || t?.status === 'processing') {
-        return { cls: 'dot-running', label: tr('status.dotRunning', '正在预测', 'Predicting') };
-      }
-      const isDone = (s) => s === 'awaiting_review' || s === 'confirmed' || s === 'skipped';
-      const mode = app?.pipelineMode || app?.currentSession?.mode || 'full';
-      const allPredicted = mode === 'mol_only'
-        ? isDone(stMap.mol)
-        : (mode === 'mol_extract' ? (isDone(stMap.separator) && isDone(stMap.mol)) : (isDone(stMap.separator) && isDone(stMap.mol) && isDone(stMap.doc)));
       if (allPredicted) {
         return { cls: 'dot-predicted', label: tr('status.dotPredicted', '所有预测完成 (待审核)', 'All Predictions Completed') };
       }
-      if (isDone(stMap.separator) || statuses.includes('awaiting_review') || statuses.includes('confirmed')) {
+      if (hasRunningOrQueued) {
+        return { cls: 'dot-running', label: tr('status.dotRunning', '正在预测', 'Predicting') };
+      }
+      if (statuses.includes('failed')) {
+        return { cls: 'dot-failed', label: tr('status.dotFailed', '预测异常 (可重试)', 'Prediction Error (Can Retry)') };
+      }
+      if (isDone(stMap.separator)) {
         return { cls: 'dot-awaiting', label: tr('status.dotAwaiting', '分子检测已预测 (待后续/待审核)', 'Molecule Detected (Awaiting)') };
       }
       return { cls: 'dot-pending', label: tr('status.dotPending', '未预测', 'Pending') };
     },
 
     getStatusDotClass(t) {
-      return this.getStatusDotInfo(t).cls;
+      return this.getStatusDotInfo(t, window.app).cls;
     }
   };
 

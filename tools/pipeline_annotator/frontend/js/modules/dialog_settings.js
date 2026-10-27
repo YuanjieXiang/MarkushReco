@@ -136,6 +136,8 @@
 
       const chkAutoSaveFallback = document.getElementById('settings-auto-save-props');
       if (chkAutoSaveFallback && typeof this.autoSaveProps === 'boolean') chkAutoSaveFallback.checked = this.autoSaveProps;
+      const chkNav = document.getElementById('settings-auto-save-nav');
+      if (chkNav) chkNav.checked = this.autoSaveOnNav !== false;
       const selLang = document.getElementById('settings-language');
       if (selLang) selLang.value = window.MRI18n?.currentLang || 'en-US';
       const selTheme = document.getElementById('settings-theme');
@@ -173,6 +175,9 @@
         const autoSaveProps = chkAutoSaveProps ? chkAutoSaveProps.checked : true;
         this.autoSaveProps = autoSaveProps;
         localStorage.setItem('pipeline_auto_save_props', String(autoSaveProps));
+        const autoSaveNav = document.getElementById('settings-auto-save-nav') ? document.getElementById('settings-auto-save-nav').checked : true;
+        this.autoSaveOnNav = autoSaveNav;
+        localStorage.setItem('pipeline_auto_save_nav', String(autoSaveNav));
 
         await API.updateSystemSettings({
           max_prefetch_pages: maxPrefetchPages,
@@ -238,11 +243,7 @@
           }
         };
 
-        inputEl.addEventListener('input', () => {
-          clearTimeout(debounceTimer);
-          debounceTimer = setTimeout(validate, 300);
-        });
-
+        inputEl.addEventListener('input', () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(validate, 300); });
         inputEl._validateUniqueness = validate;
       };
 

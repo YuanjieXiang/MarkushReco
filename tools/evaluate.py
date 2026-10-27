@@ -42,6 +42,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from markushreco.eval.evaluator import MarkushEvaluator
+from markushreco.eval.entity_counter import evaluate_dataset_entities, format_entity_summary_table
+from markushreco.eval.human_edit_distance import evaluate_dataset_hed, format_hed_summary_table
 
 
 def parse_model_args(pred_args: list[str]) -> dict[str, str]:
@@ -67,55 +69,201 @@ def parse_model_args(pred_args: list[str]) -> dict[str, str]:
     return models
 
 
+def _evaluate_and_display_all(
+    evaluator: MarkushEvaluator,
+    models: dict[str, str | Path | dict[str, str]],
+    gt_source: str | Path | dict[str, str],
+    dataset_name: str,
+    common_keys_only: bool = True,
+    output_path: str | Path | None = None,
+    verbose: bool = False,
+) -> dict[str, Any]:
+    """Shared evaluation and multi-dimensional display helper."""
+    gt_data = evaluator.load_data(gt_source)
+    loaded_models: dict[str, dict[str, str]] = {}
+    for m_name, m_src in models.items():
+        try:
+            loaded_models[m_name] = evaluator.load_data(m_src)
+        except Exception as exc:
+            print(f"[-] Warning: Failed to load model [{m_name}]: {exc}")
+
+    if common_keys_only and loaded_models:
+        eval_keys = set(gt_data.keys())
+        for m_data in loaded_models.values():
+            eval_keys &= set(m_data.keys())
+        print(f"[+] Common samples across all models: {len(eval_keys)} / Total GT: {len(gt_data)}")
+    else:
+        eval_keys = set(gt_data.keys())
+
+    eval_gt = {k: gt_data[k] for k in eval_keys}
+    eval_models = {
+        m_name: {k: m_data.get(k, "") for k in eval_keys}
+        for m_name, m_data in loaded_models.items()
+    }
+
+    results = evaluator.evaluate_models(
+        eval_models,
+        eval_gt,
+        common_keys_only=False,
+    )
+    table_str = evaluator.format_summary_table(results, dataset_name=dataset_name)
+    print(table_str)
+
+    hed_summaries: dict[str, dict[str, Any]] = {}
+    entity_summaries: dict[str, dict[str, Any]] = {}
+
+    for m_name, m_preds in eval_models.items():
+        try:
+            hed_summaries[m_name] = evaluate_dataset_hed(m_preds, eval_gt)
+            entity_summaries[m_name] = evaluate_dataset_entities(m_preds, eval_gt)
+        except Exception as exc:
+            if verbose:
+                print(f"[-] Warning: Failed to compute HED/Entities for {m_name}: {exc}")
+
+    if hed_summaries:
+        print(format_hed_summary_table(hed_summaries))
+    if entity_summaries:
+        print(format_entity_summary_table(entity_summaries))
+
+    full_export = {
+        "summary": results,
+        "human_edit_distance": hed_summaries,
+        "entity_diagnostics": entity_summaries,
+    }
+    if output_path:
+        evaluator.save_report(full_export, output_path)
+        print(f"\n[+] Full multi-dimensional evaluation report saved to: {output_path}")
+
+    return full_export
+
+
+def _find_gt_path(dataset_name: str, base_dir: Path) -> Path | None:
+    """Resolve ground truth file for a given dataset."""
+    gt_file = base_dir / f"{dataset_name}_gt.csv"
+    if gt_file.exists():
+        return gt_file
+    for cand in (
+        REPO_ROOT / "data" / "benchmark" / dataset_name / "gt.csv",
+        REPO_ROOT / "data" / dataset_name / "gt.csv",
+    ):
+        if cand.exists():
+            return cand
+    return None
+
+
 def evaluate_from_base_dir(
     base_dir: str | Path,
     dataset_name: str,
     evaluator: MarkushEvaluator,
-) -> dict[str, dict[str, Any]] | None:
+    verbose: bool = False,
+) -> dict[str, Any] | None:
     """Evaluate standard benchmark layout in base_dir."""
     b_dir = Path(base_dir)
-    gt_file = b_dir / f"{dataset_name}_gt.csv"
-    if not gt_file.exists():
-        # Fallback to data/{dataset_name}/gt.csv
-        data_gt = REPO_ROOT / "data" / dataset_name / "gt.csv"
-        if data_gt.exists():
-            gt_file = data_gt
-        else:
-            print(f"[-] Ground Truth file not found for dataset '{dataset_name}': {gt_file}")
-            return None
+    gt_file = _find_gt_path(dataset_name, b_dir)
+    if not gt_file:
+        print(f"[-] Ground Truth file not found for dataset '{dataset_name}'")
+        return None
 
-    # Common model search paths
-    candidate_models = [
-        ("MarkushReco", b_dir / "run" / f"{dataset_name}_output.csv"),
-        ("MolScribe_finetuned", b_dir / "run" / f"{dataset_name}_output_ms_finetuned.csv"),
-        ("MolNexTR_finetuned", b_dir / "run" / f"{dataset_name}_output_molnextr_finetuned.csv"),
-        ("MarkushGrapher (Baseline)", b_dir / "run" / f"markushgrapher_{dataset_name}_output.csv"),
+    candidate_specs = [
+        ("MarkushReco", [b_dir / "eval" / f"{dataset_name}_v3.csv", b_dir / "run" / f"{dataset_name}_output.csv"]),
+        ("MolScribe", [b_dir / "eval" / f"{dataset_name}_baseline.csv", b_dir / "run" / f"{dataset_name}_output_ms_finetuned.csv"]),
+        ("MarkushGlyph", [b_dir / "eval" / f"{dataset_name}_markushglyph.csv"]),
+        ("MarkushGrapher-2", [b_dir / "eval" / f"{dataset_name}_mg2.csv", b_dir / "run" / f"markushgrapher_{dataset_name}_output.csv"]),
+        ("MolParser", [b_dir / "eval" / f"{dataset_name}_molparser.csv", b_dir / "run" / f"molparser_{dataset_name}_output.csv"]),
     ]
 
     active_models: dict[str, str] = {}
-    for name, path in candidate_models:
-        if path.exists():
-            active_models[name] = str(path)
+    for name, paths in candidate_specs:
+        for p in paths:
+            if p.exists():
+                active_models[name] = str(p)
+                break
 
     if not active_models:
-        print(f"[-] No candidate model predictions found in {b_dir / 'run'} for '{dataset_name}'")
+        print(f"[-] No candidate model predictions found in {b_dir} for '{dataset_name}'")
         return None
 
     print(f"\n=======================================================")
-    print(f" 开始评估数据集: {dataset_name} (GT: {gt_file.name})")
+    print(f" Evaluating dataset: {dataset_name} (GT: {gt_file.name})")
     print(f"=======================================================")
 
-    results = evaluator.evaluate_models(
+    return _evaluate_and_display_all(
+        evaluator,
         active_models,
         str(gt_file),
+        dataset_name=dataset_name,
         common_keys_only=True,
+        verbose=verbose,
     )
-    return results
+
+
+def evaluate_combined_benchmark(
+    base_dir: str | Path,
+    evaluator: MarkushEvaluator,
+    output_path: str | Path | None = None,
+    verbose: bool = False,
+) -> dict[str, Any] | None:
+    """Evaluate the complete combined benchmark across journal, uspto_markush, and ip5 (1001 samples)."""
+    b_dir = Path(base_dir)
+    datasets = ["journal", "uspto_markush", "ip5"]
+    combined_gt: dict[str, str] = {}
+    combined_models: dict[str, dict[str, str]] = {
+        "MarkushReco": {},
+        "MolScribe": {},
+        "MarkushGlyph": {},
+        "MarkushGrapher-2": {},
+        "MolParser": {},
+    }
+
+    for d in datasets:
+        gt_path = _find_gt_path(d, b_dir)
+        if not gt_path:
+            print(f"[-] Cannot run combined benchmark: missing GT for {d}")
+            return None
+        d_gt = evaluator.load_data(gt_path)
+        combined_gt.update(d_gt)
+
+        specs = [
+            ("MarkushReco", [b_dir / "eval" / f"{d}_v3.csv", b_dir / "run" / f"{d}_output.csv"]),
+            ("MolScribe", [b_dir / "eval" / f"{d}_baseline.csv", b_dir / "run" / f"{d}_output_ms_finetuned.csv"]),
+            ("MarkushGlyph", [b_dir / "eval" / f"{d}_markushglyph.csv"]),
+            ("MarkushGrapher-2", [b_dir / "eval" / f"{d}_mg2.csv", b_dir / "run" / f"markushgrapher_{d}_output.csv"]),
+            ("MolParser", [b_dir / "eval" / f"{d}_molparser.csv", b_dir / "run" / f"molparser_{d}_output.csv"]),
+        ]
+        for name, paths in specs:
+            found = False
+            for p in paths:
+                if p.exists():
+                    combined_models[name].update(evaluator.load_data(p))
+                    found = True
+                    break
+            if not found and verbose:
+                print(f"[-] Warning: missing prediction for model {name} on dataset {d}")
+
+    # Filter out empty models
+    active_models = {k: v for k, v in combined_models.items() if len(v) > 0}
+    if not active_models:
+        print("[-] No active models found for combined benchmark.")
+        return None
+
+    print(f"\n=======================================================")
+    print(f" Evaluating full benchmark (Combined Benchmark: 1001 samples)")
+    print(f"=======================================================")
+
+    return _evaluate_and_display_all(
+        evaluator,
+        active_models,
+        combined_gt,
+        dataset_name="Combined Benchmark (1001 Samples)",
+        common_keys_only=True,
+        output_path=output_path,
+        verbose=verbose,
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Markush evaluation tool (Glyph Strict Graph Match + MG2 official metrics)"
+        description="Markush evaluation tool (Glyph Strict Graph Match + MG2 official metrics + HED + Entities)"
     )
     parser.add_argument("--gt", type=str, help="Path to Ground Truth CSV or JSONL file")
     parser.add_argument(
@@ -153,23 +301,37 @@ def main() -> int:
         help="Evaluate all GT samples even if missing in predictions (default: evaluate common samples)",
     )
     parser.add_argument(
+        "-w", "--workers",
+        type=int,
+        default=1,
+        help="Number of parallel worker processes for benchmark evaluation (default: 1)",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Enable detailed progress logging",
     )
 
     args = parser.parse_args()
-    evaluator = MarkushEvaluator(verbose=args.verbose)
+    evaluator = MarkushEvaluator(verbose=args.verbose, workers=args.workers)
 
     # Mode 1: Base directory multi-dataset evaluation
     if args.base_dir and (args.dataset or not args.gt):
+        if args.dataset in ("combined", "overall", "total"):
+            evaluate_combined_benchmark(args.base_dir, evaluator, output_path=args.output, verbose=args.verbose)
+            return 0
+
         datasets = ["journal", "uspto_markush", "ip5"] if (args.dataset in ("all", None)) else [args.dataset]
         all_results: dict[str, Any] = {}
         for d in datasets:
-            res = evaluate_from_base_dir(args.base_dir, d, evaluator)
+            res = evaluate_from_base_dir(args.base_dir, d, evaluator, verbose=args.verbose)
             if res:
                 all_results[d] = res
-                print(evaluator.format_summary_table(res, dataset_name=d))
+
+        if args.dataset in ("all", None):
+            comb_res = evaluate_combined_benchmark(args.base_dir, evaluator, verbose=args.verbose)
+            if comb_res:
+                all_results["combined"] = comb_res
 
         if args.output and all_results:
             evaluator.save_report(all_results, args.output)
@@ -188,21 +350,15 @@ def main() -> int:
     print(f"\n[+] Ground Truth: {args.gt}")
     print(f"[+] Evaluating {len(models)} model(s): {', '.join(models.keys())}")
 
-    results = evaluator.evaluate_models(
+    _evaluate_and_display_all(
+        evaluator,
         models,
         args.gt,
+        dataset_name=args.dataset_name,
         common_keys_only=common_keys_only,
+        output_path=args.output,
+        verbose=args.verbose,
     )
-
-    # Print summary table
-    table_str = evaluator.format_summary_table(results, dataset_name=args.dataset_name)
-    print(table_str)
-
-    # Save report if requested
-    if args.output:
-        evaluator.save_report(results, args.output)
-        print(f"\n[+] Evaluation report successfully saved to: {args.output}")
-
     return 0
 
 

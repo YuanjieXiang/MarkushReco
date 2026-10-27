@@ -1,0 +1,30 @@
+# ==========================================================
+# MarkushReco Pipeline Configuration (Benchmark Evaluation Profile)
+# Strictly aligned with public benchmark GT annotations (IP5 / USPTO Markush / Journal)
+# ==========================================================
+
+pipeline:
+  device: "cuda"
+  batch_size: 4
+  use_fp16: false                      # Mixed precision inference switch
+
+  # Recognition and OCR synergy strategy
+  ocr_repair_mode: "competitive"       # competitive: competitive completion (recommended)
+
+  # Normalization and deduplication (V3 autoregressive decoding corrections)
+  dedup_coincident_atoms: true         # Deduplicate coincident overlapping atoms
+  dedup_thr_px: 2.0                    # Coincident threshold (pixels)
+  normalize_explicit_hydrogen: true    # Normalize explicit hydrogens to implicit RDKit hydrogens
+
+  # Markush variables and chemical semantics (Benchmark alignment profile)
+  expand_superatoms: false             # Retain abbreviation labels (Ac, Et, Ph, COOH) without expansion
+  expand_position_variations: true     # Maintain position variation tags
+  connect_position_variations: false   # Benchmark: keep position variations as disjoint fragments (*C.*C...)
+  prune_placeholders: false            # Benchmark: retain ring placeholder atoms (*) matching GT indices
+  include_occupied_ring_atoms: true    # Benchmark: map full ring candidate atoms
+  filter_noise_fragments: true         # Filter disconnected small aliphatic noise fragments
+  b_as_element: false                  # Force boron element interpretation for 'B' (false allows Markush label B)
+
+  # Cache configuration
+  cache_dir: "experiments/pred_cache"
+  cache_enabled: false

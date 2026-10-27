@@ -9,7 +9,10 @@ from any specific downstream output format.
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+import numpy as np
 
 from markushreco.api.types import (
     AtomDict,
@@ -48,7 +51,7 @@ class _BaseSchema(BaseModel):
 
 
 class AtomNode(_BaseSchema):
-    """分子图原子节点契约"""
+    """Molecular graph atom node contract"""
     id: int
     x: float
     y: float
@@ -61,13 +64,9 @@ class AtomNode(_BaseSchema):
 
     def to_dict(self) -> AtomDict:
         d: AtomDict = {
-            "id": self.id,
-            "x": self.x,
-            "y": self.y,
-            "symbol": self.symbol,
-            "charge": self.charge,
-            "label": self.label,
-            "is_attachment_point": self.is_attachment_point,
+            "id": self.id, "x": self.x, "y": self.y,
+            "symbol": self.symbol, "atom_symbol": self.symbol, "charge": self.charge,
+            "label": self.label, "is_attachment_point": self.is_attachment_point,
             "ocr_overridden": self.ocr_overridden,
         }
         if self.raw_properties:
@@ -84,34 +83,26 @@ class AtomNode(_BaseSchema):
         sym_str = str(sym).strip()
         lab_str = str(lab).strip() if lab is not None else ""
         if sym_str in ("*", "[*]"):
-            sym = "*"
-            is_ap = (not lab_str or lab_str.upper() in ("*", "[*]", "_AP", "AP"))
+            sym, is_ap = "*", (not lab_str or lab_str.upper() in ("*", "[*]", "_AP", "AP"))
         elif sym_str.upper() in ("_AP", "AP") or lab_str.upper() in ("*", "[*]", "_AP", "AP"):
-            sym = "*"
-            is_ap = True
+            sym, is_ap = "*", True
         else:
             is_ap = bool(d.get("attachment_point", False) or d.get("is_attachment_point", False))
             if is_ap and lab_str and lab_str.upper() not in ("*", "[*]", "_AP", "AP"):
                 is_ap = False
         if is_ap and (not lab_str or lab_str.upper() in ("*", "[*]", "_AP", "AP")):
             lab = "_AP"
-        raw_keys = ("id", "x", "y", "symbol", "atom_symbol", "charge", "label",
-                    "attachment_point", "ocr_overridden")
+        raw_keys = ("id", "x", "y", "symbol", "atom_symbol", "charge", "label", "attachment_point", "ocr_overridden")
         return cls(
-            id=atom_id,
-            x=float(d.get("x", 0.0)),
-            y=float(d.get("y", 0.0)),
-            symbol=str(sym),
-            charge=int(d.get("charge", 0)),
-            label=lab,
-            is_attachment_point=is_ap,
-            ocr_overridden=bool(d.get("ocr_overridden", False)),
+            id=atom_id, x=float(d.get("x", 0.0)), y=float(d.get("y", 0.0)),
+            symbol=str(sym), charge=int(d.get("charge", 0)), label=lab,
+            is_attachment_point=is_ap, ocr_overridden=bool(d.get("ocr_overridden", False)),
             raw_properties={k: v for k, v in d.items() if k not in raw_keys},
         )
 
 
 class BondEdge(_BaseSchema):
-    """分子图化学键边契约"""
+    """Molecular graph chemical bond edge contract"""
     id: int
     u: int
     v: int
@@ -126,6 +117,7 @@ class BondEdge(_BaseSchema):
             "v": self.v,
             "atom1": self.u,
             "atom2": self.v,
+            "endpoint_atoms": (self.u, self.v),
             "order": self.order,
             "type": self.order,
             "bond_type": self.bond_type,
@@ -160,7 +152,7 @@ class BondEdge(_BaseSchema):
 
 
 class BracketData(_BaseSchema):
-    """括号标注组件契约"""
+    """Bracket annotation component contract"""
     id: int
     group_id: int = 1
     type: str = "left"
@@ -185,7 +177,7 @@ class BracketData(_BaseSchema):
 
 
 class PositionVariationData(_BaseSchema):
-    """位置可变基团拓扑与候选连接位点契约"""
+    """Position variation topology and candidate attachment sites contract"""
     ring_id: int
     anchor_idx: int
     branch_nodes: List[int] = Field(default_factory=list)
@@ -194,18 +186,15 @@ class PositionVariationData(_BaseSchema):
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            "ring_id": self.ring_id,
-            "anchor_idx": self.anchor_idx,
-            "branch_nodes": list(self.branch_nodes),
-            "ring_atoms": list(self.ring_atoms),
+            "ring_id": self.ring_id, "anchor_idx": self.anchor_idx,
+            "branch_nodes": list(self.branch_nodes), "ring_atoms": list(self.ring_atoms),
             "candidate_atoms": list(self.candidate_atoms),
         }
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "PositionVariationData":
         return cls(
-            ring_id=int(d.get("ring_id", 0)),
-            anchor_idx=int(d.get("anchor_idx", 0)),
+            ring_id=int(d.get("ring_id", 0)), anchor_idx=int(d.get("anchor_idx", 0)),
             branch_nodes=[int(x) for x in d.get("branch_nodes", [])],
             ring_atoms=[int(x) for x in d.get("ring_atoms", [])],
             candidate_atoms=[int(x) for x in d.get("candidate_atoms", [])],
@@ -213,7 +202,7 @@ class PositionVariationData(_BaseSchema):
 
 
 class RepeatUnitData(_BaseSchema):
-    """重复单元契约"""
+    """Repeat unit contract"""
     group_id: int = 1
     subscript: str = "n"
     inside_atoms: List[int] = Field(default_factory=list)
@@ -251,7 +240,7 @@ class RepeatUnitData(_BaseSchema):
 
 
 class MolGraph(_BaseSchema):
-    """标准中间化学图模型 (Standard Molecular Graph Representation)."""
+    """Standard Molecular Graph Representation model."""
     atoms: List[AtomNode] = Field(default_factory=list)
     bonds: List[BondEdge] = Field(default_factory=list)
     brackets: List[BracketData] = Field(default_factory=list)
@@ -318,6 +307,98 @@ class MolGraph(_BaseSchema):
         from markushreco.api.builder import molgraph_to_pred
         return molgraph_to_pred(self, normalized_coords=normalized_coords)
 
+    def to_carbon_graph(self) -> Dict[str, Any]:
+        """Convert to MolRecBench CARBON topology dictionary using converter."""
+        from markushreco.api.converters.carbon import molgraph_to_carbon_graph
+        return molgraph_to_carbon_graph(self)
+
+    def to_rdkit(self, sanitize: bool = False) -> Any:
+        """Instantiate an RDKit Mol object from this graph (via CXSMILES or SMILES)."""
+        from rdkit import Chem
+        cxsmi = self.cxsmiles or self.smiles
+        if not cxsmi:
+            return None
+        params = Chem.SmilesParserParams()
+        params.sanitize = sanitize
+        params.strictCXSMILES = False
+        try:
+            clean_smi = cxsmi.split("|")[0].strip() if "|" in cxsmi else cxsmi
+            mol = Chem.MolFromSmiles(clean_smi, params)
+            if mol is None and cxsmi:
+                mol = Chem.MolFromSmiles(cxsmi, params)
+            return mol
+        except Exception:
+            return None
+
+    def visualize_overlay(
+        self,
+        image: Union[np.ndarray, Any],
+        alpha: float = 0.70,
+        **kwargs: Any,
+    ) -> np.ndarray:
+        """Render molecular graph overlay on base image (Mode 1: build_stage_gallery Col 4).
+
+        Draws bonds (emerald single, sky-blue double, orange triple, purple aromatic)
+        and atom capsules at exact predicted coordinates on the image.
+        """
+        from markushreco.core.utils.visualize import visualize_mol_graph
+        return visualize_mol_graph(image, self.to_pred(), alpha=alpha, **kwargs)
+
+    def visualize_real_coords(
+        self,
+        size: Tuple[int, int] = (650, 650),
+        output_format: str = "pil",
+        save_path: Optional[Union[str, Path]] = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Render molecule on clean white canvas preserving real coordinates (Mode 2: build_stage_gallery Col 5).
+
+        Preserves the author's original patent layout without RDKit 120-degree distortion.
+        """
+        from markushreco.chemistry.visualization.depict_engine import render_markush_structure
+        return render_markush_structure(
+            self.to_pred(),
+            mode="real_coords",
+            size=size,
+            output_format=output_format,
+            save_path=save_path,
+            **kwargs,
+        )
+
+    def visualize_standard_2d(
+        self,
+        size: Tuple[int, int] = (650, 650),
+        output_format: str = "pil",
+        save_path: Optional[Union[str, Path]] = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Render molecule in textbook standard 2D layout (Mode 3: build_stage_gallery Col 2/3).
+
+        Features radial variable position distribution with dashed lines pointing to ring center.
+        """
+        from markushreco.chemistry.visualization.depict_engine import render_markush_structure
+        data = self.cxsmiles or self.to_pred()
+        return render_markush_structure(
+            data,
+            mode="standard_2d",
+            size=size,
+            output_format=output_format,
+            save_path=save_path,
+            **kwargs,
+        )
+
+    def prune_placeholders(self) -> "MolGraph":
+        """Return a new MolGraph with in-ring placeholder carbon atoms pruned."""
+        return MolGraph.from_pred(
+            pred=self.to_pred(normalized_coords=False),
+            image_shape=self.image_size[::-1] if self.image_size else None,
+            brackets=self.brackets,
+            position_variations=self.position_variations,
+            repeat_units=self.repeat_units,
+            metadata=self.metadata,
+            prune_placeholders=True,
+        )
+
     @classmethod
     def from_pred(
         cls,
@@ -327,6 +408,7 @@ class MolGraph(_BaseSchema):
         position_variations: Optional[List[Any]] = None,
         repeat_units: Optional[List[Any]] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        prune_placeholders: bool = False,
     ) -> "MolGraph":
         from markushreco.api.builder import pred_to_molgraph
         return pred_to_molgraph(
@@ -336,31 +418,14 @@ class MolGraph(_BaseSchema):
             position_variations=position_variations,
             repeat_units=repeat_units,
             metadata=metadata,
+            prune_placeholders=prune_placeholders,
         )
 
 
 __all__ = [
-    "AtomNode",
-    "BondEdge",
-    "BracketData",
-    "PositionVariationData",
-    "RepeatUnitData",
-    "MolGraph",
-    "AtomDict",
-    "BondDict",
-    "CrossingBondDict",
-    "RepeatUnitDict",
-    "PositionVariationDict",
-    "AttachmentPointDict",
-    "MolPredDict",
-    "MolRecBenchCarbonDict",
-    "MolRecBenchSmilesRecord",
-    "SubstituentDebugDict",
-    "validate_mol_pred",
-    "validate_repeat_unit",
-    "validate_position_variation",
-    "get_atom_symbol",
-    "get_atom_coords",
-    "get_bond_endpoints",
-    "clone_mol_pred",
+    "AtomNode", "BondEdge", "BracketData", "PositionVariationData", "RepeatUnitData", "MolGraph",
+    "AtomDict", "BondDict", "CrossingBondDict", "RepeatUnitDict", "PositionVariationDict",
+    "AttachmentPointDict", "MolPredDict", "MolRecBenchCarbonDict", "MolRecBenchSmilesRecord",
+    "SubstituentDebugDict", "validate_mol_pred", "validate_repeat_unit", "validate_position_variation",
+    "get_atom_symbol", "get_atom_coords", "get_bond_endpoints", "clone_mol_pred",
 ]

@@ -177,7 +177,7 @@ class DocAdapter:
 
     def _re_ocr_text(self, crop: np.ndarray, crop_w: int, crop_h: int, use_vlm: bool = False) -> Dict[str, Any]:
         blocks: List[TextBlock] = []
-        pad = 12
+        vlm_error_msg = None
         if use_vlm:
             try:
                 doc_rec = self._get_recognizer()
@@ -192,8 +192,9 @@ class DocAdapter:
                             blocks.append(TextBlock(text=cnt, bbox=bx if len(bx) == 4 else [0, 0, crop_w, crop_h]))
                     if blocks:
                         full_text = "\n".join(merge_row_texts(sort_text_blocks(blocks, y_threshold=10.0))).strip()
-                        return {"category": "text", "text": correct_chemical_text(full_text) if full_text else "", "table_html": "", "table_md": "", "score": 1.0}
+                        return {"category": "text", "text": correct_chemical_text(full_text) if full_text else "", "table_html": "", "table_md": "", "score": 1.0, "vlm_used": True}
             except Exception as e_vlm:
+                vlm_error_msg = str(e_vlm)
                 log.warning(f"_re_ocr_text VLM attempt failed, falling back to basic: {e_vlm}")
         line_bboxes, line_crops = [], []
         try:
@@ -246,13 +247,16 @@ class DocAdapter:
             if txt:
                 blocks.append(TextBlock(text=txt, bbox=[0, 0, crop_w, crop_h]))
         full_text = "\n".join(merge_row_texts(sort_text_blocks(blocks, y_threshold=10.0))).strip() if blocks else ""
-        return {"category": "text", "text": correct_chemical_text(full_text) if full_text else "", "table_html": "", "table_md": "", "score": 1.0}
+        res = {"category": "text", "text": correct_chemical_text(full_text) if full_text else "", "table_html": "", "table_md": "", "score": 1.0}
+        if use_vlm:
+            res["vlm_failed"] = True
+            res["vlm_warning"] = "未检测到 MinerU VLM 模型权重或运行环境，已降级为标准轻量 OCR 引擎。"
+            res["vlm_error_details"] = vlm_error_msg or "VLM returned no text or standard tier unconfigured"
+        return res
 
-    def re_ocr_region(
-        self, doc_image: Union[str, np.ndarray], bbox: List[int], category: str = "text",
-        pdf_path: Optional[str] = None, page_index: Optional[int] = None,
-        mols: Optional[List[Dict[str, Any]]] = None, use_vlm: bool = False,
-    ) -> Dict[str, Any]:
+    def re_ocr_region(self, doc_image: Union[str, np.ndarray], bbox: List[int], category: str = "text",
+                      pdf_path: Optional[str] = None, page_index: Optional[int] = None,
+                      mols: Optional[List[Dict[str, Any]]] = None, use_vlm: bool = False) -> Dict[str, Any]:
         """对用户拉框或微调的指定选区执行高精度即时单块重识别 (Re-OCR)，支持 basic 与按需 VLM"""
         if category in ("molecule", "mol"):
             return {"category": "molecule", "text": "", "table_html": "", "table_md": "", "score": 1.0}
@@ -274,8 +278,7 @@ class DocAdapter:
                 tbl_res = self._re_ocr_table(crop, crop_w, crop_h, bbox=abs_bbox, page_size=(w, h), pdf_path=pdf_path, page_index=page_index, use_vlm=use_vlm)
                 if tbl_res is not None:
                     tbl_res["bbox"] = abs_bbox
-                    if mols:
-                        apply_table_molecule_exclusion(tbl_res, mols)
+                    if mols: apply_table_molecule_exclusion(tbl_res, mols)
                 return tbl_res or empty_res
             txt_res = None
             if not use_vlm and pdf_path and os.path.exists(str(pdf_path)) and str(pdf_path).lower().endswith(".pdf"):
@@ -283,13 +286,11 @@ class DocAdapter:
                 pdf_txts = _extract_pdf_figure_texts(pdf_path, page_index or 1, w, h, [abs_bbox], [], [], ChemOcrCorrector())
                 blocks = [TextBlock(text=t["text"], bbox=t["bbox"]) for t in (pdf_txts or []) if t.get("text")]
                 merged = "\n".join(merge_row_texts(sort_text_blocks(blocks, y_threshold=10.0))).strip() if blocks else ""
-                if merged:
-                    txt_res = {"category": "text", "text": correct_chemical_text(merged), "table_html": "", "table_md": "", "score": 0.99}
+                if merged: txt_res = {"category": "text", "text": correct_chemical_text(merged), "table_html": "", "table_md": "", "score": 0.99}
             if txt_res is None:
                 txt_res = self._re_ocr_text(crop, crop_w, crop_h, use_vlm=use_vlm)
             if txt_res and txt_res.get("text"):
-                cls_info = classify_single_text_region(txt_res["text"], abs_bbox, (h, w), mols=mols)
-                txt_res.update(cls_info)
+                txt_res.update(classify_single_text_region(txt_res["text"], abs_bbox, (h, w), mols=mols))
             return txt_res
         except Exception as e:
             log.exception(f"Unexpected error in re_ocr_region: {e}")

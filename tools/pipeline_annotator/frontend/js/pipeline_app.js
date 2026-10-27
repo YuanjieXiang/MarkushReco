@@ -28,6 +28,7 @@ class PipelineApp {
     this.pipelineMode = 'full'; // 'full' | 'mol_extract' | 'mol_only'
     this.autoAdvance = true;
     this.autoSaveProps = localStorage.getItem('pipeline_auto_save_props') !== 'false';
+    this.autoSaveOnNav = localStorage.getItem('pipeline_auto_save_nav') !== 'false';
     this._isLoadingStageData = false;
     this._compoundDirtyTasks = new Set();
 
@@ -38,8 +39,22 @@ class PipelineApp {
     this._initElements();
     this._bindEvents();
     this._initSSE();
+    window.addEventListener('beforeunload', (e) => {
+      const isDirty = (this.boxEditor && this.boxEditor.isDirty) ||
+                      (this.molEditor && this.molEditor.isDirty) ||
+                      (this.docBoxEditor && this.docBoxEditor.isDirty) ||
+                      (this._compoundDirtyTasks && this._compoundDirtyTasks.size > 0);
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+      }
+    });
     if (typeof DialogAuth !== 'undefined' && DialogAuth.init) {
       DialogAuth.init();
+    }
+    if (typeof window !== 'undefined' && window.ResourceMonitor && window.ResourceMonitor.init) {
+      window.ResourceMonitor.init();
     }
     this.loadInitialSession();
     API.getSystemSettings?.().then((sys) => {
@@ -227,6 +242,26 @@ class PipelineApp {
     bindClick('btn-cancel-workspace-settings', () => this.closeWorkspaceSettings());
     bindClick('btn-save-workspace-settings', () => this.saveWorkspaceSettings());
 
+    // Diagnostic & Error Feedback Modal Event Listeners
+    bindClick('btn-close-error-diag', () => this.closeErrorDialog());
+    bindClick('btn-error-diag-confirm', () => this.closeErrorDialog());
+    bindClick('btn-error-diag-settings', () => {
+      this.closeErrorDialog();
+      this.openWorkspaceSettings?.();
+    });
+    bindClick('btn-error-diag-copy', () => {
+      const p = this._lastErrorDialogPayload || {};
+      const txt = `[MarkushReco Diagnostic]\nTitle: ${p.title || ''}\nCode: ${p.code || ''}\nMessage: ${p.message || ''}\nSuggestion: ${p.suggestion || ''}\nDetails: ${typeof p.details === 'object' ? JSON.stringify(p.details) : (p.details || '')}`;
+      navigator.clipboard?.writeText(txt).then(() => {
+        const btnTxt = document.getElementById('btn-error-diag-copy-text');
+        if (btnTxt) {
+          const old = btnTxt.textContent;
+          btnTxt.textContent = window.MRI18n ? window.MRI18n.t('common.copied', '已复制') : '已复制';
+          setTimeout(() => { btnTxt.textContent = old; }, 1500);
+        }
+      }).catch(() => {});
+    });
+
     // Language Switching Event Listeners
     bindClick('menu-lang-zh', () => { if (window.MRI18n) window.MRI18n.setLanguage('zh-CN'); });
     bindClick('menu-lang-en', () => { if (window.MRI18n) window.MRI18n.setLanguage('en-US'); });
@@ -331,19 +366,7 @@ class PipelineApp {
     // Shortcuts Modal
     bindClick('btn-close-shortcuts', () => this.closeShortcutsModal());
     bindClick('btn-cancel-shortcuts', () => this.closeShortcutsModal());
-
-    // Triage Wall Modal & Actions
-    bindClick('menu-open-triage', () => this.openTriageModal());
-    bindClick('btn-open-triage', () => this.openTriageModal());
-    bindClick('btn-close-triage', () => this.closeTriageModal());
-    bindClick('btn-cancel-triage', () => this.closeTriageModal());
-    bindClick('btn-triage-select-high', () => this.selectHighConfidenceTriage());
-    bindClick('btn-triage-select-all', () => this.selectAllTriage(true));
-    bindClick('btn-triage-deselect-all', () => this.selectAllTriage(false));
-    bindClick('btn-triage-batch-confirm', () => this.batchConfirmTriage());
-    bindClick('btn-triage-pass-all', () => this.batchPassAllTriage());
     bindClick('topbar-brand-home', () => this.showWelcomeView());
-    document.getElementById('triage-stage-select')?.addEventListener('change', (e) => this.renderTriageGrid(e.target.value));
 
     // Global Keyboard Shortcuts
     window.addEventListener('keydown', (e) => this.handleGlobalKeydown(e));
@@ -380,6 +403,10 @@ class PipelineApp {
         else if (this.currentStage === 'separator' && this.boxEditor?.canvasEngine) this.boxEditor.canvasEngine.fitToScreen();
       }, 220);
     }
+  }
+
+  getCurrentTask() {
+    return this.currentTask || (Array.isArray(this.tasks) && this.currentTaskIndex >= 0 ? this.tasks[this.currentTaskIndex] : null);
   }
 }
 

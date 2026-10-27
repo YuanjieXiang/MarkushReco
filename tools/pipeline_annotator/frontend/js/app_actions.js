@@ -172,7 +172,7 @@
           this.taskMolecules[curTask.id] = [];
           this.renderTaskTree();
         }
-        this.showToast(isEn ? 'Cleared all molecule regions. Press [R] to draw boxes manually' : '已清空所有分子选区，请按 [D] 键拉框进行纯手工选区分割', 'warning', 3000);
+        this.showToast(isEn ? 'Cleared all molecule regions. Press [R] to draw boxes manually' : '已清空所有分子选区，请按 [R] 键拉框进行纯手工选区分割', 'warning', 3000);
       } else if (this.currentStage === 'mol') {
         if (this.molEditor) {
           if (typeof this.molEditor.clearAll === 'function') {
@@ -202,7 +202,7 @@
       } else if ((this.currentStage === 'doc' || this.currentStage === 'doc_layout') && this.docBoxEditor) {
         this.docBoxEditor.setBoxes([]);
         const regionEditor = document.getElementById('region-editor-container');
-        if (regionEditor) regionEditor.innerHTML = `<div style="padding:20px; color:#64748b; text-align:center;">${isEn ? 'Cleared all layout regions. Click [Draw Box (R)] to annotate manually' : '已清空所有版面选区，请点击【➕ 拉框选区 (D)】手动绘制区域'}</div>`;
+        if (regionEditor) regionEditor.innerHTML = `<div style="padding:20px; color:#64748b; text-align:center;">${isEn ? 'Cleared all layout regions. Click [Draw Box (R)] to annotate manually' : '已清空所有版面选区，请点击【➕ 拉框选区 (R)】手动绘制区域'}</div>`;
         this.showToast(isEn ? 'Cleared all layout regions. Please annotate manually' : '已清空所有版面选区，请手动拉框标注', 'warning', 3000);
       } else if (this.currentStage === 'compound') {
         if (this.currentStageData) {

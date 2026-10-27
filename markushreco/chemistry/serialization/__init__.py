@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from .carbon_expansion import expand_position_variations_for_carbon
 from .convert2cxsmiles import convert_to_cxsmiles, auto_fix_brackets
 from .convert2molrecbench import mol_pred_to_carbon_dict
 from .superatom_expander import (
@@ -12,6 +13,7 @@ from .superatom_expander import (
 )
 
 __all__ = [
+    "expand_position_variations_for_carbon",
     "convert_to_cxsmiles",
     "auto_fix_brackets",
     "mol_pred_to_carbon_dict",

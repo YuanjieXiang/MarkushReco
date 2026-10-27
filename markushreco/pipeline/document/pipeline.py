@@ -85,17 +85,6 @@ class DocumentMarkushPipeline:
         model_loader.preload_core_models()
         return self
 
-    def release(self) -> None:
-        """Explicitly release all loaded model weights and safely clear GPU memory."""
-        from markushreco.vision.models import model_loader
-        model_loader.unload_all()
-
-    def __enter__(self) -> "DocumentMarkushPipeline":
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        self.release()
-
     def run(
         self,
         image: Union[np.ndarray, str, Path, Image.Image],
@@ -204,8 +193,6 @@ class DocumentMarkushPipeline:
             log.exception("[%s] unexpected exception: %s", stage_name, e)
         finally:
             ctx.stage_durations[stage_name] = round(time.perf_counter() - start_t, 4)
-            # 及时回收本阶段产生的显存碎片与垃圾
-            cleanup_gpu_memory()
 
     def _execute_stages(self, ctx: DocumentPipelineContext) -> None:
         for stage in self.stages:
@@ -213,7 +200,7 @@ class DocumentMarkushPipeline:
         cleanup_gpu_memory()
 
     def release(self) -> None:
-        """释放底层所有 Stage 与加载的模型资源并彻底清空显存。"""
+        """Release all underlying pipeline stages and loaded model weights, purging GPU VRAM."""
         for stage in self.stages:
             if hasattr(stage, "release"):
                 try:
@@ -223,18 +210,18 @@ class DocumentMarkushPipeline:
         if self.preprocessor is not None and hasattr(self.preprocessor, "release"):
             try:
                 self.preprocessor.release()
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("Failed to release preprocessor safely: %s", e)
         if self.doc_recognizer is not None and hasattr(self.doc_recognizer, "release"):
             try:
                 self.doc_recognizer.release()
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("Failed to release doc_recognizer safely: %s", e)
         try:
             from markushreco.vision.models import model_loader
             model_loader.unload_all()
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("Pipeline stage model unload failed: %s", e, exc_info=False)
         cleanup_gpu_memory()
 
     def __enter__(self) -> "DocumentMarkushPipeline":
@@ -245,7 +232,7 @@ class DocumentMarkushPipeline:
 
 
 def cleanup_gpu_memory() -> None:
-    """清理 Python 垃圾回收并清空 PyTorch 和 Paddle 的 CUDA 显存缓存池与 IPC 资源。"""
+    """Run Python GC and clear PyTorch and Paddle CUDA memory pools and IPC resources."""
     import gc
     gc.collect()
     try:
@@ -253,12 +240,16 @@ def cleanup_gpu_memory() -> None:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
-    except Exception:
-        pass
+    except (ImportError, RuntimeError, OSError) as e:
+        log.debug("PyTorch GPU memory cleanup skipped or failed: %s", e)
+    except Exception as e:
+        log.warning("Unexpected error during PyTorch GPU memory cleanup: %s", e)
     try:
         import paddle
         if paddle.device.is_compiled_with_cuda():
             paddle.device.cuda.empty_cache()
-    except Exception:
-        pass
+    except (ImportError, RuntimeError, OSError) as e:
+        log.debug("Paddle GPU memory cleanup skipped or failed: %s", e)
+    except Exception as e:
+        log.warning("Unexpected error during Paddle GPU memory cleanup: %s", e)
 

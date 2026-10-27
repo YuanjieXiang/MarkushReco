@@ -1,5 +1,5 @@
 """
-Non-Molecule Text Protection Engine (非分子文字保护机制).
+Non-Molecule Text Protection Engine .
 
 Prevents accidental clipping or whitening of non-molecule text (table headers,
 cell contents, compound numbering labels, body text) during chemical structure
@@ -7,7 +7,7 @@ erasure and placeholder replacement.
 
 Key Mechanisms:
 1. PP-OCR Text-Box & Molecule Overlap / Boundary Bleed Analysis
-2. Anti-Bleed Margin & Dynamic Safe Padding (边缘安全垫)
+2. Anti-Bleed Margin & Dynamic Safe Padding
 3. Ink-Level Topological Refinement & Dynamic Morphological Suppression
 4. Safe Placeholder Layout Planning
 """

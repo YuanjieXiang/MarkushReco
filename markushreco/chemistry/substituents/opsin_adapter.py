@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
-"""驻留式 JVM OPSIN 高性能引擎 (Resident In-Process OPSIN Engine).
+"""Resident In-Process High-Performance OPSIN Engine.
 
-直接依托项目工程内固定的 external/opsin/opsin-cli.jar，
-通过 JPype 在主进程内常驻运行 JVM 与 NameToStructure 实例，
-提供 0.5ms 级高性能纯内存 IUPAC-to-SMILES 解析。
+Relies on project-bundled external/opsin/opsin-cli.jar, running an in-process JVM
+and NameToStructure instance via JPype, providing sub-millisecond in-memory
+IUPAC-to-SMILES resolution.
 """
 
 import logging
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -14,15 +15,17 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 def _find_opsin_jar() -> Path:
-    """解析 OPSIN JAR 路径：优先读取 base.yaml 配置，其次环境变量，最后探测项目路径。"""
+    """Resolve OPSIN JAR path: check base.yaml first, then environment variables, then project repository path."""
     try:
         from markushreco.core.config import settings
         if hasattr(settings, "external_tools") and settings.external_tools.opsin_jar_path:
             cand = settings.resolve_path(settings.external_tools.opsin_jar_path)
             if cand.is_file():
                 return cand
-    except Exception:
-        pass
+    except (KeyError, AttributeError, OSError) as e:
+        logger.debug("Could not resolve opsin_jar_path from settings: %s", e)
+    except Exception as e:
+        logger.debug("Unexpected error locating opsin_jar_path: %s", e)
 
     import os
     env_jar = os.environ.get("OPSIN_JAR_PATH")
@@ -41,12 +44,13 @@ def _find_opsin_jar() -> Path:
 
 OPSIN_JAR_PATH = _find_opsin_jar()
 
-# 全局单例引擎引用
+# Global singleton engine reference and concurrency lock
 _RESIDENT_ENGINE: Optional["ResidentOpsinEngine"] = None
+_ENGINE_LOCK = threading.Lock()
 
 
 class ResidentOpsinEngine:
-    """基于 JPype 的常驻进程内 OPSIN 引擎。"""
+    """JPype-based in-process resident OPSIN engine."""
 
     def __init__(self, jar_path: Path):
         self.jar_path = str(jar_path)
@@ -67,7 +71,7 @@ class ResidentOpsinEngine:
             logger.info("Starting resident JVM for OPSIN (JAR: %s)...", self.jar_path)
             jvm_path = jpype.getDefaultJVMPath()
 
-            # 屏蔽 Windows 平台 hot-spot 内部空指针检查信号对 faulthandler 的误报
+            # Suppress benign null-pointer signal reports from Windows JVM HotSpot under faulthandler
             try:
                 import faulthandler
                 was_enabled = faulthandler.is_enabled()
@@ -87,10 +91,10 @@ class ResidentOpsinEngine:
                 if was_enabled:
                     try:
                         faulthandler.enable()
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.debug("Failed to re-enable faulthandler: %s", e)
 
-        # 获取 NameToStructure 实例并配置
+            # Acquire NameToStructure instance and configure parser settings
         nts_cls = jpype.JClass("uk.ac.cam.ch.wwmm.opsin.NameToStructure")
         self._nts = nts_cls.getInstance()
 
@@ -108,11 +112,18 @@ class ResidentOpsinEngine:
         return self._is_ready
 
     def parse_to_smiles(self, iupac_name: str) -> str:
-        """内存直接解析 IUPAC 名，返回 SMILES 或空字符串。"""
+        """Parse IUPAC chemical name in memory, returning SMILES or empty string on failure."""
         if not self._is_ready or not self._nts:
             return ""
 
         try:
+            import jpype
+            if not jpype.isThreadAttachedToJVM():
+                try:
+                    jpype.java.lang.Thread.attachAsDaemon()
+                except Exception:
+                    jpype.attachThreadToJVM()
+
             res = self._nts.parseChemicalName(iupac_name, self._cfg)
             if res and str(res.getStatus()) == "SUCCESS":
                 smi = res.getSmiles()
@@ -124,16 +135,18 @@ class ResidentOpsinEngine:
 
 
 def get_resident_engine() -> Optional[ResidentOpsinEngine]:
-    """获取或延迟初始化常驻 OPSIN 引擎单例。"""
+    """Acquire or lazily initialize the resident OPSIN engine singleton with double-checked locking."""
     global _RESIDENT_ENGINE
     if _RESIDENT_ENGINE is None:
-        _RESIDENT_ENGINE = ResidentOpsinEngine(OPSIN_JAR_PATH)
-    return _RESIDENT_ENGINE if _RESIDENT_ENGINE.is_ready else None
+        with _ENGINE_LOCK:
+            if _RESIDENT_ENGINE is None:
+                _RESIDENT_ENGINE = ResidentOpsinEngine(OPSIN_JAR_PATH)
+    return _RESIDENT_ENGINE if (_RESIDENT_ENGINE and _RESIDENT_ENGINE.is_ready) else None
 
 
 @lru_cache(maxsize=16384)
 def convert_iupac_with_resident_opsin(iupac_name: str) -> str:
-    """使用常驻引擎解析并附带内存缓存。"""
+    """Resolve IUPAC name using resident engine with in-memory caching."""
     engine = get_resident_engine()
     if engine is not None:
         return engine.parse_to_smiles(iupac_name)

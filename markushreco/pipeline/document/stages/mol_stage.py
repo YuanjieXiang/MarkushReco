@@ -142,7 +142,7 @@ class MolStage(BasePipelineStage):
         )
 
     def release(self) -> None:
-        """卸载 MolScribe-Markush 与 UnifiedOBB 模型并清空显存。"""
+        """Unload MolScribe-Markush and UnifiedOBB models and purge GPU memory."""
         try:
             from markushreco.vision.models import model_loader, ModelType
             model_loader.unload_model(ModelType.MOL_REC)

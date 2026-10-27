@@ -1,26 +1,41 @@
+# -*- coding: utf-8 -*-
+"""Task repository managing persistence, stage statuses, and cache invalidation."""
+
+from __future__ import annotations
+
 from collections import defaultdict
-import json
 import logging
-import os
+from pathlib import Path
 import shutil
 import time
-import uuid
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-
 try:
-    from tools.pipeline_annotator.backend.path_utils import find_media_in_path, resolve_system_path
-    from tools.pipeline_annotator.backend.pdf_utils import (
-         is_pdf_file, iter_pdf_page_batches, prepare_pdf_page_items, render_pdf_page_items
+    from tools.pipeline_annotator.backend.schemas import (
+        StageName,
+        StageStatus,
+        TaskStatus,
+        TaskSummary,
     )
-    from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus, TaskSummary
 except ImportError:
-    from path_utils import find_media_in_path, resolve_system_path
-    from pdf_utils import is_pdf_file, iter_pdf_page_batches, prepare_pdf_page_items, render_pdf_page_items
     from schemas import StageName, StageStatus, TaskStatus, TaskSummary
 
+from .task_ingest import add_tasks_to_session, insert_items_batch
+from .task_reconcile import reconcile_unsettled_tasks as _reconcile_db
+from .task_stage_io import load_stage_data_file, save_stage_data_file
+
 log = logging.getLogger(__name__)
+
+
+def _parse_active_stages(raw: Any) -> Optional[set]:
+    if not raw:
+        return None
+    try:
+        import json
+        p = json.loads(raw) if isinstance(raw, str) else raw
+        return set(p) if isinstance(p, list) else None
+    except Exception:
+        return None
 
 
 class TaskRepository:
@@ -30,109 +45,27 @@ class TaskRepository:
         self.db = db
         self.cache_root = cache_root
 
-    def _insert_items_batch(self, session_id: str, session_dir: Path, items: List[dict]) -> List[str]:
-        if not items:
-            return []
-        now = time.time()
-        batch_tids: List[str] = []
-        with self.db._lock, self.db.get_conn() as conn:
-            existing_ids = {r[0] for r in conn.execute("SELECT id FROM tasks WHERE session_id = ?", (session_id,)).fetchall()}
-            conn.execute("BEGIN IMMEDIATE")
-            for item in items:
-                img = item["path"]
-                base_id = f"{session_id}_{img.stem}"
-                task_id, suffix = base_id, 1
-                while task_id in existing_ids:
-                    task_id = f"{base_id}_{suffix}"
-                    suffix += 1
-                existing_ids.add(task_id)
-                task_dir = session_dir / "tasks" / task_id
-                task_dir.mkdir(parents=True, exist_ok=True)
-                conn.execute(
-                    "INSERT OR IGNORE INTO tasks (id, session_id, image_name, image_path, task_dir, current_stage, status, is_archived, source_doc, page_index, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (task_id, session_id, img.name, str(img), str(task_dir), StageName.SEPARATOR.value, TaskStatus.PENDING.value, 0, item.get("source_doc") or img.name, item.get("page_index", 1), now, now),
-                )
-                for stage in StageName:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO stage_records (task_id, stage_name, status, is_modified, run_version, data_path, confirmed_data_path, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (task_id, stage.value, StageStatus.PENDING.value, 0, 0, None, None, now),
-                    )
-                batch_tids.append(task_id)
-            conn.execute("COMMIT")
-        return batch_tids
+    def _insert_items_batch(self, session_id: str, session_dir: Path, items: List[dict], active_stages: Optional[List[str]] = None) -> List[str]:
+        return insert_items_batch(self.db, session_id, session_dir, items, active_stages)
 
-    def add_tasks(
-        self,
-        session_id: str,
-        input_path: Optional[str] = None,
-        input_paths: Optional[List[str]] = None,
-        mode: str = "full",
-        on_batch_created: Optional[Any] = None,
-    ) -> List[str]:
-        allow_pdf = mode != "mol_only"
-        raw_candidates = []
-        for target in ([input_path] if input_path else []) + (input_paths or []):
-            p = resolve_system_path(target) or Path(target).resolve()
-            if p.exists():
-                raw_candidates.extend(find_media_in_path(p, allow_pdf=allow_pdf))
-
-        session_dir = self.cache_root / session_id
-        session_dir.mkdir(parents=True, exist_ok=True)
-        rendered_dir = session_dir / "rendered_pages"
-        seen = set()
-        created_task_ids: List[str] = []
-
-        if on_batch_created is not None:
-            for media in raw_candidates:
-                if is_pdf_file(media):
-                    for batch_items, is_last in iter_pdf_page_batches(media, rendered_dir, batch_size=4):
-                        unseen = [it for it in batch_items if str(it["path"]) not in seen]
-                        for it in unseen:
-                            seen.add(str(it["path"]))
-                        tids = self._insert_items_batch(session_id, session_dir, unseen)
-                        created_task_ids.extend(tids)
-                        if tids or is_last:
-                            on_batch_created(session_id, tids, media.name, is_last)
-                else:
-                    p_str = str(media)
-                    if p_str not in seen:
-                        seen.add(p_str)
-                        item = {"path": media, "source_doc": media.name, "page_index": 1, "is_pdf": False}
-                        tids = self._insert_items_batch(session_id, session_dir, [item])
-                        created_task_ids.extend(tids)
-                        on_batch_created(session_id, tids, media.name, True)
-            if not created_task_ids:
-                log.warning(f"TaskRepository: No valid images found for session {session_id}")
-            return created_task_ids
-
-        found_items = []
-        for media in raw_candidates:
-            if is_pdf_file(media):
-                for item in prepare_pdf_page_items(media, rendered_dir):
-                    p_str = str(item["path"])
-                    if p_str not in seen:
-                        seen.add(p_str)
-                        found_items.append(item)
-            else:
-                p_str = str(media)
-                if p_str not in seen:
-                    seen.add(p_str)
-                    found_items.append({"path": media, "source_doc": media.name, "page_index": 1, "is_pdf": False})
-
-        if not found_items:
-            log.warning(f"TaskRepository: No valid images found for session {session_id}")
-            return []
-        return self._insert_items_batch(session_id, session_dir, found_items)
+    def add_tasks(self, session_id: str, input_path: Optional[str] = None, input_paths: Optional[List[str]] = None, mode: str = "full", on_batch_created: Optional[Any] = None) -> List[str]:
+        return add_tasks_to_session(self, session_id=session_id, input_path=input_path, input_paths=input_paths, mode=mode, on_batch_created=on_batch_created)
 
     def list_tasks(self, session_id: Optional[str] = None) -> List[TaskSummary]:
         with self.db._lock, self.db.get_conn() as conn:
-            if session_id is not None:
-                cursor = conn.execute("SELECT * FROM tasks WHERE session_id = ? ORDER BY created_at ASC", (session_id,))
-            else:
-                cursor = conn.execute("SELECT * FROM tasks ORDER BY created_at ASC")
-            task_rows = cursor.fetchall()
+            query = "SELECT * FROM tasks WHERE session_id = ? ORDER BY created_at ASC" if session_id else "SELECT * FROM tasks ORDER BY created_at ASC"
+            task_rows = conn.execute(query, (session_id,) if session_id else ()).fetchall()
             if not task_rows:
                 return []
+
+            sess_ids = {tr["session_id"] for tr in task_rows}
+            sess_active_map = {}
+            if sess_ids:
+                s_ph = ",".join("?" for _ in sess_ids)
+                for sr in conn.execute(f"SELECT id, active_stages FROM sessions WHERE id IN ({s_ph})", list(sess_ids)).fetchall():
+                    active_s = _parse_active_stages(sr["active_stages"])
+                    if active_s:
+                        sess_active_map[sr["id"]] = active_s
 
             task_ids = [tr["id"] for tr in task_rows]
             placeholders = ",".join("?" for _ in task_ids)
@@ -140,25 +73,25 @@ class TaskRepository:
                 f"SELECT task_id, stage_name, status, run_version FROM stage_records WHERE task_id IN ({placeholders})",
                 task_ids,
             )
-            st_records = defaultdict(dict)
-            st_versions = defaultdict(dict)
+            st_records, st_versions = defaultdict(dict), defaultdict(dict)
             for r in st_cursor.fetchall():
                 st_records[r["task_id"]][r["stage_name"]] = StageStatus(r["status"])
                 st_versions[r["task_id"]][r["stage_name"]] = r["run_version"]
 
             summaries = []
             for tr in task_rows:
-                tid = tr["id"]
+                tid, sid = tr["id"], tr["session_id"]
+                active_set = sess_active_map.get(sid)
+                task_st = dict(st_records.get(tid, {}))
+                if active_set is not None:
+                    for s_name, s_val in list(task_st.items()):
+                        if s_name not in active_set and s_val == StageStatus.PENDING:
+                            task_st[s_name] = StageStatus.SKIPPED
                 summaries.append(
                     TaskSummary(
-                        id=tid,
-                        session_id=tr["session_id"],
-                        image_name=tr["image_name"],
-                        image_path=tr["image_path"],
-                        status=TaskStatus(tr["status"]),
-                        current_stage=tr["current_stage"],
-                        stage_statuses=st_records.get(tid, {}),
-                        stage_versions=st_versions.get(tid, {}),
+                        id=tid, session_id=sid, image_name=tr["image_name"], image_path=tr["image_path"],
+                        status=TaskStatus(tr["status"]), current_stage=tr["current_stage"],
+                        stage_statuses=task_st, stage_versions=st_versions.get(tid, {}),
                         is_archived=bool(tr["is_archived"]) if "is_archived" in tr.keys() else False,
                         source_doc=tr["source_doc"] if "source_doc" in tr.keys() and tr["source_doc"] else tr["image_name"],
                         page_index=int(tr["page_index"]) if "page_index" in tr.keys() and tr["page_index"] else 1,
@@ -167,7 +100,6 @@ class TaskRepository:
                 )
             return summaries
 
-
     def get_task(self, task_id: str) -> Optional[dict]:
         with self.db._lock, self.db.get_conn() as conn:
             cursor = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
@@ -175,18 +107,22 @@ class TaskRepository:
             if not row:
                 return None
             d = dict(row)
-            st_cursor = conn.execute(
-                "SELECT stage_name, status, run_version FROM stage_records WHERE task_id = ?",
-                (task_id,),
-            )
-            st_rows = st_cursor.fetchall()
-            d["stage_statuses"] = {r["stage_name"]: r["status"] for r in st_rows}
+            sess_cur = conn.execute("SELECT active_stages FROM sessions WHERE id = ?", (row["session_id"],))
+            sess_row = sess_cur.fetchone()
+            active_set = _parse_active_stages(sess_row[0]) if (sess_row and sess_row[0]) else None
+            st_rows = conn.execute("SELECT stage_name, status, run_version FROM stage_records WHERE task_id = ?", (task_id,)).fetchall()
+            stage_statuses = {}
+            for r in st_rows:
+                s_name, st = r["stage_name"], r["status"]
+                if active_set is not None and s_name not in active_set and st == "pending":
+                    st = "skipped"
+                stage_statuses[s_name] = st
+            d["stage_statuses"] = stage_statuses
             d["stage_versions"] = {r["stage_name"]: r["run_version"] for r in st_rows}
             d["source_doc"] = row["source_doc"] if "source_doc" in row.keys() and row["source_doc"] else row["image_name"]
             d["page_index"] = int(row["page_index"]) if "page_index" in row.keys() and row["page_index"] else 1
             d["review_status"] = row["review_status"] if "review_status" in row.keys() and row["review_status"] else "pending_review"
             return d
-
 
     def delete_task(self, task_id: str) -> bool:
         with self.db._lock, self.db.get_conn() as conn:
@@ -236,7 +172,6 @@ class TaskRepository:
                 except Exception:
                     pass
                 raise
-
 
     def set_task_review_status(self, task_id: str, review_status: str) -> bool:
         now = time.time()
@@ -312,7 +247,6 @@ class TaskRepository:
                     pass
                 raise
 
-
     def bump_stage_run_version(self, task_id: str, stage_name: str) -> int:
         now = time.time()
         with self.db._lock, self.db.get_conn() as conn:
@@ -365,11 +299,13 @@ class TaskRepository:
             for key, should_clear in [("confirmed_data_path", clear_confirmed), ("data_path", clear_raw)]:
                 if should_clear and rec.get(key):
                     try:
-                        Path(rec[key]).unlink(missing_ok=True)
-                    except Exception:
-                        pass
+                        src_p = Path(rec[key])
+                        if src_p.exists():
+                            bak_p = src_p.with_suffix(".json.bak")
+                            src_p.replace(bak_p)
+                    except Exception as e_bak:
+                        log.debug(f"TaskRepository: Backup failed on invalidate: {e_bak}")
                     rec[key] = None
-
 
             try:
                 conn.execute("BEGIN IMMEDIATE")
@@ -407,54 +343,7 @@ class TaskRepository:
         data: dict,
         is_confirmed: bool = False,
     ) -> Path:
-        task = self.get_task(task_id)
-        if not task:
-            raise ValueError(f"Task {task_id} not found")
-
-        task_dir = Path(task["task_dir"])
-        filename = f"{stage_name}_confirmed.json" if is_confirmed else f"{stage_name}.json"
-        target_path = task_dir / filename
-
-        # 原子性写入保护：先写入临时文件并强刷入盘，再原子重命名覆盖，杜绝半截写入/0字节损坏
-        temp_path = task_dir / f".tmp_{filename}_{uuid.uuid4().hex[:6]}"
-        try:
-            with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                f.flush()
-                try:
-                    os.fsync(f.fileno())
-                except Exception:
-                    pass
-            os.replace(temp_path, target_path)
-        except Exception:
-            if temp_path.exists():
-                try:
-                    temp_path.unlink()
-                except Exception:
-                    pass
-            raise
-
-        now = time.time()
-        col = "confirmed_data_path" if is_confirmed else "data_path"
-        with self.db._lock, self.db.get_conn() as conn:
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute(
-                    f"""
-                    UPDATE stage_records
-                    SET {col} = ?, updated_at = ?
-                    WHERE task_id = ? AND stage_name = ?
-                    """,
-                    (str(target_path), now, task_id, stage_name),
-                )
-                conn.execute("COMMIT")
-            except Exception:
-                try:
-                    conn.execute("ROLLBACK")
-                except Exception:
-                    pass
-                raise
-        return target_path
+        return save_stage_data_file(self, task_id, stage_name, data, is_confirmed=is_confirmed)
 
     def load_stage_data(
         self,
@@ -462,36 +351,16 @@ class TaskRepository:
         stage_name: str,
         prefer_confirmed: bool = True,
     ) -> Optional[dict]:
-        rec = self.get_stage_record(task_id, stage_name)
-        if not rec:
-            return None
+        return load_stage_data_file(self, task_id, stage_name, prefer_confirmed=prefer_confirmed)
 
-        target_path_str = None
-        if prefer_confirmed and rec.get("confirmed_data_path"):
-            target_path_str = rec["confirmed_data_path"]
-        elif rec.get("data_path"):
-            target_path_str = rec["data_path"]
-        elif rec.get("confirmed_data_path"):
-            target_path_str = rec["confirmed_data_path"]
+    def reconcile_unsettled_tasks(self) -> int:
+        return _reconcile_db(self.db)
 
-        if not target_path_str:
-            return None
 
-        p = Path(target_path_str)
-        if not p.exists():
-            return None
-
-        try:
-            with open(p, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if stage_name == "mol" and isinstance(data, dict) and isinstance(data.get("molecules"), list):
-                from .adapters_impl.common import normalize_atom_dict
-                for mol_obj in data["molecules"]:
-                    if isinstance(mol_obj, dict) and isinstance(mol_obj.get("atoms"), list):
-                        for a_dict in mol_obj["atoms"]:
-                            if isinstance(a_dict, dict):
-                                normalize_atom_dict(a_dict)
-            return data
-        except Exception as e:
-            log.error(f"TaskRepository: Failed to load stage data from {p}: {e}")
-            return None
+__all__ = [
+    "TaskRepository",
+    "insert_items_batch",
+    "add_tasks_to_session",
+    "save_stage_data_file",
+    "load_stage_data_file",
+]

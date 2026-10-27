@@ -27,16 +27,16 @@ from markushreco.vision.adapters.molscribe import (
     undo_crop_white,
 )
 
-# 向后兼容别名
+# Backward-compatible aliases
 _cropwhite_box = cropwhite_box
 _undo_crop_white = undo_crop_white
 
 
 @register_recognition_model("molscribe", "molscribe_markush")
 class MolScribeMarkushEngine(BaseRecognitionModel):
-    """专用马库什分子拓扑识别引擎 (基于 MolScribe / Swin-Transformer)。
+    """Dedicated Markush molecular topology recognition engine (MolScribe / Swin-Transformer).
 
-    原生预测连接点 [*]、附着点与高精度像素级原子键拓扑。
+    Natively predicts connection points [*], attachment points, and pixel-accurate atom-bond topology.
     """
 
     DEFAULT_PAD = 5
@@ -90,7 +90,7 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
             logger.error("MolScribe prediction error: %s", e)
             return [{'atoms': [], 'bonds': [], 'smiles': '', 'error': str(e)} for _ in images]
 
-        # 骨架对齐 (若提供 bond_masks)
+        # Backbone alignment (if bond_masks provided)
         if bond_masks is not None:
             try:
                 from markushreco.chemistry.normalizers.skeleton_aligner import SkeletonAligner
@@ -108,15 +108,15 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
             except ImportError:
                 logger.debug("SkeletonAligner not available. Skipping skeleton alignment.")
 
-        # 清洗孤立碎片原子
+        # Clean isolated fragment atoms
         for i, output in enumerate(results):
             results[i] = self.clean_isolated_fragments(output)
 
-        # 修复立体键方向 (确保手性碳为起点) 并基于图结构反向生成手性一致的 SMILES
+        # Fix stereobond direction (chiral carbon as source) and reverse-generate consistent SMILES
         for i, output in enumerate(results):
             results[i] = self.align_stereo_bonds_and_smiles(output)
 
-        # 统一 MolScribe 专属适配与后处理管道 (产物出口)
+        # Unified MolScribe adapter and postprocessing pipeline
         for i, output in enumerate(results):
             results[i] = adapt_molscribe_prediction(
                 output,
@@ -128,21 +128,21 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
 
     @staticmethod
     def align_stereo_bonds_and_smiles(output: Dict[str, Any]) -> Dict[str, Any]:
-        """修正立体键方向 (确立手性碳为尖端起点) 并基于图结构反向生成手性自洽的 SMILES。"""
+        """Correct stereobond direction (chiral carbon as tip) and generate self-consistent chiral SMILES."""
         atoms = output.get('atoms', [])
         bonds = output.get('bonds', [])
         if not atoms or not bonds:
             return output
 
-        # 1. 统计节点度数
+        # 1. Compute node degrees
         degrees: Dict[int, int] = {}
         for b in bonds:
             for ep in b.get('endpoint_atoms', ()):
                 try:
                     ep_int = int(ep)
                     degrees[ep_int] = degrees.get(ep_int, 0) + 1
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as e:
+                    logger.debug("Endpoint parsing skipped for %r: %s", ep, e)
 
         has_stereo = False
         new_bonds = []
@@ -163,9 +163,9 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
                             deg_u = degrees.get(u, 0)
                             deg_v = degrees.get(v, 0)
 
-                            # 判定手性中心是否在 v (而非当前起点 u):
-                            # (1) u 为杂原子且 v 为碳原子
-                            # (2) 两者皆为碳原子，但 u 为低度数末端基团而 v 为高度数骨架碳
+                            # Determine if chiral center is at v (rather than current source u):
+                            # (1) u is heteroatom and v is carbon
+                            # (2) both are carbon, but u is low-degree terminal and v is high-degree backbone carbon
                             flip = False
                             if not u_is_c and v_is_c:
                                 flip = True
@@ -174,18 +174,18 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
 
                             if flip:
                                 b_copy['endpoint_atoms'] = (v, u)
-                                # 起点反转时同步纠正类型 (因原始 11 - bondStereo 互补读取)
+                                # Invert bond type on source swap (complementary 11 - bondStereo reading)
                                 if 'solid' in btype or btype == 'wedge':
                                     b_copy['bond_type'] = 'dashed wedge'
                                 else:
                                     b_copy['bond_type'] = 'solid wedge'
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.debug("Stereo bond inversion skipped: %s", e)
             new_bonds.append(b_copy)
 
         output['bonds'] = new_bonds
 
-        # 2. 若包含立体键，基于图结构反向生成手性自洽的 SMILES
+        # 2. If stereobonds present, reverse-generate self-consistent chiral SMILES
         if has_stereo:
             try:
                 recon_smi = MolScribeMarkushEngine._graph_to_stereo_smiles(atoms, new_bonds)
@@ -198,7 +198,7 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
 
     @staticmethod
     def _graph_to_stereo_smiles(atoms: List[Dict[str, Any]], bonds: List[Dict[str, Any]]) -> str:
-        """从纠偏后的图结构 (atoms + coords + directed bonds) 确定性反向生成含手性标签的 SMILES。"""
+        """Deterministically generate chiral SMILES from corrected graph (atoms + coords + directed bonds)."""
         from rdkit import Chem
 
         mol = Chem.RWMol()
@@ -258,11 +258,11 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
 
 
 class MolRecognition(BaseRecognitionModel):
-    """分子结构识别通用门面工厂类 (MolRecognition)。
+    """Unified molecular structure recognition facade factory (MolRecognition).
 
-    遵循依赖倒置与工厂设计模式：
-    调用方调用 MolRecognition.load_model(config)，内部根据 config.model_name
-    在注册表中自动解析并返回具体的 BaseRecognitionModel 子类实例（默认为 MolScribeMarkushEngine）。
+    Follows dependency inversion and factory patterns:
+    Callers invoke MolRecognition.load_model(config); internally dispatches
+    via registry to concrete BaseRecognitionModel subclass (defaults to MolScribeMarkushEngine).
     """
 
     @classmethod
@@ -278,8 +278,8 @@ class MolRecognition(BaseRecognitionModel):
         return engine_cls.load_model(config)
 
     def predict(self, images: List[Union[str, Image.Image, np.ndarray]], **kwargs) -> List[Dict[str, Any]]:
-        raise NotImplementedError("MolRecognition 是门面工厂，请通过 load_model() 获取具体的识别引擎实例。")
+        raise NotImplementedError("MolRecognition is a factory facade; obtain concrete engine via load_model().")
 
 
-# 常用具体引擎类导出
+# Export commonly used concrete engine classes
 MolScribeMarkush = MolScribeMarkushEngine

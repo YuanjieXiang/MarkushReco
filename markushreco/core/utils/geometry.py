@@ -1,6 +1,6 @@
-"""几何与多边形算法工具模块。
+"""Geometry and polygon algorithm utility module.
 
-包含多边形面积、Sutherland-Hodgman 求交、IoU / 包含度计算、区域裁剪与擦除。
+Contains polygon area calculation, Sutherland-Hodgman clipping, IoU/containment, and cropping/masking.
 """
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -9,31 +9,31 @@ import numpy as np
 
 
 def polygon_area(corners: np.ndarray) -> float:
-    """计算多边形绝对面积 (Shoelace 算法)。"""
+    """Calculate polygon absolute area using the Shoelace formula."""
     x, y = corners[:, 0], corners[:, 1]
     return 0.5 * float(abs(sum(x * np.roll(y, 1) - y * np.roll(x, 1))))
 
 
 def signed_area(corners: np.ndarray) -> float:
-    """计算多边形有向面积。"""
+    """Calculate signed polygon area."""
     x, y = corners[:, 0], corners[:, 1]
     return 0.5 * float(sum(x * np.roll(y, 1) - y * np.roll(x, 1)))
 
 
 def ensure_cw(corners: np.ndarray) -> np.ndarray:
-    """确保多边形顶点为顺时针排列。"""
+    """Ensure polygon vertices are ordered clockwise."""
     if signed_area(corners) > 0.0:
         return corners[::-1].copy()
     return corners
 
 
 def left_of(pt, e1, edge) -> bool:
-    """判断点 pt 是否在有向线段 (e1 -> e1+edge) 的左侧。"""
+    """Determine whether point pt is to the left of directed segment (e1 -> e1+edge)."""
     return (edge[0] * (pt[1] - e1[1]) - edge[1] * (pt[0] - e1[0])) >= -1e-12
 
 
 def line_intersect(p1, p2, e1, e2) -> List[float]:
-    """计算两线段/直线相交交点坐标。"""
+    """Compute intersection point between two line segments / rays."""
     x1, y1 = p1; x2, y2 = p2; x3, y3 = e1; x4, y4 = e2
     denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
     if abs(denom) < 1e-12:
@@ -42,8 +42,63 @@ def line_intersect(p1, p2, e1, e2) -> List[float]:
     return [float(x1 + t * (x2 - x1)), float(y1 + t * (y2 - y1))]
 
 
+def point_to_segment_dist(
+    pt: Sequence[Union[int, float]],
+    s1: Sequence[Union[int, float]],
+    s2: Sequence[Union[int, float]],
+) -> float:
+    """Calculate minimum Euclidean distance from a 2D point to a line segment."""
+    px, py = float(pt[0]), float(pt[1])
+    x1, y1 = float(s1[0]), float(s1[1])
+    x2, y2 = float(s2[0]), float(s2[1])
+    dx, dy = x2 - x1, y2 - y1
+    seg_len_sq = dx * dx + dy * dy
+    if seg_len_sq <= 1e-12:
+        return float(np.hypot(px - x1, py - y1))
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / seg_len_sq))
+    return float(np.hypot(px - (x1 + t * dx), py - (y1 + t * dy)))
+
+
+def dist_segment_to_segment(
+    p1: Sequence[Union[int, float]],
+    p2: Sequence[Union[int, float]],
+    q1: Sequence[Union[int, float]],
+    q2: Sequence[Union[int, float]],
+) -> float:
+    """Calculate minimum Euclidean distance between two 2D line segments."""
+    p1_pt, p2_pt = (float(p1[0]), float(p1[1])), (float(p2[0]), float(p2[1]))
+    q1_pt, q2_pt = (float(q1[0]), float(q1[1])), (float(q2[0]), float(q2[1]))
+
+    def _ccw(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def _on_seg(p: Tuple[float, float], a: Tuple[float, float], b: Tuple[float, float]) -> bool:
+        return (min(a[0], b[0]) - 1e-9 <= p[0] <= max(a[0], b[0]) + 1e-9 and
+                min(a[1], b[1]) - 1e-9 <= p[1] <= max(a[1], b[1]) + 1e-9)
+
+    d1, d2 = _ccw(q1_pt, q2_pt, p1_pt), _ccw(q1_pt, q2_pt, p2_pt)
+    d3, d4 = _ccw(p1_pt, p2_pt, q1_pt), _ccw(p1_pt, p2_pt, q2_pt)
+
+    if (((d1 > 1e-9 and d2 < -1e-9) or (d1 < -1e-9 and d2 > 1e-9)) and
+            ((d3 > 1e-9 and d4 < -1e-9) or (d3 < -1e-9 and d4 > 1e-9))):
+        return 0.0
+
+    if ((abs(d1) <= 1e-9 and _on_seg(p1_pt, q1_pt, q2_pt)) or
+            (abs(d2) <= 1e-9 and _on_seg(p2_pt, q1_pt, q2_pt)) or
+            (abs(d3) <= 1e-9 and _on_seg(q1_pt, p1_pt, p2_pt)) or
+            (abs(d4) <= 1e-9 and _on_seg(q2_pt, p1_pt, p2_pt))):
+        return 0.0
+
+    return min(
+        point_to_segment_dist(p1_pt, q1_pt, q2_pt),
+        point_to_segment_dist(p2_pt, q1_pt, q2_pt),
+        point_to_segment_dist(q1_pt, p1_pt, p2_pt),
+        point_to_segment_dist(q2_pt, p1_pt, p2_pt),
+    )
+
+
 def sutherland_hodgman(subject: np.ndarray, clip: np.ndarray) -> np.ndarray:
-    """Sutherland-Hodgman 多边形裁剪算法求交集多边形。"""
+    """Compute polygon intersection via Sutherland-Hodgman clipping algorithm."""
     output = subject.tolist()
     clip_list = clip.tolist()
     n = len(clip_list)
@@ -71,7 +126,7 @@ def sutherland_hodgman(subject: np.ndarray, clip: np.ndarray) -> np.ndarray:
 
 
 def polygon_iou(corners1: np.ndarray, corners2: np.ndarray) -> float:
-    """计算两凸多边形或 OBB 的交并比 (IoU)。"""
+    """Calculate Intersection over Union (IoU) of two convex polygons or OBBs."""
     c1, c2 = ensure_cw(corners1), ensure_cw(corners2)
     area1, area2 = polygon_area(c1), polygon_area(c2)
     if area1 <= 0.0 or area2 <= 0.0:
@@ -85,7 +140,7 @@ def polygon_iou(corners1: np.ndarray, corners2: np.ndarray) -> float:
 
 
 def polygon_containment(corners1: np.ndarray, corners2: np.ndarray) -> float:
-    """计算两多边形的重叠包含度 (inter_area / min(area1, area2))。"""
+    """Calculate overlap containment between two polygons: inter_area / min(area1, area2)."""
     c1, c2 = ensure_cw(corners1), ensure_cw(corners2)
     area1, area2 = polygon_area(c1), polygon_area(c2)
     if area1 <= 0.0 or area2 <= 0.0:
@@ -97,7 +152,7 @@ def polygon_containment(corners1: np.ndarray, corners2: np.ndarray) -> float:
 
 
 def box_iou(b1: Sequence[Union[int, float]], b2: Sequence[Union[int, float]]) -> float:
-    """计算两个轴对齐边界框 (AABB) [x1, y1, x2, y2] 的交并比 (IoU)。"""
+    """Calculate Intersection over Union (IoU) of two axis-aligned bounding boxes (AABB)."""
     if not b1 or not b2 or len(b1) < 4 or len(b2) < 4:
         return 0.0
     ix1, iy1 = max(float(b1[0]), float(b2[0])), max(float(b1[1]), float(b2[1]))
@@ -116,11 +171,11 @@ def box_containment(
     b2: Sequence[Union[int, float]],
     mode: str = "min",
 ) -> float:
-    """计算两 AABB 边界框的重叠包含度。
+    """Calculate overlap containment of two AABB bounding boxes.
     mode:
-      - 'min': inter_area / min(area1, area2) (判定较小框被包含程度)
-      - 'b1':  inter_area / area1 (判定 b1 被 b2 包含程度)
-      - 'b2':  inter_area / area2 (判定 b2 被 b1 包含程度)
+      - 'min': inter_area / min(area1, area2) (smaller box containment)
+      - 'b1':  inter_area / area1 (fraction of b1 inside b2)
+      - 'b2':  inter_area / area2 (fraction of b2 inside b1)
     """
     if not b1 or not b2 or len(b1) < 4 or len(b2) < 4:
         return 0.0
@@ -146,20 +201,17 @@ def expand_bbox(
     min_pad: int = 4,
     expand_px: Optional[int] = None,
 ) -> List[int]:
-    """边界自适应外扩：防止外延到其它文本，同时避免切断外缘化学键。
-    支持通过 expand_px 指定固定像素外扩，或通过 expand_ratio 指定比例外扩。
-    若传入 w, h 则严格限制在图像边界内。
+    """Adaptive box expansion: avoid overlapping adjacent text while preserving outer chemical bonds.
+    Supports expanding by fixed pixel padding (expand_px) or relative ratio (expand_ratio).
+    Clamped strictly within image boundaries if w, h provided.
     """
     x1, y1, x2, y2 = [int(round(float(v))) for v in bbox[:4]]
-    bw = max(1, x2 - x1)
-    bh = max(1, y2 - y1)
+    bw, bh = max(1, x2 - x1), max(1, y2 - y1)
     if expand_px is not None:
         pad_x = pad_y = int(expand_px)
     else:
-        pad_x = max(min_pad, int(round(bw * expand_ratio)))
-        pad_y = max(min_pad, int(round(bh * expand_ratio)))
-    nx1 = max(0, x1 - pad_x)
-    ny1 = max(0, y1 - pad_y)
+        pad_x, pad_y = max(min_pad, int(round(bw * expand_ratio))), max(min_pad, int(round(bh * expand_ratio)))
+    nx1, ny1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
     nx2 = min(w, x2 + pad_x) if w is not None else x2 + pad_x
     ny2 = min(h, y2 + pad_y) if h is not None else y2 + pad_y
     return [nx1, ny1, nx2, ny2]
@@ -171,7 +223,7 @@ def is_box_inside_boxes(
     min_overlap: float = 0.40,
     check_center: bool = False,
 ) -> bool:
-    """判定 bbox 是否显著落在 target_bboxes 集合中的任意一个框内。"""
+    """Determine if bbox significantly falls inside any box in target_bboxes."""
     if not target_bboxes or len(bbox) < 4:
         return False
     tx1, ty1, tx2, ty2 = [float(v) for v in bbox[:4]]
@@ -197,7 +249,7 @@ def dedup_boxes(
     iou_thresh: float = 0.55,
     containment_thresh: float = 0.85,
 ) -> List[Dict[str, Any]]:
-    """去除重叠度过高的重复检测框 (NMS 去重) 并智能解离相邻融合框。"""
+    """Remove highly overlapping duplicate bounding boxes (NMS) and decouple adjacent boxes."""
     if len(boxes) <= 1:
         return boxes
     sorted_boxes = sorted(boxes, key=lambda b: float(b.get("score", 1.0)), reverse=True)
@@ -243,7 +295,7 @@ def crop_region(
     tight_mask: bool = False,
     fill_color: Union[int, Tuple[int, int, int]] = (255, 255, 255),
 ) -> np.ndarray:
-    """从图像中裁剪目标区域（支持多边形轮廓或矩形包围盒）。"""
+    """Crop target region from image (supports polygon contour or bounding box)."""
     h, w = image.shape[:2]
     pts: Optional[np.ndarray] = None
     if polygon is not None and len(polygon) >= 3:
@@ -283,7 +335,7 @@ def crop_all(
     tight_mask: bool = False,
     fill_color: Union[int, Tuple[int, int, int]] = (255, 255, 255),
 ) -> List[np.ndarray]:
-    """批量裁剪结构列表中的所有目标区域。"""
+    """Batch crop all target regions from a list of structures."""
     crops: List[np.ndarray] = []
     for s in structures:
         poly = s.get("polygon")
@@ -304,7 +356,7 @@ def blank_image(
     structures: List[Dict[str, Any]],
     fill_color: Union[int, Tuple[int, int, int]] = (255, 255, 255),
 ) -> np.ndarray:
-    """在原图上将所有检测到的结构区域置为填充色（消除目标干扰）。"""
+    """Mask all detected structure regions with fill_color on original image (eliminate interference)."""
     doc_img = image.copy()
     for s in structures:
         poly = s.get("polygon")
@@ -320,7 +372,7 @@ def blank_image(
     return doc_img
 
 
-# 向后兼容别名导出
+# Backward-compatible alias exports
 _polygon_area = polygon_area
 _signed_area = signed_area
 _ensure_cw = ensure_cw
@@ -334,40 +386,27 @@ def normalize_bbox(
     box: Any,
     bounds: Optional[Sequence[float]] = None,
 ) -> Optional[List[Union[int, float]]]:
-    """归一化边界框为标准 [x1, y1, x2, y2] 坐标。
-
-    Args:
-        box: 可以为 dict (包含 x_min/y_min/x_max/y_max 或 xmin/ymin/xmax/ymax 或 bbox),
-             或者 sequence (长度 >= 4)。
-        bounds: 可选 (width, height) 画布尺寸边界。若提供，则将结果转换为整数并保证
-                [max(0, x1), max(0, y1), max(x1 + 1, x2), max(y1 + 1, y2)]，
-                若 box 无效则兜底返回 [0, 0, int(w), int(h)]。
-                若 bounds 为 None 且 box 无效，则返回 None。
-    """
+    """Normalize bounding box to standard [x1, y1, x2, y2] coordinates."""
     coords = None
     if isinstance(box, dict):
-        if "x_min" in box and "y_min" in box and "x_max" in box and "y_max" in box:
-            coords = [box["x_min"], box["y_min"], box["x_max"], box["y_max"]]
-        elif "xmin" in box and "ymin" in box and "xmax" in box and "ymax" in box:
-            coords = [box["xmin"], box["ymin"], box["xmax"], box["ymax"]]
-        elif "bbox" in box and isinstance(box["bbox"], (list, tuple)) and len(box["bbox"]) >= 4:
+        for keys in (("x_min", "y_min", "x_max", "y_max"), ("xmin", "ymin", "xmax", "ymax")):
+            if all(k in box for k in keys):
+                coords = [box[k] for k in keys]
+                break
+        if coords is None and isinstance(box.get("bbox"), (list, tuple)) and len(box["bbox"]) >= 4:
             coords = list(box["bbox"][:4])
     elif isinstance(box, (list, tuple)) and len(box) >= 4:
         coords = list(box[:4])
 
     if coords is None:
-        if bounds is not None:
-            w, h = bounds[0], bounds[1]
-            return [0, 0, int(round(float(w))), int(round(float(h)))]
-        return None
+        return [0, 0, int(round(float(bounds[0]))), int(round(float(bounds[1])))] if bounds is not None else None
 
     if bounds is not None:
         try:
             x1, y1, x2, y2 = [int(round(float(v))) for v in coords]
             return [max(0, x1), max(0, y1), max(x1 + 1, x2), max(y1 + 1, y2)]
         except (ValueError, TypeError):
-            w, h = bounds[0], bounds[1]
-            return [0, 0, int(round(float(w))), int(round(float(h)))]
+            return [0, 0, int(round(float(bounds[0]))), int(round(float(bounds[1])))]
 
     try:
         return [float(v) for v in coords]
@@ -377,3 +416,44 @@ def normalize_bbox(
 
 _normalize_bbox = normalize_bbox
 _normalize_box = normalize_bbox
+
+
+def expand_bbox_for_crop(
+    bbox: Sequence[Union[int, float]],
+    image_shape: Tuple[int, int],
+    ratio: float = 0.05,
+    min_pad_px: int = 2,
+    small_size_threshold: float = 8.0,
+) -> Tuple[int, int, int, int]:
+    """Expand crop bounding box (x1, y1, x2, y2) around perimeter by ratio (default 5%).
+    For small dimensions (<= 8px), guarantees at least min_pad_px (default 2px).
+
+    Args:
+        bbox: (xmin, ymin, xmax, ymax)
+        image_shape: (height, width)
+        ratio: Expansion ratio relative to width/height (default 0.05, i.e., 5%)
+        min_pad_px: Minimum absolute padding in pixels for small objects (default 2px)
+        small_size_threshold: Short-edge threshold for small crops (default 8.0px)
+
+    Returns:
+        (c_xmin, c_ymin, c_xmax, c_ymax) integer coordinates clamped to image boundary.
+    """
+    h, w = image_shape[:2]
+    xmin, ymin, xmax, ymax = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+    bw = max(0.0, xmax - xmin)
+    bh = max(0.0, ymax - ymin)
+
+    # Minimum padding min_pad_px for small subscripts (short edge <= 8px)
+    if min(bw, bh) <= small_size_threshold:
+        pad_x = max(int(round(bw * ratio)), int(min_pad_px))
+        pad_y = max(int(round(bh * ratio)), int(min_pad_px))
+    else:
+        pad_x = int(bw * ratio)
+        pad_y = int(bh * ratio)
+
+    c_xmin = max(0, int(np.floor(xmin - pad_x)))
+    c_ymin = max(0, int(np.floor(ymin - pad_y)))
+    c_xmax = min(w, int(np.ceil(xmax + pad_x)))
+    c_ymax = min(h, int(np.ceil(ymax + pad_y)))
+    return c_xmin, c_ymin, c_xmax, c_ymax
+

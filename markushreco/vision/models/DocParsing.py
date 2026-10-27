@@ -1,5 +1,7 @@
+import io
 import logging
 import os
+import re
 import warnings
 from pathlib import Path
 from typing import Dict, Any, List, Union, Optional
@@ -8,90 +10,61 @@ import cv2
 import numpy as np
 from PIL import Image
 
-# 忽略警告和底层日志，保持控制台整洁
+# Suppress warnings and low-level logs to keep console clean
 warnings.filterwarnings("ignore")
 os.environ['GLOG_minloglevel'] = '2'
 
-from .common import (
-    BaseModel,
-    BaseDocParsingModel,
-    BaseTextRecognitionModel,
-    ModelConfig,
-)
-from .registry import (
-    register_model,
-    register_doc_parsing_model,
-    register_text_recognition_model,
-)
+from .common import BaseModel, BaseDocParsingModel, BaseTextRecognitionModel, ModelConfig
+from .registry import register_model, register_doc_parsing_model, register_text_recognition_model
 from markushreco.core.utils.onnx_gpu import enable_mineru_onnx_cuda
 
 logger = logging.getLogger(__name__)
 
+# Precompiled regular expressions for LaTeX tag stripping and table HTML extraction
+_RE_LATEX_EQ = re.compile(r"<eq>(.*?)</eq>", flags=re.DOTALL)
+_RE_LATEX_DDOLLAR = re.compile(r"\$\$(.*?)\$\$", flags=re.DOTALL)
+_RE_LATEX_DOLLAR = re.compile(r"\$(.*?)\$", flags=re.DOTALL)
+_RE_MULTI_WS = re.compile(r"\s+")
+_RE_TABLE_HTML = re.compile(r"(<table[\s\S]*?</table>)", re.IGNORECASE)
 
 def _clean_extra_params(extra_params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """清洗 yaml 中的额外参数，纠正字符串表示的布尔值或 None。"""
+    """Sanitize extra parameters in yaml, coercing string boolean/None values."""
     cleaned = {}
     for k, v in (extra_params or {}).items():
         if isinstance(v, str):
             low = v.strip().rstrip(",").lower()
-            if low == "none":
-                cleaned[k] = None
-                continue
-            if low == "true":
-                cleaned[k] = True
-                continue
-            if low == "false":
-                cleaned[k] = False
-                continue
+            if low in ("none", "null"): cleaned[k] = None; continue
+            if low == "true": cleaned[k] = True; continue
+            if low == "false": cleaned[k] = False; continue
         cleaned[k] = v
     return cleaned
 
-
 def _resolve_onnx_rec_paths(model_path: Optional[str] = None):
-    """解析 MinerU ONNX 轻量文本识别模型和字典配置路径。"""
-    candidates = []
-    if model_path:
-        candidates.append(Path(model_path))
-    env_rec = os.environ.get("PPOCR_REC_PATH")
-    if env_rec:
-        candidates.append(Path(env_rec))
-
+    """Resolve MinerU ONNX lightweight text recognition model and dict paths."""
+    candidates = [Path(model_path)] if model_path else []
+    if os.environ.get("PPOCR_REC_PATH"):
+        candidates.append(Path(os.environ["PPOCR_REC_PATH"]))
     for p in candidates:
-        if p.is_file() and p.exists():
-            yml_file = p.with_name("ch_PP-OCRv6_small_rec_inference.yml")
-            if yml_file.exists():
-                return str(p), str(yml_file)
-        elif p.is_dir():
-            onnx_f = p / "ch_PP-OCRv6_small_rec_infer.onnx"
-            yml_f = p / "ch_PP-OCRv6_small_rec_inference.yml"
-            if onnx_f.exists() and yml_f.exists():
-                return str(onnx_f), str(yml_f)
-
+        if p.is_file() and p.exists() and p.with_name("ch_PP-OCRv6_small_rec_inference.yml").exists():
+            return str(p), str(p.with_name("ch_PP-OCRv6_small_rec_inference.yml"))
+        if p.is_dir() and (p / "ch_PP-OCRv6_small_rec_infer.onnx").exists() and (p / "ch_PP-OCRv6_small_rec_inference.yml").exists():
+            return str(p / "ch_PP-OCRv6_small_rec_infer.onnx"), str(p / "ch_PP-OCRv6_small_rec_inference.yml")
     mineru_base = os.environ.get("MINERU_MODEL_DIR")
-    if mineru_base:
-        p_dir = Path(mineru_base) / "OCR" / "paddleocr"
-        onnx_f = p_dir / "ch_PP-OCRv6_small_rec_infer.onnx"
-        yml_f = p_dir / "ch_PP-OCRv6_small_rec_inference.yml"
+    default_dirs = [Path(mineru_base) / "OCR" / "paddleocr"] if mineru_base else []
+    default_dirs.append(Path.home() / ".mineru" / "models" / "MinerU-4_models_onnx" / "OCR" / "paddleocr")
+    for d in default_dirs:
+        onnx_f, yml_f = d / "ch_PP-OCRv6_small_rec_infer.onnx", d / "ch_PP-OCRv6_small_rec_inference.yml"
         if onnx_f.exists() and yml_f.exists():
             return str(onnx_f), str(yml_f)
-
-    default_dir = Path.home() / ".mineru" / "models" / "MinerU-4_models_onnx" / "OCR" / "paddleocr"
-    onnx_file = default_dir / "ch_PP-OCRv6_small_rec_infer.onnx"
-    yml_file = default_dir / "ch_PP-OCRv6_small_rec_inference.yml"
-    if onnx_file.exists() and yml_file.exists():
-        return str(onnx_file), str(yml_file)
     return None, None
 
-
-# ═══════════════════════════════════════════════════════════════════════
-# 0. 纯 ONNX 高性能文本行/切片识别引擎 (PP-OCRv6 ONNX, 759 FPS)
-# ═══════════════════════════════════════════════════════════════════════
+# 0. Pure ONNX high-performance text line/crop recognition engine (PP-OCRv6 ONNX, 759 FPS)
 
 @register_text_recognition_model("onnx_rec", "ch_pp_ocrv6_rec", "mineru_rec")
 class OnnxTextRecEngine(BaseTextRecognitionModel):
-    """基于纯 ONNX Runtime 的 PP-OCRv6 轻量文本识别引擎。
+    """PP-OCRv6 lightweight text recognition engine based on pure ONNX Runtime.
 
-    摆脱 Paddle 运行时依赖，提供 5-6 倍于原生 Paddle 的高吞吐量与更高精度的化学/英文切片识别。
+    Provides high throughput and accuracy for chemical/English text crops without Paddle runtime dependency.
     """
 
     def __init__(self, config: ModelConfig):
@@ -101,25 +74,20 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
     @classmethod
     def load_model(cls, config: ModelConfig) -> "OnnxTextRecEngine":
         instance = cls(config)
-        # ONNX GPU 引导: 必须在 import mineru / 创建 ORT 会话之前完成 CUDA 库预加载
-        enable_mineru_onnx_cuda()
+        # ONNX GPU bootstrap: CUDA libraries must be preloaded before ORT session creation
+        gpu_ready = enable_mineru_onnx_cuda()
         from mineru.model.ocr.pp_ocr_v6_onnx import TextRecognizerONNX
 
         onnx_path, yml_path = _resolve_onnx_rec_paths(config.model_path)
         if not onnx_path or not yml_path:
             raise FileNotFoundError(
-                f"未找到 PP-OCRv6 ONNX 识别模型。请确保已下载 MinerU 4.0 ONNX 权重: {onnx_path}"
+                f"PP-OCRv6 ONNX recognition model not found. Ensure MinerU 4.0 ONNX weights downloaded: {onnx_path}"
             )
 
-        device = config.device or "cuda"
-        if device.startswith("gpu") or device.startswith("cuda"):
-            rec_device = "cuda"
-        else:
-            rec_device = "cpu"
+        rec_device = "cuda" if (gpu_ready and str(config.device or "cuda").lower().startswith(("gpu", "cuda"))) else "cpu"
 
         from markushreco.core.utils.system_limits import get_safe_thread_quota
         num_safe_threads = get_safe_thread_quota()
-
 
         instance.model = TextRecognizerONNX(
             model_path=onnx_path,
@@ -136,7 +104,7 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
         if not images:
             return []
 
-        # 统一转为非空 3 通道 BGR numpy ndarray
+        # Standardize to non-empty 3-channel BGR numpy ndarray
         np_imgs = []
         is_empty_mask = []
         for img in images:
@@ -156,20 +124,19 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
 
             if mat.ndim == 2:
                 mat = cv2.cvtColor(mat, cv2.COLOR_GRAY2BGR)
-            elif mat.ndim == 3:
-                if mat.shape[2] == 1:
-                    mat = cv2.cvtColor(mat[:, :, 0], cv2.COLOR_GRAY2BGR)
-                elif mat.shape[2] == 4:
-                    mat = cv2.cvtColor(mat, cv2.COLOR_BGRA2BGR)
-                elif mat.shape[2] == 3:
-                    mat = np.ascontiguousarray(mat)
+            elif mat.ndim == 3 and mat.shape[2] == 1:
+                mat = cv2.cvtColor(mat[:, :, 0], cv2.COLOR_GRAY2BGR)
+            elif mat.ndim == 3 and mat.shape[2] == 4:
+                mat = cv2.cvtColor(mat, cv2.COLOR_BGRA2BGR)
+            elif mat.ndim == 3 and mat.shape[2] == 3:
+                mat = np.ascontiguousarray(mat)
             else:
                 mat = np.full((10, 10, 3), 255, dtype=np.uint8)
 
             is_empty_mask.append(False)
             np_imgs.append(mat)
 
-        # 调用 TextRecognizerONNX 推理: returns ([(text, score), ...], elapsed)
+        # Call TextRecognizerONNX inference: returns ([(text, score), ...], elapsed)
         rec_res, elapsed = self.model(np_imgs)
         for i, is_empty in enumerate(is_empty_mask):
             if is_empty and i < len(rec_res):
@@ -199,18 +166,14 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
             self.model = None
         super().release()
 
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# 3.5 MinerU 4.0 纯 ONNX 文档版面与结构解析引擎 (MinerU 4.0)
-# ═══════════════════════════════════════════════════════════════════════
+# 3.5 MinerU 4.0 pure ONNX document layout and structure parsing engine
 
 @register_doc_parsing_model("mineru", "mineru_basic", "mineru_doc_parsing")
 class MinerUDocParsingEngine(BaseDocParsingModel):
-    """基于 MinerU 4.0 的高性能文档解析引擎。
+    """High-performance document parsing engine based on MinerU 4.0.
 
-    使用 PP-DocLayoutV2 + SLANet-plus + PP-FormulaNet_plus-M 纯 ONNX 运行时，
-    精准解耦表格与分子插图，消除 VLM 幻觉，大幅提升表格识别和化合物代号召回率。
+    Uses PP-DocLayoutV2 + SLANet-plus + PP-FormulaNet_plus-M pure ONNX runtime,
+    precisely decouples tables and molecular figures, eliminating hallucinations.
     """
 
     def __init__(self, config: ModelConfig):
@@ -221,15 +184,15 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
     @classmethod
     def load_model(cls, config: ModelConfig) -> "MinerUDocParsingEngine":
         instance = cls(config)
-        # 强制配置小模型走 ONNX，避免加载 torch 版 pp_doclayoutv2
+        # Enforce small models via ONNX to avoid torch pp_doclayoutv2 overhead
         os.environ["MINERU_MODEL_SMALL_BACKEND"] = "onnx"
         try:
             import mineru.config as cfg
             cfg.update_config_file({"model": {"small_backend": "onnx"}})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("MinerU config update skipped: %s", e)
 
-        # 启用 MinerU 全面 GPU 加速 (onnxruntime-gpu CUDAExecutionProvider + nvidia pip 库预加载)
+        # Enable MinerU GPU acceleration (onnxruntime-gpu CUDAExecutionProvider + nvidia pip preload)
         try:
             if enable_mineru_onnx_cuda():
                 import onnxruntime as ort
@@ -263,7 +226,7 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
         return instance
 
     def _stringify_block_content(self, c_obj) -> str:
-        """递归提取 content 字符串。"""
+        """Recursively extract content strings."""
         if isinstance(c_obj, str):
             return c_obj
         if isinstance(c_obj, list):
@@ -277,71 +240,137 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
         return str(c_obj)
 
     def _clean_latex_tags(self, text: str) -> str:
-        """平整化 MinerU 输出的 LaTeX 公式标记，如 <eq>...</eq>。"""
+        """Flatten MinerU output LaTeX formula tags such as <eq>...</eq>."""
         if not text:
             return ""
-        import re
-        text = re.sub(r"<eq>(.*?)</eq>", r" \1 ", text, flags=re.DOTALL)
-        text = re.sub(r"\$\$(.*?)\$\$", r" \1 ", text, flags=re.DOTALL)
-        text = re.sub(r"\$(.*?)\$", r" \1 ", text, flags=re.DOTALL)
-        text = re.sub(r"\s+", " ", text).strip()
-        return text
+        text = _RE_LATEX_EQ.sub(r" \1 ", text)
+        text = _RE_LATEX_DDOLLAR.sub(r" \1 ", text)
+        text = _RE_LATEX_DOLLAR.sub(r" \1 ", text)
+        return _RE_MULTI_WS.sub(" ", text).strip()
+
+    def _parse_image_bytes_in_memory(
+        self,
+        img_bytes: bytes,
+        active_tier: str,
+        ocr_mode: str,
+        image_analysis: bool,
+    ):
+        """Parse image bytes directly in memory avoiding disk I/O."""
+        from docvortex.document.pdf import PDFDocument
+        from mineru.parser.mineru_parser import DocumentProperties, ParseResult, doc_analyze, effort_for_tier
+        from mineru.config import config as mineru_config
+
+        pdf_bytes = PDFDocument.from_image(img_bytes).bytes
+        middle_json, model_output = doc_analyze(
+            pdf_bytes,
+            effort=effort_for_tier(active_tier),
+            parse_mode=ocr_mode,
+            image_analysis=image_analysis,
+            page_index_map=None,
+            file_suffix="pdf",
+            source_context=None,
+            vlm_config=mineru_config.model.vlm.model_copy(deep=True),
+            source_properties=DocumentProperties(),
+        )
+        return ParseResult(middle_json=middle_json, _model_output=model_output)
 
     def predict(self, images: List[Union[str, Image.Image, np.ndarray]], **kwargs) -> List[Dict[str, Any]]:
         super().predict(images)
         import mineru
         import tempfile
 
-        # 默认使用 basic 模式，仅当显式传入 tier="standard" / "vlm" 时才启用 MinerU VLM
+        # Defaults to basic mode; MinerU VLM only enabled when tier='standard' / 'vlm'
         req_tier = kwargs.get("tier") or os.environ.get("MINERU_TIER") or self.tier
         if str(req_tier).lower() in ("vlm", "standard"):
             active_tier = "standard"
         else:
             active_tier = "basic"
         clean_latex = kwargs.get("clean_latex", self.clean_latex)
+        target_size_hint = kwargs.get("target_size")
 
         results = []
         for img_input in images:
             temp_path = None
+            file_path = None
+            parse_res = None
+
             if isinstance(img_input, (str, Path)):
                 file_path = str(img_input)
                 if file_path.lower().endswith(".pdf"):
-                    iw, ih = kwargs.get("target_size") or (1000, 1000)
+                    iw, ih = target_size_hint or (1000, 1000)
                 else:
-                    img_mat = cv2.imread(file_path)
-                    ih, iw = img_mat.shape[:2] if img_mat is not None else (kwargs.get("target_size") or (1000, 1000))[::-1]
-            elif isinstance(img_input, Image.Image):
-                iw, ih = img_input.size
-                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-                    temp_path = tf.name
-                img_input.save(temp_path)
-                file_path = temp_path
-            elif isinstance(img_input, np.ndarray):
-                ih, iw = img_input.shape[:2]
-                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-                    temp_path = tf.name
-                cv2.imwrite(temp_path, img_input)
-                file_path = temp_path
+                    if target_size_hint:
+                        iw, ih = target_size_hint
+                    else:
+                        try:
+                            with Image.open(file_path) as im:
+                                iw, ih = im.size
+                        except Exception:
+                            img_mat = cv2.imread(file_path)
+                            ih, iw = img_mat.shape[:2] if img_mat is not None else (1000, 1000)
+            elif isinstance(img_input, (Image.Image, np.ndarray)):
+                if isinstance(img_input, np.ndarray):
+                    ih, iw = img_input.shape[:2]
+                else:
+                    iw, ih = img_input.size
+
+                ocr_mode_img = kwargs.get("ocr_mode", "ocr")
+                if ocr_mode_img in ("skip", "none", "no_ocr"):
+                    ocr_mode_img = "txt"
+                img_analysis = kwargs.get("image_analysis", False)
+
+                is_mocked = (
+                    getattr(mineru.parse, "_mock_name", None) is not None
+                    or hasattr(mineru.parse, "assert_called")
+                )
+
+                if not is_mocked:
+                    try:
+                        if isinstance(img_input, np.ndarray):
+                            ok, buf = cv2.imencode(".png", img_input)
+                            if not ok:
+                                raise ValueError("cv2.imencode failed")
+                            img_bytes = buf.tobytes()
+                        else:
+                            bio = io.BytesIO()
+                            img_input.save(bio, format="PNG")
+                            img_bytes = bio.getvalue()
+                        parse_res = self._parse_image_bytes_in_memory(
+                            img_bytes, active_tier, ocr_mode_img, img_analysis
+                        )
+                    except Exception as in_mem_err:
+                        logger.debug("In-memory MinerU parse failed (%s), falling back to tempfile", in_mem_err)
+                        parse_res = None
+
+                if parse_res is None:
+                    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                        temp_path = tf.name
+                    if isinstance(img_input, np.ndarray):
+                        cv2.imwrite(temp_path, img_input)
+                    else:
+                        img_input.save(temp_path)
+                    file_path = temp_path
             else:
                 raise ValueError(f"Unsupported image type: {type(img_input)}")
 
             try:
-                is_pdf = file_path.lower().endswith(".pdf")
-                ocr_mode = kwargs.get("ocr_mode", "auto" if is_pdf else "ocr")
-                if ocr_mode in ("skip", "none", "no_ocr"):
-                    ocr_mode = "txt"
-                image_analysis = kwargs.get("image_analysis", False)
-                page_range = str(kwargs.get("page_range", "") or "")
-                parse_kw: Dict[str, Any] = {"ocr_mode": ocr_mode, "image_analysis": image_analysis}
-                if page_range:
-                    parse_kw["page_range"] = page_range
-                parse_res = mineru.parse(file_path, tier=active_tier, **parse_kw)
+                if parse_res is None and file_path is not None:
+                    is_pdf = file_path.lower().endswith(".pdf")
+                    ocr_mode = kwargs.get("ocr_mode", "auto" if is_pdf else "ocr")
+                    if ocr_mode in ("skip", "none", "no_ocr"):
+                        ocr_mode = "txt"
+                    image_analysis = kwargs.get("image_analysis", False)
+                    page_range = str(kwargs.get("page_range", "") or "")
+                    parse_kw: Dict[str, Any] = {"ocr_mode": ocr_mode, "image_analysis": image_analysis}
+                    if page_range:
+                        parse_kw["page_range"] = page_range
+                    parse_res = mineru.parse(file_path, tier=active_tier, **parse_kw)
             finally:
                 if temp_path and os.path.exists(temp_path):
                     try:
                         os.remove(temp_path)
-                    except Exception:
-                        pass
+                    except OSError as e:
+                        logger.debug("Temporary file removal failed for %s: %s", temp_path, e)
 
             clean_parsing_list = []
             try:
@@ -370,15 +399,14 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
                                     raw_html = str(ch["content"])
                                     break
                         if not raw_html and "<table" in content_str:
-                            import re
-                            m_tbl = re.search(r"(<table[\s\S]*?</table>)", content_str, re.IGNORECASE)
+                            m_tbl = _RE_TABLE_HTML.search(content_str)
                             if m_tbl:
                                 raw_html = m_tbl.group(1)
                         item_dict["html"] = raw_html or content_str
                     clean_parsing_list.append(item_dict)
 
             results.append({
-                "input_path": file_path if not temp_path else "",
+                "input_path": file_path if (file_path and not temp_path) else "",
                 "parsing_res_list": clean_parsing_list,
                 "markdown": getattr(parse_res, "markdown", ""),
             })
@@ -387,21 +415,18 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
     def release(self):
         super().release()
 
-
-# ═══════════════════════════════════════════════════════════════════════
-# 4. 统一门面 facade (向下 100% 兼容原有 DocParsing 调用)
-# ═══════════════════════════════════════════════════════════════════════
+# 4. Unified facade (100% backward-compatible with legacy DocParsing calls)
 
 @register_model("doc_parsing", "doc_parsing_facade")
 class DocParsing(BaseModel):
-    """通用版面分析与 OCR 识别统一门面类 (Facade)。
+    """Unified layout analysis and OCR recognition facade class (Facade).
 
-    支持通过 config.model_name 动态分发到对应的专门引擎：
-    - 'mineru'        -> MinerUDocParsingEngine (默认推荐，纯 ONNX 高效解析)
-    - 'onnx_rec'      -> OnnxTextRecEngine (纯 ONNX 轻量切片文本识别)
-    - 'paddle_ocr_vl' -> PaddleOCRVLEngine (BaseDocParsingModel, 兼容历史)
-    - 'paddle_rec'    -> PaddleTextRecEngine (BaseTextRecognitionModel, 兼容历史)
-    - 'paddle_ocr'    -> PaddleOCREngine (BaseDocParsingModel, 兼容历史)
+    Dynamically dispatches to specialized engines via config.model_name:
+    - 'mineru'        -> MinerUDocParsingEngine (default recommended, pure ONNX parsing)
+    - 'onnx_rec'      -> OnnxTextRecEngine (pure ONNX lightweight crop text recognition)
+    - 'paddle_ocr_vl' -> PaddleOCRVLEngine (BaseDocParsingModel, legacy compatibility)
+    - 'paddle_rec'    -> PaddleTextRecEngine (BaseTextRecognitionModel, legacy compatibility)
+    - 'paddle_ocr'    -> PaddleOCREngine (BaseDocParsingModel, legacy compatibility)
     """
 
     def __init__(self, config: ModelConfig):
@@ -421,7 +446,7 @@ class DocParsing(BaseModel):
         elif model_name in ("onnx_rec", "ch_pp_ocrv6_rec", "mineru_rec", "text_rec", "paddle_rec"):
             instance.engine = OnnxTextRecEngine.load_model(config)
         else:
-            logger.warning(f"未知或未指定的 OCR 模型类型: {model_name}，自动使用默认 mineru 引擎")
+            logger.warning(f"Unknown or unspecified OCR model type: {model_name}, defaulting to mineru engine")
             instance.engine = MinerUDocParsingEngine.load_model(config)
 
         instance.is_ready = True

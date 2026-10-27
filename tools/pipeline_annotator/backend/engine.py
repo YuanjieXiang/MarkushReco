@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 
 class PipelineEngine:
-    """工业级异步菱形 DAG 调度引擎：统一任务编排、双槽位并行 (mol||doc)、受控预取与智能显存水位守卫"""
+    """Industrial asynchronous diamond DAG scheduling engine: task orchestration, parallel slots (mol||doc), controlled prefetch, and VRAM watchdog"""
 
     def __init__(
         self, storage: StorageManager, max_workers: int = 2,
@@ -259,16 +259,26 @@ class PipelineEngine:
         if not active_stages:
             return
         first_stage = active_stages[0]
-        scheduled_count = 0
-        limit = len(tasks) if mode == "all" else getattr(self, "pre_infer_limit", 10)
+        pw = getattr(self, "max_prefetch_pages", 3)
+        if mode == "all" or (pw is not None and pw <= 0):
+            limit = len(tasks)
+        elif mode == "single":
+            limit = 1
+        else:
+            first_doc = getattr(tasks[0], "source_doc", None) if tasks else None
+            doc_cnt = sum(1 for t in tasks if getattr(t, "source_doc", None) == first_doc) if first_doc else 0
+            limit = max(min(doc_cnt, 30), 10, pw or 3) if getattr(session, "mode", "full") == "full" and doc_cnt > 0 else max(10, pw or 3)
+        in_flight = 0
         for t in tasks:
+            if limit > 0 and in_flight >= limit:
+                break
             if t.status == TaskStatus.PAUSED or t.is_archived:
                 continue
             if t.stage_statuses.get(first_stage) in (StageStatus.PENDING, StageStatus.INVALIDATED):
                 if not self.priority_queue.is_active(t.id, first_stage):
                     self.schedule_stage(t.id, first_stage, force=True)
-                    scheduled_count += 1
-                    if mode == "single" or (limit > 0 and scheduled_count >= limit):
+                    in_flight += 1
+                    if mode == "single":
                         break
         if getattr(session, "auto_advance", True) and mode != "single":
             TaskOrchestrator.refill_speculative_window(self, session_id)
@@ -428,7 +438,7 @@ class PipelineEngine:
                 self.schedule_stage(task_id, stage_name, priority=PRIORITY_PREEMPT, force=True, bump_version=False)
 
     def prioritize_task(self, task_id: str, stage_name: Optional[str] = None) -> Dict[str, Any]:
-        """用户点击立即插队：将特定任务提升至队首最高优先级 (PRIORITY_PREEMPT)，绝不递增版本号作废在途推理"""
+        """User priority preemption: promote task to head of queue (PRIORITY_PREEMPT) without invalidating in-flight inference"""
         task = self.storage.get_task(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")

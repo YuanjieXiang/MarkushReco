@@ -24,10 +24,10 @@
         this.updateSessionNameUI(null);
       } else if (this.el.sessionName) {
         this.el.sessionName.dataset.i18n = 'topbar.noSession';
-        this.el.sessionName.textContent = window.MRI18n ? window.MRI18n.t('topbar.noSession', '未加载会话') : '未加载会话';
+        this.el.sessionName.textContent = window.MRI18n ? window.MRI18n.t('topbar.noSession', '未加载会话', 'No Session Loaded') : 'No Session Loaded';
       }
       if (this.el.modeBadge) {
-        this.el.modeBadge.textContent = window.MRI18n ? window.MRI18n.t('topbar.noMode', '未选模式') : '未选模式';
+        this.el.modeBadge.textContent = window.MRI18n ? window.MRI18n.t('topbar.noMode', '未选模式', 'No Mode Selected') : 'No Mode Selected';
         this.el.modeBadge.className = 'topbar-badge';
         this.el.modeBadge.style.display = 'none';
       }
@@ -118,11 +118,53 @@
     },
 
     closeAllModals() {
-      const ids = ['modal-create-session', 'modal-recent-sessions', 'modal-manage-sessions', 'modal-export', 'modal-shortcuts', 'modal-triage-wall', 'modal-workspace-settings', 'modal-settings'];
+      const ids = ['modal-create-session', 'modal-recent-sessions', 'modal-manage-sessions', 'modal-export', 'modal-shortcuts', 'modal-workspace-settings', 'modal-settings', 'modal-error-diagnostic'];
       ids.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
       });
+    },
+
+    showErrorDialog({ title, code, message, suggestion, details, showSettingsBtn = false } = {}) {
+      const modal = document.getElementById('modal-error-diagnostic');
+      if (!modal) {
+        alert(`${title || 'Error'}\n\n${message || ''}\n\n${suggestion || ''}`);
+        return;
+      }
+      const titleEl = document.getElementById('error-diag-title');
+      const codeEl = document.getElementById('error-diag-code');
+      const msgEl = document.getElementById('error-diag-message');
+      const suggEl = document.getElementById('error-diag-suggestion');
+      const detailsEl = document.getElementById('error-diag-details');
+      const detailsWrap = document.getElementById('error-diag-details-wrap');
+      const settingsBtn = document.getElementById('error-diag-settings');
+
+      if (titleEl) titleEl.textContent = title || (window.MRI18n ? window.MRI18n.t('error.title', '操作失败与诊断') : '操作失败与诊断');
+      if (codeEl) {
+        codeEl.textContent = code || 'ERROR';
+        codeEl.style.display = code ? 'inline-block' : 'none';
+      }
+      if (msgEl) msgEl.textContent = message || '';
+      if (suggEl) suggEl.textContent = suggestion || (window.MRI18n ? window.MRI18n.t('error.defaultSuggestion', '请检查模型服务状态与网络配置。') : '请检查模型服务状态与网络配置。');
+
+      if (details) {
+        if (detailsEl) detailsEl.textContent = typeof details === 'object' ? JSON.stringify(details, null, 2) : String(details);
+        if (detailsWrap) detailsWrap.style.display = '';
+      } else {
+        if (detailsWrap) detailsWrap.style.display = 'none';
+      }
+
+      if (settingsBtn) {
+        settingsBtn.style.display = showSettingsBtn ? 'inline-flex' : 'none';
+      }
+
+      modal.style.display = 'flex';
+      this._lastErrorDialogPayload = { title, code, message, suggestion, details };
+    },
+
+    closeErrorDialog() {
+      const modal = document.getElementById('modal-error-diagnostic');
+      if (modal) modal.style.display = 'none';
     },
 
     async openRecentSessionsModal() {
@@ -220,8 +262,7 @@
     window.DialogNewSession || {},
     window.DialogExport || {},
     window.DialogSettings || {},
-    window.DialogManage || {},
-    window.DialogTriageWall || {}
+    window.DialogManage || {}
   );
 
   window.PipelineSessionDialogsModule = PipelineSessionDialogsModule;

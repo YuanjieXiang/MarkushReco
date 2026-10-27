@@ -1,11 +1,11 @@
-"""Markush 结果格式化与封装模块 (Formatters).
+"""Markush Result Formatting and Packaging Module (Formatters).
 
-负责将后处理产生的分子拓扑结构 (mol_pred, repeat_units, position_variations, attachment_points)
-格式化为各种目标表示与数据载荷:
-- CXSMILES 字符串序列化
-- MolRecBench-Wild 评测格式: CARBON 拓扑字典与 SMILES 记录
-- 异常/占位记录构建
-- 预测结果缓存重放 (Cache replay)
+Formats molecular topology (mol_pred, repeat_units, position_variations, attachment_points)
+into standard target representations and payloads:
+- CXSMILES string serialization
+- MolRecBench-Wild benchmark formats: CARBON topology dict and SMILES records
+- Exception and placeholder record generation
+- Prediction cache replay
 """
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -25,7 +25,7 @@ from markushreco.core.utils import pred_cache
 
 
 def create_empty_carbon_dict(image_id: str) -> MolRecBenchCarbonDict:
-    """生成空的 MolRecBench CARBON 图结构表示。"""
+    """Generate empty MolRecBench CARBON graph representation."""
     return {
         "id": image_id,
         "symbols": [],
@@ -41,7 +41,7 @@ def create_empty_carbon_dict(image_id: str) -> MolRecBenchCarbonDict:
 
 
 def create_empty_smiles_record(image_id: str) -> MolRecBenchSmilesRecord:
-    """生成空的 MolRecBench SMILES 记录表示。"""
+    """Generate empty MolRecBench SMILES record representation."""
     return {"id": image_id, "smiles": ""}
 
 
@@ -55,9 +55,9 @@ def format_to_molrecbench(
     expand_position_variations: bool = True,
     image_size: Optional[Tuple[int, int]] = None,
 ) -> Tuple[MolRecBenchCarbonDict, MolRecBenchSmilesRecord]:
-    """将单张图片的预测结果转换为 MolRecBench 评测格式 (carbon_dict, smiles_record)。
+    """Convert single-image prediction into MolRecBench format (carbon_dict, smiles_record).
 
-    若转换异常则安全回退为空字典，不打断整批任务。
+    Safely falls back to empty dictionaries on exception without interrupting batch execution.
     """
     try:
         carbon_dict = mol_pred_to_carbon_dict(
@@ -76,7 +76,7 @@ def format_to_molrecbench(
         )
         return carbon_dict, smiles_rec
     except Exception as conv_e:
-        print(f"[WARNING] {image_id} MolRecBench 格式转换失败: {conv_e}")
+        print(f"[WARNING] {image_id} MolRecBench format conversion failed: {conv_e}")
         return create_empty_carbon_dict(image_id), create_empty_smiles_record(image_id)
 
 
@@ -88,12 +88,15 @@ def try_build_from_cache(
     expand_superatoms: bool,
     b_as_element: bool,
     expand_position_variations: bool,
+    prune_placeholders: bool = True,
+    connect_position_variations: bool = True,
+    include_occupied_ring_atoms: bool = False,
 ) -> Optional[Tuple[List[MolRecBenchCarbonDict], List[MolRecBenchSmilesRecord], List[str]]]:
-    """若所有图像都有匹配的缓存记录, 直接重放 (不加载任何模型) 并返回三元组; 否则 None。
+    """If all images match cached records, replay directly without model loading; otherwise returns None.
 
-    缓存里存的是"后处理之前"的最终 mol_pred 及配套结构, 因此换
-    expand_superatoms / b_as_element 这类只影响 CXSMILES 渲染的开关时可以直接重放。
-    :return: (carbon_results, smiles_results, cxsmiles_results) 或 None
+    Cached payloads contain final mol_pred prior to serialization;
+    switches affecting only CXSMILES rendering can replay without recomputation.
+    :return: (carbon_results, smiles_results, cxsmiles_results) or None
     """
     if not cache_dir or not cache_key or not image_names:
         return None
@@ -119,6 +122,9 @@ def try_build_from_cache(
             attachment_points=attachment_points,
             expand_superatoms=expand_superatoms,
             b_as_element=b_as_element,
+            prune_placeholders=prune_placeholders,
+            connect_position_variations=connect_position_variations,
+            include_occupied_ring_atoms=include_occupied_ring_atoms,
         )
         _sz = (img.shape[1], img.shape[0]) if img is not None and getattr(img, "ndim", 0) >= 2 else None
         carbon_dict = mol_pred_to_carbon_dict(
@@ -131,9 +137,9 @@ def try_build_from_cache(
         carbon_results.append(carbon_dict)
         smiles_results.append(mol_pred_to_smiles_record(cxsmi=cxsmi, carbon_dict=carbon_dict, image_id=name))
 
-    print(f"[CACHE] 命中 {len(records)} 张图的预测缓存 (key={cache_key}), 已跳过全部模型推理。")
+    print(f"[CACHE] Hit prediction cache for {len(records)} images (key={cache_key}), bypassed model inference.")
     return carbon_results, smiles_results, cxsmiles_results
 
 
-# 向后兼容别名
+# Backward compatibility alias
 _try_build_from_cache = try_build_from_cache

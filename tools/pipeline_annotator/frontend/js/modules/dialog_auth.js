@@ -111,15 +111,9 @@
     _renderBadge() {
       const { role, is_localhost: isLocal } = this.authStatus;
 
-      // 远端访客: 显示醒目横幅(含登录入口); 本机/操作员: 隐藏横幅
-      const isGuest = !isLocal && role !== 'operator';
+      // 隐藏旧版突兀的宽幅横幅，由顶栏轻量小点+微型标签提供清晰提示
       const banner = document.getElementById('auth-guest-banner');
-      if (banner) banner.style.display = isGuest ? 'flex' : 'none';
-      const bannerBtn = document.getElementById('btn-guest-banner-login');
-      if (bannerBtn && !bannerBtn.dataset.authBound) {
-        bannerBtn.dataset.authBound = '1';
-        bannerBtn.addEventListener('click', () => this.openLoginModal());
-      }
+      if (banner) banner.style.display = 'none';
 
       const container = document.getElementById('auth-role-container');
       if (!container) return;
@@ -127,32 +121,49 @@
       const isEn = typeof window !== 'undefined' && window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
 
       if (isLocal) {
-        const label = window.MRI18n ? window.MRI18n.t('auth.roleLocalhost', '操作员 (本机)', 'Operator (Local)') : (isEn ? 'Operator (Local)' : '操作员 (本机)');
-        container.innerHTML = `<span class="auth-role-badge badge-operator" title="Localhost connection has direct operator rights">🟢 <span>${label}</span></span>`;
+        const title = window.MRI18n ? window.MRI18n.t('auth.roleLocalhostTip', '操作员 (本机) - 具备完整控制权限', 'Operator (Local) - Full Edit Rights') : (isEn ? 'Operator (Local) - Full Edit Rights' : '操作员 (本机) - 具备完整控制权限');
+        container.innerHTML = `
+          <button type="button" class="btn-topbar-icon btn-auth-indicator is-local" id="btn-auth-status" title="${title}" aria-label="${title}">
+            <span class="auth-status-dot dot-operator"></span>
+            <svg class="auth-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
+        `;
+        const btn = document.getElementById('btn-auth-status');
+        if (btn && window.app && window.app.showToast) {
+          btn.addEventListener('click', () => window.app.showToast(title, 'info'));
+        }
         return;
       }
 
       if (role === 'operator') {
-        const label = window.MRI18n ? window.MRI18n.t('auth.roleOperator', '操作员', 'Operator') : (isEn ? 'Operator' : '操作员');
-        const logoutLabel = window.MRI18n ? window.MRI18n.t('auth.logout', '释放控制权', 'Release Control') : (isEn ? 'Release Control' : '释放控制权');
+        const title = window.MRI18n ? window.MRI18n.t('auth.roleOperatorTip', '操作员 (已连接) - 点击可释放控制权', 'Operator (Active) - Click to release control') : (isEn ? 'Operator (Active) - Click to release control' : '操作员 (已连接) - 点击可释放控制权');
         container.innerHTML = `
-          <span class="auth-role-badge badge-operator">🟢 <span>${label}</span></span>
-          <button type="button" class="btn btn-xs btn-outline-danger" id="btn-auth-logout" style="margin-left:6px; padding:2px 8px; font-size:11px;">${logoutLabel}</button>
+          <button type="button" class="btn-topbar-icon btn-auth-indicator is-operator" id="btn-auth-status" title="${title}" aria-label="${title}">
+            <span class="auth-status-dot dot-operator"></span>
+            <svg class="auth-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
         `;
-        const btnLogout = document.getElementById('btn-auth-logout');
-        if (btnLogout) {
-          btnLogout.addEventListener('click', () => this.logout());
+        const btn = document.getElementById('btn-auth-status');
+        if (btn) {
+          btn.addEventListener('click', () => {
+            const confirmMsg = isEn ? 'Release operator control?' : '是否释放操作员控制权？';
+            if (window.confirm(confirmMsg)) {
+              this.logout();
+            }
+          });
         }
       } else {
-        const label = window.MRI18n ? window.MRI18n.t('auth.roleGuest', '访客 (仅浏览)', 'Guest (Read-Only)') : (isEn ? 'Guest (Read-Only)' : '访客 (仅浏览)');
-        const loginLabel = window.MRI18n ? window.MRI18n.t('auth.switchOperator', '登录为操作员', 'Login as Operator') : (isEn ? 'Login as Operator' : '登录为操作员');
+        const title = window.MRI18n ? window.MRI18n.t('auth.roleGuestTip', '访客模式 (只读) - 点击登录为操作员', 'Guest (Read-Only) - Click to login as Operator') : (isEn ? 'Guest (Read-Only) - Click to login as Operator' : '访客模式 (只读) - 点击登录为操作员');
+        const guestLabel = window.MRI18n ? window.MRI18n.t('auth.guestPill', '访客', 'Guest') : (isEn ? 'Guest' : '访客');
         container.innerHTML = `
-          <span class="auth-role-badge badge-guest">🟡 <span>${label}</span></span>
-          <button type="button" class="btn btn-xs btn-primary" id="btn-auth-login" style="margin-left:6px; padding:2px 8px; font-size:11px;">${loginLabel}</button>
+          <button type="button" class="btn-auth-indicator is-guest" id="btn-auth-status" title="${title}" aria-label="${title}">
+            <span class="auth-status-dot dot-guest"></span>
+            <span class="auth-guest-pill">${guestLabel}</span>
+          </button>
         `;
-        const btnLogin = document.getElementById('btn-auth-login');
-        if (btnLogin) {
-          btnLogin.addEventListener('click', () => this.openLoginModal());
+        const btn = document.getElementById('btn-auth-status');
+        if (btn) {
+          btn.addEventListener('click', () => this.openLoginModal());
         }
       }
     },

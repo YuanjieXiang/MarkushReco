@@ -1,9 +1,9 @@
-"""分子结构提取与检测模型 (Molecular Structure Extraction & Detection).
+"""Molecular Structure Extraction & Detection model.
 
-设计哲学:
-- 每个流水线步骤默认搭载一个团队验证的最佳模型 (本步骤默认采用 UniParser/MolDetv2 YOLO11n)。
-- 架构解耦，零冗余回退：用户可自由替换为自定义微调的 YOLO 或其他目标检测权重，
-  只要输出符合统一数据规范 (bbox, polygon, score, mask)，上层流水线即可无缝消费。
+Design Philosophy:
+- Each pipeline stage defaults to a proven best-performing model (UniParser/MolDetv2 YOLO11n).
+- Decoupled architecture: users can swap weights seamlessly as long as outputs adhere to
+  the standard contract (bbox, polygon, score, mask).
 """
 import logging
 import os
@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 
 def _reading_order_key(item: Dict[str, Any]) -> Tuple[float, float]:
-    """按页面自然阅读顺序 (从上到下、从左到右) 计算分子候选区域的排序键。"""
+    """Compute reading-order sort key (top-to-bottom, left-to-right) for molecule candidate boxes."""
     bbox = item.get("bbox")
     if not bbox or len(bbox) < 4:
         return (0.0, 0.0)
@@ -33,13 +33,13 @@ def _reading_order_key(item: Dict[str, Any]) -> Tuple[float, float]:
 
 
 class MolDetV2Extractor:
-    """基于 UniParser/MolDetv2 (Ultralytics YOLO11n) 的超快速分子结构提取器。
+    """Ultra-fast molecular structure extractor based on UniParser/MolDetv2 (Ultralytics YOLO11n).
     
-    核心特性:
-    - 原生 GPU Batch 批处理推理 (单图 ~14ms，50图批处理吞吐率可达 67+ FPS)
-    - 精简4点多边形或可选墨迹连通域轮廓提取
-    - 自动合成兼容二值掩膜，降低下游重构成本
-    - 自然阅读顺序几何排序
+    Core Features:
+    - Native GPU batch inference (~14ms single image, 67+ FPS in 50-image batches)
+    - Compact 4-point polygon or optional ink connected component contour extraction
+    - Automatic binary mask synthesis reducing downstream reconstruction cost
+    - Natural reading order geometric sorting
     """
 
     def __init__(
@@ -82,7 +82,7 @@ class MolDetV2Extractor:
         log.info(f"MolDetv2 loaded successfully (device={self.device}, imgsz={self.imgsz}).")
 
     def _extract_ink_polygon(self, image: np.ndarray, bbox: List[int]) -> List[List[int]]:
-        """从检测框内的墨迹连通域提取紧密贴合分子的多边形轮廓。"""
+        """Extract tight polygon contour fitting molecule from ink connected components within bounding box."""
         x1, y1, x2, y2 = bbox
         crop = image[y1:y2, x1:x2]
         if crop.size == 0:
@@ -194,10 +194,10 @@ log = logging.getLogger(__name__)
 
 @register_detection_model("moldetv2", "moldet_v2", "moldet", "mol_extract", "mol_extraction")
 class MolExtraction(BaseDetectionModel):
-    """分子结构提取与检测统一封装模型 (MolExtraction)。
+    """Unified molecular structure extraction and detection model (MolExtraction).
 
-    继承自 BaseDetectionModel，天然享有基类提供的多边形裁剪、批处理切片与底图擦除能力。
-    默认采用 UniParser/MolDetv2 (YOLO11n)。
+    Inherits from BaseDetectionModel for polygon cropping, batch slicing, and in-place masking.
+    Defaults to UniParser/MolDetv2 (YOLO11n).
     """
 
     DEFAULT_IMGSZ = 640
@@ -213,7 +213,7 @@ class MolExtraction(BaseDetectionModel):
 
     @property
     def model(self):
-        """兼容底层原生 model 属性访问"""
+        """Access underlying native model attribute for compatibility"""
         return getattr(self.backend, "model", None)
 
     @classmethod
@@ -265,8 +265,8 @@ class MolExtraction(BaseDetectionModel):
             import torch
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-        except Exception:
-            pass
+        except (ImportError, RuntimeError, OSError) as e:
+            log.debug("PyTorch empty_cache skipped: %s", e)
 
     @staticmethod
     def crop_region(
@@ -277,15 +277,15 @@ class MolExtraction(BaseDetectionModel):
         tight_mask: bool = False,
         fill_color: Union[int, Tuple[int, int, int]] = (255, 255, 255),
     ) -> np.ndarray:
-        """从图像中裁剪目标分子区域（支持 4 点矩形多边形或任意多边形轮廓）。
+        """Crop target molecule region from image (supports 4-point polygon or arbitrary contour).
 
-        :param image: 输入图像 (H, W, C) 或 (H, W)
-        :param polygon: 多边形顶点列表 [[x, y], ...]
-        :param bbox: 边界框 [x1, y1, x2, y2] (如果未提供 polygon 时使用)
-        :param pad: 裁剪边界向外扩展的外边距
-        :param tight_mask: 是否按多边形轮廓严格抠图（将多边形外部填充为 fill_color）
-        :param fill_color: 背景填充色，默认纯白 (255, 255, 255)
-        :return: 裁剪后的分子图像 np.ndarray
+        :param image: Input image (H, W, C) or (H, W)
+        :param polygon: Polygon vertex list [[x, y], ...]
+        :param bbox: Bounding box [x1, y1, x2, y2] (used if polygon not provided)
+        :param pad: Padding margin around crop boundary
+        :param tight_mask: Whether to tightly mask non-polygon area with fill_color
+        :param fill_color: Background fill color, defaults to white (255, 255, 255)
+        :return: Cropped molecule image np.ndarray
         """
         h, w = image.shape[:2]
         pts: Optional[np.ndarray] = None
@@ -300,7 +300,7 @@ class MolExtraction(BaseDetectionModel):
         else:
             return np.empty((0, 0, image.shape[2] if image.ndim == 3 else 1), dtype=image.dtype)
 
-        # 边界与 Padding 约束
+        # Boundary and padding constraints
         x1 = max(0, int(x_min) - pad)
         y1 = max(0, int(y_min) - pad)
         x2 = min(w, int(x_max) + pad)
@@ -311,7 +311,7 @@ class MolExtraction(BaseDetectionModel):
 
         crop = image[y1:y2, x1:x2].copy()
 
-        # 如果需要贴合多边形轮廓抠图（紧致轮廓背景置白）
+        # If polygon contour cutout is requested (mask non-contour background with white)
         if tight_mask and pts is not None and len(pts) >= 3:
             local_pts = pts - np.array([x1, y1], dtype=np.int32)
             local_mask = np.zeros(crop.shape[:2], dtype=np.uint8)
@@ -335,7 +335,7 @@ class MolExtraction(BaseDetectionModel):
         tight_mask: bool = False,
         fill_color: Union[int, Tuple[int, int, int]] = (255, 255, 255),
     ) -> List[np.ndarray]:
-        """批量裁剪检测结果中的所有目标区域。"""
+        """Batch crop all target regions from detection results."""
         crops: List[np.ndarray] = []
         for s in structures:
             poly = s.get("polygon")
@@ -357,9 +357,9 @@ class MolExtraction(BaseDetectionModel):
         structures: List[Dict[str, Any]],
         fill_color: Union[int, Tuple[int, int, int]] = (255, 255, 255),
     ) -> np.ndarray:
-        """在原图上将所有检测到的结构区域置白（消除分子干扰以供 OCR 识别）。
+        """Mask all detected structure regions with white on original image (isolate for OCR).
 
-        直接采用 cv2.fillPoly / cv2.rectangle 原地矢量擦除，内存开销为 O(1)，执行耗时小于 1ms。
+        Vectorized in-place mask via cv2.fillPoly / cv2.rectangle with O(1) memory overhead.
         """
         doc_img = image.copy()
         for s in structures:
@@ -404,5 +404,5 @@ class MolExtraction(BaseDetectionModel):
 
     @staticmethod
     def crop_masks(image: np.ndarray, masks: np.ndarray) -> Tuple[List[np.ndarray], np.ndarray]:
-        """批量裁剪 + 抠图工具（保留向后兼容）。"""
+        """Batch cropping + cutout utility (backward compatible)."""
         return crop_masks(image, masks), remove_masks(image, masks)

@@ -1,9 +1,9 @@
-"""取代基变化 (substituent variation) 统一门面。
+"""Substituent Variation Unified Facade.
 
-重构后底层拆分为三个高内聚子模块:
-- substituent_cleaner: 字符清洗、LaTeX 剥离、字形规范化、化学标签有效性
-- substituent_matcher: 空间投影、多边形/框内判定、OCR 推理、端点原子匹配
-- substituent_resolver: 冲突仲裁主干、多模式修复、拓扑合并与全局重索引
+Decoupled into three cohesive submodules:
+- substituent_cleaner: Character cleaning, LaTeX stripping, glyph normalization, chemical validity
+- substituent_matcher: Spatial projection, polygon containment, OCR inference, endpoint matching
+- substituent_resolver: Conflict arbitration, multi-mode repair, topological merge and re-indexing
 """
 
 import logging
@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 
 def visualize_substituent_ocr(image: np.ndarray, mol_pred: Dict[str, Any], debug: Dict[str, Any]) -> np.ndarray:
-    """渲染调试图: 直接在文本图 (或原图) 上绘制 OCR 框、文本、决策以及对应的原子位置。"""
+    """Render debug visualization: draw OCR boxes, text, decisions, and atom coordinates."""
     if image is None: return np.zeros((1, 1, 3), dtype=np.uint8)
     h, w = image.shape[:2]
     atoms = (mol_pred or {}).get('atoms') or []

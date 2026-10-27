@@ -54,7 +54,7 @@ def list_sessions():
 
 @router.get("/api/sessions/check-name")
 def check_session_name(name: str = Query(...), exclude_id: Optional[str] = Query(None)):
-    """校验会话名称唯一性，防止任意重复创建重名会话导致数据覆盖混乱"""
+    """Validate session name uniqueness to prevent data overwrite conflicts"""
     storage = get_storage()
     exists = storage.is_session_name_taken(name, exclude_id)
     return {"name": name, "exists": exists}
@@ -210,7 +210,7 @@ async def upload_session(
 
 @router.post("/api/sessions/{session_id}/activate")
 def activate_session(session_id: str):
-    """设置前台活动会话，调度器优先保障活动会话推理，后台会话排队礼让"""
+    """Set active foreground session; scheduler prioritizes active session inference"""
     storage = get_storage()
     engine = get_engine()
     session = storage.get_session(session_id)
@@ -458,6 +458,6 @@ def download_session_export(
 
 @router.get("/api/sessions/{session_id}/tree", response_model=SessionTreeResponse)
 def get_session_tree(session_id: str):
-    """返回结构化三级文件树 (Document -> Page -> Entities)"""
+    """Return structured 3-level file tree (Document -> Page -> Entities)"""
     storage = get_storage()
     return build_session_tree(storage, session_id)

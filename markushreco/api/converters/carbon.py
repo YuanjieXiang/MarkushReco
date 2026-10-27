@@ -9,11 +9,13 @@ from typing import Any, Dict, List
 from markushreco.api.schema import MolGraph
 
 
-def molgraph_to_carbon_graph(graph: MolGraph) -> Dict[str, Any]:
+def molgraph_to_carbon_graph(graph: Any) -> Dict[str, Any]:
     """
-    将标准 MolGraph 转换为适合 GNN / Carbon 图拓扑处理的标准字典结构。
-    包含节点特征 (原子序数、电荷、2D坐标、连接点标识)、边特征 (键级、键型) 及变位虚线边。
+    Convert standard MolGraph or MarkushMolecule to dictionary format suitable for GNN / Carbon graph processing.
+    Includes node features (atomic number, charge, 2D coords, attach points), edge features, and virtual bonds.
     """
+    if hasattr(graph, "to_molgraph"):
+        graph = graph.to_molgraph()
     element_map = {
         "H": 1, "He": 2, "Li": 3, "Be": 4, "B": 5, "C": 6, "N": 7, "O": 8, "F": 9,
         "Ne": 10, "Na": 11, "Mg": 12, "Al": 13, "Si": 14, "P": 15, "S": 16, "Cl": 17,
@@ -44,13 +46,13 @@ def molgraph_to_carbon_graph(graph: MolGraph) -> Dict[str, Any]:
         if edge.u in id_to_idx and edge.v in id_to_idx:
             u_idx = id_to_idx[edge.u]
             v_idx = id_to_idx[edge.v]
-            # 无向图双向边
+            # Undirected bidirectional edges
             edge_index[0].extend([u_idx, v_idx])
             edge_index[1].extend([v_idx, u_idx])
             feat = {"order": edge.order, "bond_type": edge.bond_type}
             edge_features.extend([feat, feat])
 
-    # 提取变位虚拟边 (Virtual dashed edges from anchor to candidate ring atoms)
+    # Extract virtual dashed edges from anchor to candidate ring atoms
     variation_edges = []
     for pv in graph.position_variations:
         if pv.anchor_idx in id_to_idx:

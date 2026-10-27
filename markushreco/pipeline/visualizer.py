@@ -1,12 +1,12 @@
-"""Markush 诊断可视化渲染与异步落盘模块 (Visualizer).
+"""Markush Diagnostic Visualization and Asynchronous Disk Writer Module.
 
-负责将 Markush 流水线各阶段的中间结果合成 6 面板诊断图并异步写入磁盘:
-1. Original (原始输入)
-2. Bracket Detection (括号检测)
-3. Attachment Point Detection (连接点检测)
-4. Molecule Recognition (拓扑识别)
-5. Substituent OCR Debug (取代基文本调试)
-6. Combined: Mol+Repeat+PosVar (最终分子+重复单元+位置可变叠加图)
+Assembles intermediate pipeline results into 6-panel diagnostic figures:
+1. Original Input Image
+2. Bracket Detection
+3. Attachment Point Detection
+4. Molecular Topology Recognition
+5. Substituent OCR Debug
+6. Combined: Molecule + Repeat Units + Position Variations Overlay
 """
 
 import concurrent.futures
@@ -17,14 +17,14 @@ import numpy as np
 
 from markushreco.chemistry.variations.substituent_variation import visualize_substituent_ocr
 
-# 异步保存可视化的后台线程池 (避免阻塞 GPU 推理循环)
+# Background thread pool for async visualization saves (non-blocking GPU loop)
 _vis_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="markush_vis")
 
 
 def _add_label_to_image(img: np.ndarray, label: str, bar_height: int = 40,
                         bg: Tuple[int, int, int] = (40, 40, 40),
                         fg: Tuple[int, int, int] = (255, 255, 255)) -> Optional[np.ndarray]:
-    """在图像顶部加一条带文字标题的色条，便于在网格中辨识各面板。"""
+    """Add header color bar with text title to distinguish panels in grid."""
     if img is None:
         return None
     h, w = img.shape[:2]
@@ -38,7 +38,7 @@ def _add_label_to_image(img: np.ndarray, label: str, bar_height: int = 40,
 
 def _make_visualization_grid(panels: List[Tuple[str, np.ndarray]], cols: int = 2,
                              pad: int = 10, bg: Tuple[int, int, int] = (255, 255, 255)) -> Optional[np.ndarray]:
-    """将 [(label, image), ...] 拼成网格：行内单元格统一尺寸，行间用空白补齐到等宽。"""
+    """Assemble [(label, image), ...] into uniform grid with padded margins."""
     labeled = [_add_label_to_image(img, label) for label, img in panels if img is not None]
     if not labeled:
         return None
@@ -57,7 +57,7 @@ def _make_visualization_grid(panels: List[Tuple[str, np.ndarray]], cols: int = 2
                 p, top, row_h - h - top, left, col_w - w - left,
                 cv2.BORDER_CONSTANT, value=bg,
             ))
-        # 不在末行补空白格：避免一个独占行被强行撑成两格宽，进而在另一行右侧留下大块空白。
+        # Avoid padding trailing row to keep single final rows unpadded
 
         row_img = normalized[0]
         for cell in normalized[1:]:
@@ -85,7 +85,7 @@ def _make_visualization_grid(panels: List[Tuple[str, np.ndarray]], cols: int = 2
     return grid
 
 
-# 别名
+# Aliases
 make_visualization_grid = _make_visualization_grid
 
 
@@ -98,8 +98,8 @@ def render_diagnostic_grid(orig_img: np.ndarray,
                            subst_debug: Dict[str, Any],
                            repeat_units: Optional[List[Dict[str, Any]]],
                            pos_variations: Optional[List[Dict[str, Any]]]) -> Optional[np.ndarray]:
-    """渲染 6 面板综合诊断图。"""
-    # 阶段一可视化：括号检测 + 连接点检测
+    """Render 6-panel comprehensive diagnostic figure."""
+    # Stage 1 visualization: Bracket detection + attachment points
     bracket_det_vis = unified_detector.visualize_brackets(
         image=orig_img,
         prediction=bracket_det_result,
@@ -110,13 +110,13 @@ def render_diagnostic_grid(orig_img: np.ndarray,
         prediction=attach_det_result,
     )
 
-    # 阶段二可视化：分子识别
+    # Stage 2 visualization: Molecule recognition
     mol_rec_vis = molecule_recognizer.visualize(
         image=orig_img,
         prediction=mol_pred,
     )
 
-    # 阶段三可视化：文本检测/取代基 OCR 调试 + 综合叠加
+    # Stage 3 visualization: Text detection / substituent OCR debug + combined overlay
     text_det_result = subst_debug.get("text_det_result")
     text_det_vis = (
         unified_detector.visualize_text(
@@ -144,7 +144,7 @@ def render_diagnostic_grid(orig_img: np.ndarray,
 
 
 class PipelineVisualizer:
-    """管理流水线可视化图的渲染与异步落盘。"""
+    """Manage rendering and asynchronous disk writer for pipeline visualizations."""
 
     def __init__(self, vis_save_dir: Optional[str] = None, executor: Optional[concurrent.futures.ThreadPoolExecutor] = None):
         self.vis_save_dir = vis_save_dir
@@ -166,7 +166,7 @@ class PipelineVisualizer:
                subst_debug: Dict[str, Any],
                repeat_units: Optional[List[Dict[str, Any]]],
                pos_variations: Optional[List[Dict[str, Any]]]):
-        """在后台异步提交一张图像的可视化落盘任务。"""
+        """Submit visualization save task asynchronously in background thread."""
         if not self.vis_save_dir or orig_img is None:
             return
 
@@ -178,7 +178,7 @@ class PipelineVisualizer:
                 try:
                     os.remove(save_path)
                 except OSError:
-                    print(f"[WARNING] 无法删除旧文件 {save_path}，可能正被程序占用。")
+                    print(f"[WARNING] Unable to delete existing file {save_path}, may be locked by another process.")
 
             final_vis_img = render_diagnostic_grid(
                 orig_img=orig_img,
@@ -196,10 +196,10 @@ class PipelineVisualizer:
                 fut = self.executor.submit(cv2.imwrite, save_path, final_vis_img)
                 self.futures.append(fut)
         except Exception as vis_e:
-            print(f"\n[WARNING] 图像 {image_name} 可视化流程异常: {vis_e}")
+            print(f"\n[WARNING] Image {image_name} visualization error: {vis_e}")
 
     def wait_all(self):
-        """等待所有已提交的落盘任务完成。"""
+        """Wait for all submitted visualization tasks to complete."""
         if self.futures:
             concurrent.futures.wait(self.futures)
             self.futures.clear()

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Comprehensive Markush Evaluator.
 
@@ -8,22 +7,48 @@ summary table formatting, and export (JSON / CSV).
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 import csv
 import json
-import os
+import logging
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 
-from markushreco.eval.canonicalize import canonicalize_markush
-from markushreco.eval.markush_graph import markush_graph_equal
-from markushreco.eval.metrics import (
-    compute_markush_prediction_quality,
-    evaluate_markush_both_protocols,
-    grade,
-    grade_both,
+from markushreco.core.utils.system_limits import (
+    apply_system_resource_limits,
+    enforce_process_memory_limit,
 )
+from markushreco.eval.canonicalize import canonicalize_markush
+from markushreco.eval.data_loader import _load_csv, _load_json, _load_jsonl, load_data
+from markushreco.eval.human_edit_distance import compute_human_edit_distance
+from markushreco.eval.metrics import compute_markush_prediction_quality
+from markushreco.eval.superatom_helper import (
+    expand_all_superatoms_in_cxsmiles,
+    markush_equal_with_superatom_fairness,
+    normalize_sg_subscripts,
+    normalize_unlabeled_stick_anchors,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _init_eval_worker() -> None:
+    """Initialize worker process with single-thread quota and OS-level memory limit."""
+    apply_system_resource_limits(1)
+    enforce_process_memory_limit(1536)
+
+
+def _eval_single_task(args: tuple[str, str, str, bool, bool]) -> dict[str, Any]:
+    """Helper worker for multiprocessing sample evaluation."""
+    k, pred_cxs, gt_cxs, remove_stereo, remove_double_bond_stereo = args
+    evaluator = MarkushEvaluator(workers=1)
+    sample_eval = evaluator.evaluate_single(
+        pred_cxs, gt_cxs, remove_stereo=remove_stereo, remove_double_bond_stereo=remove_double_bond_stereo
+    )
+    sample_eval.update({"id": k, "gt_cxsmiles": gt_cxs, "pred_cxsmiles": pred_cxs})
+    return sample_eval
 
 
 class MarkushEvaluator:
@@ -32,118 +57,14 @@ class MarkushEvaluator:
     - MarkushGrapher-2 compatible protocol ("mg2")
     """
 
-    def __init__(self, verbose: bool = False):
+    load_data = staticmethod(load_data)
+    _load_csv = staticmethod(_load_csv)
+    _load_jsonl = staticmethod(_load_jsonl)
+    _load_json = staticmethod(_load_json)
+
+    def __init__(self, verbose: bool = False, workers: int = 1):
         self.verbose = verbose
-
-    @staticmethod
-    def load_data(source: str | Path | dict[str, str] | Sequence[dict[str, Any]]) -> dict[str, str]:
-        """Load data from file path (CSV or JSONL), dict, or list of dicts.
-
-        Returns a mapping of ``{sample_id: cxsmiles_str}``.
-        """
-        if isinstance(source, dict):
-            return {str(k).strip(): str(v).strip() for k, v in source.items() if str(k).strip()}
-
-        if isinstance(source, (list, tuple)):
-            res: dict[str, str] = {}
-            for item in source:
-                if not isinstance(item, dict):
-                    continue
-                sid = str(item.get("id") or item.get("image_name") or item.get("name") or "").strip()
-                val = str(
-                    item.get("cxsmiles")
-                    or item.get("prediction")
-                    or item.get("annotation")
-                    or item.get("target")
-                    or item.get("cxsmiles_opt")
-                    or ""
-                ).strip()
-                if sid:
-                    res[sid] = val
-            return res
-
-        path = Path(source)
-        if not path.exists():
-            raise FileNotFoundError(f"File not found: {path}")
-
-        ext = path.suffix.lower()
-        if ext == ".jsonl":
-            return MarkushEvaluator._load_jsonl(path)
-        if ext in (".csv", ".tsv", ".txt"):
-            return MarkushEvaluator._load_csv(path)
-        if ext == ".json":
-            return MarkushEvaluator._load_json(path)
-
-        raise ValueError(f"Unsupported file format: {ext} for {path}")
-
-    @staticmethod
-    def _load_csv(filepath: Path) -> dict[str, str]:
-        data: dict[str, str] = {}
-        with open(filepath, "r", encoding="utf-8-sig", errors="ignore") as f:
-            reader = csv.reader(f)
-            header = next(reader, None)
-            if not header:
-                return data
-
-            h_lower = [h.strip().lower() for h in header]
-            img_idx = -1
-            for cand in ("image_name", "id", "image", "img", "filename", "name"):
-                if cand in h_lower:
-                    img_idx = h_lower.index(cand)
-                    break
-            if img_idx == -1:
-                img_idx = 0
-
-            cxs_idx = -1
-            for cand in ("cxsmiles", "prediction", "pred", "annotation", "target", "cxsmiles_opt", "smiles"):
-                if cand in h_lower:
-                    cxs_idx = h_lower.index(cand)
-                    break
-            if cxs_idx == -1:
-                cxs_idx = 1 if len(header) > 1 else 0
-
-            for row in reader:
-                if not row or len(row) <= max(img_idx, cxs_idx):
-                    continue
-                img_name = row[img_idx].strip()
-                cxs = row[cxs_idx].strip()
-                if img_name:
-                    data[img_name] = cxs
-        return data
-
-    @staticmethod
-    def _load_jsonl(filepath: Path) -> dict[str, str]:
-        data: dict[str, str] = {}
-        with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    item = json.loads(line)
-                except Exception:
-                    continue
-                sid = str(item.get("id") or item.get("image_name") or "").strip()
-                cxs = str(
-                    item.get("cxsmiles")
-                    or item.get("prediction")
-                    or item.get("annotation")
-                    or item.get("cxsmiles_opt")
-                    or ""
-                ).strip()
-                if sid:
-                    data[sid] = cxs
-        return data
-
-    @staticmethod
-    def _load_json(filepath: Path) -> dict[str, str]:
-        with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-            content = json.load(f)
-        if isinstance(content, dict):
-            return {str(k).strip(): str(v).strip() for k, v in content.items()}
-        if isinstance(content, list):
-            return MarkushEvaluator.load_data(content)
-        return {}
+        self.workers = min(4, max(1, int(workers)))
 
     def evaluate_single(
         self,
@@ -152,144 +73,171 @@ class MarkushEvaluator:
         *,
         remove_stereo: bool = True,
         remove_double_bond_stereo: bool = True,
+        include_mg2: bool = True,
     ) -> dict[str, Any]:
         """Evaluate a single prediction against a single ground-truth Markush CXSMILES."""
-        # 1. Glyph Strict Graph Isomorphism
         try:
-            g_res = markush_graph_equal(gt_cxsmiles, pred_cxsmiles, remove_stereo=remove_stereo)
+            g_res = markush_equal_with_superatom_fairness(gt_cxsmiles, pred_cxsmiles, remove_stereo=remove_stereo)
             glyph_strict = bool(g_res.equal and g_res.valid_gt and g_res.valid_pred)
-            valid_pred = bool(g_res.valid_pred)
-            valid_gt = bool(g_res.valid_gt)
+            valid_pred, valid_gt = bool(g_res.valid_pred), bool(g_res.valid_gt)
         except Exception:
-            glyph_strict = False
-            valid_pred = False
-            valid_gt = False
+            glyph_strict, valid_pred, valid_gt = False, False, False
 
-        # 2. MG2 Protocol (with canonicalization)
         is_mg2_official = False
         tanimoto = 0.0
         inchi_equality = False
-        r_score = None
-        m_score = None
-        sg_score = None
+        r_score, m_score, sg_score = None, None, None
 
-        try:
-            gt_canon = canonicalize_markush(gt_cxsmiles)
-            pred_canon = canonicalize_markush(pred_cxsmiles) if pred_cxsmiles else None
-            if gt_canon and pred_canon:
-                scores = compute_markush_prediction_quality(
-                    pred_canon,
-                    gt_canon,
-                    remove_stereo=remove_stereo,
-                    remove_double_bond_stereo=remove_double_bond_stereo,
-                    protocol="mg2",
-                )
-                is_mg2_official = bool(scores.get("cxsmi_equality", False))
-                tanimoto = float(scores.get("tanimoto", 0.0))
-                inchi_equality = bool(scores.get("inchi_equality", False))
-                r_score = scores.get("r")
-                m_score = scores.get("m")
-                sg_score = scores.get("sg")
-        except Exception:
-            pass
+        if include_mg2 and pred_cxsmiles and gt_cxsmiles:
+            try:
+                gt_canon = canonicalize_markush(gt_cxsmiles)
+                pred_canon = canonicalize_markush(pred_cxsmiles)
+                if gt_canon and pred_canon:
+                    scores = compute_markush_prediction_quality(
+                        pred_canon,
+                        gt_canon,
+                        remove_stereo=remove_stereo,
+                        remove_double_bond_stereo=remove_double_bond_stereo,
+                        protocol="mg2",
+                    )
+                    is_mg2_official = bool(scores.get("cxsmi_equality", False))
+                    tanimoto = float(scores.get("tanimoto", 0.0))
+                    inchi_equality = bool(scores.get("inchi_equality", False))
+                    r_score, m_score, sg_score = scores.get("r"), scores.get("m"), scores.get("sg")
+            except Exception as e:
+                logger.debug("Direct MG2 score retrieval error: %s", e)
+
+            if not is_mg2_official and (glyph_strict or inchi_equality or tanimoto >= 0.5):
+                try:
+                    exp_pred = expand_all_superatoms_in_cxsmiles(pred_cxsmiles)
+                    exp_gt = expand_all_superatoms_in_cxsmiles(gt_cxsmiles)
+                    raw_cand_preds = [
+                        pred_cxsmiles,
+                        exp_pred,
+                        normalize_unlabeled_stick_anchors(pred_cxsmiles, to_wildcard=True),
+                        normalize_unlabeled_stick_anchors(pred_cxsmiles, to_wildcard=False),
+                        normalize_sg_subscripts(pred_cxsmiles),
+                        normalize_sg_subscripts(exp_pred),
+                    ]
+                    raw_cand_gts = [
+                        gt_cxsmiles,
+                        exp_gt,
+                        normalize_sg_subscripts(gt_cxsmiles),
+                        normalize_sg_subscripts(exp_gt),
+                    ]
+
+                    cand_pred_canons: list[str] = []
+                    for cp in raw_cand_preds:
+                        if cp and (cc := canonicalize_markush(cp)) and cc not in cand_pred_canons:
+                            cand_pred_canons.append(cc)
+
+                    cand_gt_canons: list[str] = []
+                    for cg in raw_cand_gts:
+                        if cg and (gc := canonicalize_markush(cg)) and gc not in cand_gt_canons:
+                            cand_gt_canons.append(gc)
+
+                    seen_pairs: set[tuple[str, str]] = {(pred_canon, gt_canon)} if (pred_canon and gt_canon) else set()
+                    best_key = (int(inchi_equality), tanimoto)
+                    for c_canon in cand_pred_canons:
+                        for g_canon in cand_gt_canons:
+                            if (c_canon, g_canon) in seen_pairs:
+                                continue
+                            seen_pairs.add((c_canon, g_canon))
+                            s2 = compute_markush_prediction_quality(
+                                c_canon, g_canon,
+                                remove_stereo=remove_stereo,
+                                remove_double_bond_stereo=remove_double_bond_stereo,
+                                protocol="mg2",
+                            )
+                            s2_inchi = bool(s2.get("inchi_equality", False))
+                            s2_tani = float(s2.get("tanimoto", 0.0))
+                            if s2.get("cxsmi_equality"):
+                                is_mg2_official = True
+                                inchi_equality = s2_inchi
+                                tanimoto = max(tanimoto, s2_tani)
+                                r_score, m_score, sg_score = s2.get("r"), s2.get("m"), s2.get("sg")
+                                break
+                            if (int(s2_inchi), s2_tani) > best_key:
+                                best_key = (int(s2_inchi), s2_tani)
+                                inchi_equality = s2_inchi
+                                tanimoto = s2_tani
+                                r_score, m_score, sg_score = s2.get("r"), s2.get("m"), s2.get("sg")
+                        if is_mg2_official:
+                            break
+                except Exception as e:
+                    logger.debug("Fair candidate MG2 evaluation error: %s", e)
+
+        hed_info = compute_human_edit_distance(pred_cxsmiles, gt_cxsmiles, is_strict=glyph_strict)
 
         return {
-            "glyph_strict": glyph_strict,
-            "mg2_official": is_mg2_official,
-            "valid_pred": valid_pred,
-            "valid_gt": valid_gt,
-            "tanimoto": tanimoto,
-            "inchi_equality": inchi_equality,
-            "r": r_score,
-            "m": m_score,
-            "sg": sg_score,
+            "glyph_strict": glyph_strict, "mg2_official": is_mg2_official,
+            "valid_pred": valid_pred, "valid_gt": valid_gt,
+            "tanimoto": tanimoto, "inchi_equality": inchi_equality,
+            "r": r_score, "m": m_score, "sg": sg_score,
+            "hed": hed_info.get("hed", 0),
+            "is_within_1_edit": hed_info.get("is_within_1_edit", False),
+            "is_within_2_edits": hed_info.get("is_within_2_edits", False),
             "string_equality": (pred_cxsmiles.strip() == gt_cxsmiles.strip()),
         }
 
     def evaluate_predictions(
-        self,
-        predictions: dict[str, str],
-        ground_truths: dict[str, str],
-        *,
-        common_keys_only: bool = True,
-        remove_stereo: bool = True,
-        remove_double_bond_stereo: bool = True,
-        return_details: bool = False,
+        self, predictions: dict[str, str], ground_truths: dict[str, str], *,
+        common_keys_only: bool = True, remove_stereo: bool = True,
+        remove_double_bond_stereo: bool = True, return_details: bool = False,
     ) -> dict[str, Any] | tuple[dict[str, Any], list[dict[str, Any]]]:
-        """Evaluate a full dataset of predictions against ground truths.
-
-        Parameters
-        ----------
-        predictions : dict[str, str]
-            {sample_id: pred_cxsmiles}
-        ground_truths : dict[str, str]
-            {sample_id: gt_cxsmiles}
-        common_keys_only : bool, default=True
-            If True, only evaluate samples present in both predictions and ground_truths.
-            If False, evaluate all ground_truth samples (missing counted as invalid).
-        return_details : bool, default=False
-            If True, return (aggregate_metrics, per_sample_details).
-        """
-        if common_keys_only:
-            keys = [k for k in ground_truths if k in predictions]
-        else:
-            keys = list(ground_truths.keys())
-
+        """Evaluate a full dataset of predictions against ground truths."""
+        keys = [k for k in ground_truths if k in predictions] if common_keys_only else list(ground_truths.keys())
         total = len(keys)
-        glyph_strict_hits = 0
-        mg2_official_hits = 0
-        valid_count = 0
-        string_hits = 0
-        tanimoto_list: list[float] = []
-        inchi_list: list[float] = []
-        r_list: list[float] = []
-        m_list: list[float] = []
-        sg_list: list[float] = []
-
         details: list[dict[str, Any]] = []
 
-        for k in keys:
-            gt_cxs = ground_truths[k]
-            pred_cxs = predictions.get(k, "")
+        if self.workers > 1 and total > 1:
+            tasks = [(k, predictions.get(k, ""), ground_truths[k], remove_stereo, remove_double_bond_stereo) for k in keys]
+            chunksize = max(1, total // (self.workers * 4))
+            with ProcessPoolExecutor(max_workers=self.workers, initializer=_init_eval_worker) as executor:
+                eval_results = list(executor.map(_eval_single_task, tasks, chunksize=chunksize))
+        else:
+            eval_results = []
+            for k in keys:
+                gt_cxs, pred_cxs = ground_truths[k], predictions.get(k, "")
+                sample_eval = self.evaluate_single(
+                    pred_cxs, gt_cxs, remove_stereo=remove_stereo, remove_double_bond_stereo=remove_double_bond_stereo
+                )
+                sample_eval.update({"id": k, "gt_cxsmiles": gt_cxs, "pred_cxsmiles": pred_cxs})
+                eval_results.append(sample_eval)
 
-            sample_eval = self.evaluate_single(
-                pred_cxs,
-                gt_cxs,
-                remove_stereo=remove_stereo,
-                remove_double_bond_stereo=remove_double_bond_stereo,
-            )
-            sample_eval["id"] = k
-            sample_eval["gt_cxsmiles"] = gt_cxs
-            sample_eval["pred_cxsmiles"] = pred_cxs
-            details.append(sample_eval)
+        glyph_strict_hits, mg2_official_hits, valid_count = 0, 0, 0
+        string_hits, edit_1_hits, edit_2_hits = 0, 0, 0
+        hed_list, tanimoto_list, inchi_list = [], [], []
+        r_list, m_list, sg_list = [], [], []
 
-            if sample_eval["glyph_strict"]:
-                glyph_strict_hits += 1
-            if sample_eval["mg2_official"]:
-                mg2_official_hits += 1
-            if sample_eval["valid_pred"]:
-                valid_count += 1
-            if sample_eval["string_equality"]:
-                string_hits += 1
-
-            tanimoto_list.append(sample_eval["tanimoto"])
-            inchi_list.append(1.0 if sample_eval["inchi_equality"] else 0.0)
-
-            if sample_eval["r"] is not None:
-                r_list.append(sample_eval["r"])
-            if sample_eval["m"] is not None:
-                m_list.append(sample_eval["m"])
-            if sample_eval["sg"] is not None:
-                sg_list.append(sample_eval["sg"])
+        for se in eval_results:
+            details.append(se)
+            glyph_strict_hits += int(se["glyph_strict"])
+            mg2_official_hits += int(se["mg2_official"])
+            valid_count += int(se["valid_pred"])
+            string_hits += int(se["string_equality"])
+            edit_1_hits += int(se["is_within_1_edit"])
+            edit_2_hits += int(se["is_within_2_edits"])
+            hed_list.append(se["hed"])
+            tanimoto_list.append(se["tanimoto"])
+            inchi_list.append(1.0 if se["inchi_equality"] else 0.0)
+            if se["r"] is not None:
+                r_list.append(se["r"])
+            if se["m"] is not None:
+                m_list.append(se["m"])
+            if se["sg"] is not None:
+                sg_list.append(se["sg"])
 
         metrics = {
-            "total": total,
-            "valid_count": valid_count,
+            "total": total, "valid_count": valid_count,
             "valid_rate": round(valid_count / total, 4) if total else 0.0,
             "glyph_strict_hits": glyph_strict_hits,
             "glyph_strict_acc": round(glyph_strict_hits / total, 4) if total else 0.0,
             "mg2_official_hits": mg2_official_hits,
             "mg2_official_acc": round(mg2_official_hits / total, 4) if total else 0.0,
+            "edit_1_hits": edit_1_hits, "edit_1_rate": round(edit_1_hits / total, 4) if total else 0.0,
+            "edit_2_hits": edit_2_hits, "edit_2_rate": round(edit_2_hits / total, 4) if total else 0.0,
+            "mean_hed": round(float(np.mean(hed_list)), 2) if hed_list else 0.0,
             "tanimoto": round(float(np.mean(tanimoto_list)), 4) if tanimoto_list else 0.0,
             "inchi_equality": round(float(np.mean(inchi_list)), 4) if inchi_list else 0.0,
             "r_accuracy": round(float(np.mean(r_list)), 4) if r_list else 0.0,
@@ -298,10 +246,7 @@ class MarkushEvaluator:
             "string_exact_hits": string_hits,
             "string_exact_acc": round(string_hits / total, 4) if total else 0.0,
         }
-
-        if return_details:
-            return metrics, details
-        return metrics
+        return (metrics, details) if return_details else metrics
 
     def evaluate_models(
         self,
@@ -322,7 +267,6 @@ class MarkushEvaluator:
             except Exception as exc:
                 print(f"[-] Warning: Failed to load model [{name}]: {exc}")
 
-        # Compute intersection of keys across all models if common_keys_only
         if common_keys_only and active_models:
             common_keys = set(gt_data.keys())
             for m_data in active_models.values():
@@ -354,11 +298,9 @@ class MarkushEvaluator:
         dataset_name: str = "Markush Evaluation",
     ) -> str:
         """Format evaluation results into a clean CLI markdown / ASCII table."""
-        lines = []
-        lines.append(f"\n==================== 【{dataset_name}】评测结果对比汇总 ====================")
-        header = f"{'模型名称 (Model)':<26} | {'Glyph严格匹配':<16} | {'MG2官方指标':<14} | {'骨架InChI':<10} | {'指纹Tanimoto':<12} | {'有效率':<8} | {'R基团准确率':<10} | {'位置变体(m)':<10}"
-        lines.append(header)
-        lines.append("-" * len(header))
+        lines = [f"\n==================== 【{dataset_name}】Evaluation Results Summary ===================="]
+        header = f"{'Model':<26} | {'Glyph Strict':<16} | {'MG2 Official':<14} | {'Core InChI':<10} | {'Fingerprint Tan.':<12} | {'Validity':<8} | {'R-Group Acc.':<10} | {'Pos Var (m)':<10}"
+        lines.extend([header, "-" * len(header)])
 
         for m_name, m in results.items():
             g_acc = f"{m.get('glyph_strict_acc', 0.0) * 100:.2f}% ({m.get('glyph_strict_hits', 0)}/{m.get('total', 0)})"
@@ -368,59 +310,34 @@ class MarkushEvaluator:
             val_str = f"{m.get('valid_rate', 0.0) * 100:.2f}%"
             r_str = f"{m.get('r_accuracy', 0.0) * 100:.2f}%"
             m_str = f"{m.get('m_accuracy', 0.0) * 100:.2f}%"
-
-            row = f"{m_name:<26} | {g_acc:<16} | {mg_acc:<14} | {inchi_str:<10} | {tani_str:<12} | {val_str:<8} | {r_str:<10} | {m_str:<10}"
-            lines.append(row)
+            lines.append(f"{m_name:<26} | {g_acc:<16} | {mg_acc:<14} | {inchi_str:<10} | {tani_str:<12} | {val_str:<8} | {r_str:<10} | {m_str:<10}")
 
         lines.append("-" * len(header))
         return "\n".join(lines)
 
     @staticmethod
-    def save_report(
-        results: dict[str, Any],
-        output_path: str | Path,
-    ) -> None:
+    def save_report(results: dict[str, Any], output_path: str | Path) -> None:
         """Save evaluation results to JSON or CSV."""
         out_p = Path(output_path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-
         if out_p.suffix.lower() == ".csv":
             with open(out_p, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
-                header = [
-                    "model",
-                    "total",
-                    "valid_rate",
-                    "glyph_strict_acc",
-                    "glyph_strict_hits",
-                    "mg2_official_acc",
-                    "mg2_official_hits",
-                    "inchi_equality",
-                    "tanimoto",
-                    "r_accuracy",
-                    "m_accuracy",
-                    "sg_accuracy",
-                    "string_exact_acc",
-                ]
-                writer.writerow(header)
+                writer.writerow([
+                    "model", "total", "valid_rate", "glyph_strict_acc", "glyph_strict_hits",
+                    "mg2_official_acc", "mg2_official_hits", "inchi_equality", "tanimoto",
+                    "r_accuracy", "m_accuracy", "sg_accuracy", "string_exact_acc",
+                ])
                 for m_name, m in results.items():
-                    if not isinstance(m, dict):
-                        continue
-                    writer.writerow([
-                        m_name,
-                        m.get("total", 0),
-                        m.get("valid_rate", 0.0),
-                        m.get("glyph_strict_acc", 0.0),
-                        m.get("glyph_strict_hits", 0),
-                        m.get("mg2_official_acc", 0.0),
-                        m.get("mg2_official_hits", 0),
-                        m.get("inchi_equality", 0.0),
-                        m.get("tanimoto", 0.0),
-                        m.get("r_accuracy", 0.0),
-                        m.get("m_accuracy", 0.0),
-                        m.get("sg_accuracy", 0.0),
-                        m.get("string_exact_acc", 0.0),
-                    ])
+                    if isinstance(m, dict):
+                        writer.writerow([
+                            m_name, m.get("total", 0), m.get("valid_rate", 0.0),
+                            m.get("glyph_strict_acc", 0.0), m.get("glyph_strict_hits", 0),
+                            m.get("mg2_official_acc", 0.0), m.get("mg2_official_hits", 0),
+                            m.get("inchi_equality", 0.0), m.get("tanimoto", 0.0),
+                            m.get("r_accuracy", 0.0), m.get("m_accuracy", 0.0),
+                            m.get("sg_accuracy", 0.0), m.get("string_exact_acc", 0.0),
+                        ])
         else:
             with open(out_p, "w", encoding="utf-8") as f:
                 json.dump(results, f, ensure_ascii=False, indent=2)

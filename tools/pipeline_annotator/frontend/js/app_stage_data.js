@@ -1,6 +1,6 @@
 /**
  * MarkushReco Pipeline Annotator - App: Stage Data Loader & Background Poll
- * 阶段数据异步获取、原图降级兜底渲染、浮动半透明画布状态指示、以及轮询感知数据就绪
+ * Stage data asynchronous fetching, fallback rendering, floating canvas status overlay, and polling.
  */
 (function (window) {
   'use strict';
@@ -214,12 +214,12 @@
       }
 
       if (stageName === 'doc' && typeof this.buildUnifiedWorkbenchData === 'function') {
-        this._startProgressEstimator('doc', null);
         const unified = await this.buildUnifiedWorkbenchData(taskId);
         if (this.taskMolecules[taskId]?.length) this.renderTaskTree();
-        const unfinished = annotStages.find(s => ['pending', 'running', 'invalidated'].includes(task?.stage_statuses?.[s]));
+        const isArchived = Boolean(task?.is_archived);
+        const unfinished = isArchived ? null : annotStages.find(s => ['pending', 'running', 'invalidated'].includes(task?.stage_statuses?.[s]));
         this._isLoadingStageData = false;
-        if (unified.has_any_data) {
+        if (unified.has_any_data || isArchived) {
           this.currentStageData = unified;
           if (!this.stageData) this.stageData = {};
           this.stageData.doc = unified;
@@ -343,10 +343,16 @@
         this.renderCompoundStage({ compounds: [] });
       }
 
-      const active = this.currentSession ? this.currentSession.active_stages : ['separator', 'mol', 'doc', 'compound'];
+      const active = this.currentSession ? (this.currentSession.active_stages || []) : ['separator', 'mol', 'doc', 'compound'];
       const annotStages = ['separator', 'mol', 'doc'].filter(s => active.includes(s));
+      const isArchived = Boolean(task?.is_archived);
+      const hasUnfinished = !isArchived && annotStages.some(s => ['running', 'pending', 'invalidated'].includes(task?.stage_statuses?.[s]));
+      if (isArchived || !hasUnfinished) {
+        this._hideCanvasFloatingStatus(true);
+        return;
+      }
       const targetStage = stageName === 'doc'
-        ? (annotStages.find(s => ['running', 'pending', 'invalidated'].includes(task?.stage_statuses?.[s])) || 'doc')
+        ? (annotStages.find(s => ['running', 'pending', 'invalidated'].includes(task?.stage_statuses?.[s])) || annotStages[0] || 'separator')
         : stageName;
       const curStatus = task?.stage_statuses?.[targetStage] || null;
       if (curStatus === 'running') this._startProgressEstimator(targetStage, container);
@@ -375,9 +381,10 @@
           this.updateFooterStatus(curTask, stageName);
 
           if (stageName === 'doc' && typeof this.buildUnifiedWorkbenchData === 'function') {
-            const active = this.currentSession ? this.currentSession.active_stages : ['separator', 'mol', 'doc', 'compound'];
+            const active = this.currentSession ? (this.currentSession.active_stages || []) : ['separator', 'mol', 'doc', 'compound'];
             const annotStages = ['separator', 'mol', 'doc'].filter(s => active.includes(s));
-            const unfinished = annotStages.find(s => ['pending', 'running', 'invalidated'].includes(taskInfo.stage_statuses[s]));
+            const isArchived = Boolean(curTask?.is_archived || taskInfo?.is_archived);
+            const unfinished = isArchived ? null : annotStages.find(s => ['pending', 'running', 'invalidated'].includes(taskInfo.stage_statuses[s]));
             const anyReady = annotStages.some(s => ['awaiting_review', 'confirmed'].includes(taskInfo.stage_statuses[s]));
             const curKey = JSON.stringify(taskInfo.stage_statuses);
             const changed = curKey !== prevKey;
@@ -385,7 +392,7 @@
 
             if ((changed && anyReady) || !unfinished) {
               const unified = await this.buildUnifiedWorkbenchData(taskId);
-              if (unified.has_any_data) {
+              if (unified.has_any_data || isArchived) {
                 this.currentStageData = unified;
                 this._applyRealStageData('doc', unified);
               }

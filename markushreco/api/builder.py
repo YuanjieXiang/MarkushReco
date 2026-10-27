@@ -7,15 +7,18 @@ into structured MolGraph instances, as well as conversions back to raw dictionar
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 from markushreco.api.types import MolPredDict
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from markushreco.api.schema import MolGraph
 
 
 def molgraph_to_pred(graph: "MolGraph", normalized_coords: bool = True) -> MolPredDict:
-    """将 MolGraph 转换为内部模型标准字典结构 (兼容 normalize_prediction 与 convert_to_cxsmiles)。"""
+    """Convert MolGraph to internal model standard dict format (compatible with normalize_prediction and convert_to_cxsmiles)."""
     w, h = graph.image_size if graph.image_size else (1.0, 1.0)
     out_atoms = []
     for a in graph.atoms:
@@ -48,8 +51,9 @@ def pred_to_molgraph(
     position_variations: Optional[List[Any]] = None,
     repeat_units: Optional[List[Any]] = None,
     metadata: Optional[Dict[str, Any]] = None,
+    prune_placeholders: bool = False,
 ) -> "MolGraph":
-    """从原生预测字典及补充信息工厂化创建 MolGraph。"""
+    """Factory method to construct MolGraph from raw prediction dict and supplemental metadata."""
     from markushreco.api.schema import (
         AtomNode,
         BondEdge,
@@ -66,7 +70,7 @@ def pred_to_molgraph(
     rep_units_input = list(repeat_units or [])
     brackets_input = list(brackets or [])
 
-    if pos_vars_input:
+    if prune_placeholders and pos_vars_input:
         try:
             from markushreco.chemistry.variations.position_variation import prune_position_variation_placeholders
             pred_atoms, pred_bonds, pos_vars_input, brackets_input, rep_units_input = (
@@ -78,8 +82,10 @@ def pred_to_molgraph(
                     repeat_units=rep_units_input,
                 )
             )
-        except Exception:
-            pass
+        except (ValueError, KeyError, TypeError, IndexError) as e:
+            logger.debug("Pruning position variation placeholders skipped due to invalid input: %s", e)
+        except Exception as e:
+            logger.warning("Unexpected error during placeholder pruning: %s", e)
 
     if brackets_input and not rep_units_input:
         try:
@@ -89,8 +95,10 @@ def pred_to_molgraph(
                 brackets=brackets_input,
                 image_shape=image_shape,
             )
-        except Exception:
-            pass
+        except (ValueError, KeyError, TypeError, IndexError) as e:
+            logger.debug("Resolving brackets to repeat units skipped due to invalid input: %s", e)
+        except Exception as e:
+            logger.warning("Unexpected error resolving brackets to repeat units: %s", e)
 
     atom_nodes = []
     for idx, a in enumerate(pred_atoms):
@@ -148,3 +156,12 @@ def pred_to_molgraph(
         image_size=(w, h),
         metadata=metadata or {},
     )
+
+
+build_molgraph_from_pred = pred_to_molgraph
+
+__all__ = [
+    "molgraph_to_pred",
+    "pred_to_molgraph",
+    "build_molgraph_from_pred",
+]

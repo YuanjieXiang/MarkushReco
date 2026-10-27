@@ -26,30 +26,15 @@
         if (unlocked.length === 0) return;
         if (typeof editor.pushHistory === 'function') editor.pushHistory();
         unlocked.forEach((b) => {
-          if (b.category !== category) {
-            b.category = category;
-            if (editor.syncBoxDirty) editor.syncBoxDirty(b);
-            else b.is_dirty = true;
-          }
+          if (b.category !== category) { b.category = category; if (editor.syncBoxDirty) editor.syncBoxDirty(b); else b.is_dirty = true; }
         });
         editor.render();
         if (typeof editor._notifyChange === 'function') editor._notifyChange();
-        const dirtyBadge = document.getElementById('doc-dirty-badge') || document.getElementById('sep-dirty-badge');
-        window.UnifiedWorkbench?.updateDirtyBadge(editor, dirtyBadge);
-        if (typeof this.selectDocRegion === 'function' && this.currentStage !== 'separator') {
-          this.selectDocRegion(editor.selectedBox, editor.getBoxes(), selected);
-        }
-        this.showToast(
-          isEn ? `Set ${unlocked.length} box(es) to [${catLabel}]` : `已将 ${unlocked.length} 个选区分类设为「${catLabel}」`,
-          'info',
-          1400
-        );
+        window.UnifiedWorkbench?.updateDirtyBadge(editor, document.getElementById('doc-dirty-badge') || document.getElementById('sep-dirty-badge'));
+        if (typeof this.selectDocRegion === 'function' && this.currentStage !== 'separator') this.selectDocRegion(editor.selectedBox, editor.getBoxes(), selected);
+        this.showToast(isEn ? `Set ${unlocked.length} box(es) to [${catLabel}]` : `已将 ${unlocked.length} 个选区分类设为「${catLabel}」`, 'info', 1400);
       } else {
-        this.showToast(
-          isEn ? `Default draw category: [${catLabel}]` : `默认拉框分类已切换为「${catLabel}」`,
-          'info',
-          1400
-        );
+        this.showToast(isEn ? `Default draw category: [${catLabel}]` : `默认拉框分类已切换为「${catLabel}」`, 'info', 1400);
       }
     },
 
@@ -88,6 +73,18 @@
 
       const key = (e.key || '').toLowerCase();
       const cfg = window.ShortcutsConfig;
+
+      // Global Navigation (Q = Previous, E = Next, strictly within same stage scope)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const isPrev = (cfg && cfg.matches(e, 'global.prev')) || (!cfg && key === 'q');
+        const isNext = (cfg && cfg.matches(e, 'global.next')) || (!cfg && key === 'e');
+        if (isPrev || isNext) {
+          e.preventDefault();
+          this.navigateScopedItem(isNext);
+          return;
+        }
+      }
+
       const isBoxStage = (
         this.currentStage === 'doc' ||
         this.currentStage === 'separator' ||
@@ -123,33 +120,15 @@
       if (isBoxStage) {
         if ((cfg && cfg.matches(e, 'stage1.draw')) || (!cfg && key === 'r' && !e.ctrlKey && !e.altKey)) {
           e.preventDefault();
-          const drawBtn = this.currentStage === 'separator'
-            ? document.getElementById('btn-sep-draw')
-            : document.getElementById('btn-doc-draw');
-          drawBtn?.click();
+          (this.currentStage === 'separator' ? document.getElementById('btn-sep-draw') : document.getElementById('btn-doc-draw'))?.click();
           return;
         }
-        if ((cfg && cfg.matches(e, 'stage_doc.catMol')) || (!cfg && key === '1' && !e.ctrlKey && !e.altKey)) {
-          e.preventDefault();
-          this.applyBoxCategoryShortcut('molecule');
-          return;
-        }
-        if ((cfg && cfg.matches(e, 'stage_doc.catText')) || (!cfg && key === '2' && !e.ctrlKey && !e.altKey)) {
-          e.preventDefault();
-          this.applyBoxCategoryShortcut('text');
-          return;
-        }
-        if ((cfg && cfg.matches(e, 'stage_doc.catTable')) || (!cfg && key === '3' && !e.ctrlKey && !e.altKey)) {
-          e.preventDefault();
-          this.applyBoxCategoryShortcut('table');
-          return;
-        }
+        if ((cfg && cfg.matches(e, 'stage_doc.catMol')) || (!cfg && key === '1' && !e.ctrlKey && !e.altKey)) { e.preventDefault(); this.applyBoxCategoryShortcut('molecule'); return; }
+        if ((cfg && cfg.matches(e, 'stage_doc.catText')) || (!cfg && key === '2' && !e.ctrlKey && !e.altKey)) { e.preventDefault(); this.applyBoxCategoryShortcut('text'); return; }
+        if ((cfg && cfg.matches(e, 'stage_doc.catTable')) || (!cfg && key === '3' && !e.ctrlKey && !e.altKey)) { e.preventDefault(); this.applyBoxCategoryShortcut('table'); return; }
         if ((e.key === 'Delete' || e.key === 'Backspace') && !e.defaultPrevented) {
           e.preventDefault();
-          const delBtn = this.currentStage === 'separator'
-            ? document.getElementById('btn-sep-del')
-            : document.getElementById('btn-doc-del');
-          delBtn?.click();
+          (this.currentStage === 'separator' ? document.getElementById('btn-sep-del') : document.getElementById('btn-doc-del'))?.click();
           return;
         }
       }
@@ -267,6 +246,47 @@
           document.getElementById('btn-peek-original')?.classList.remove('active');
         }
       }
+    },
+
+    navigateScopedItem(isForward) {
+      if (this.autoSaveOnNav !== false && this.currentTaskId) {
+        if (this.currentStage === 'mol' && this.molEditor && window.API?.saveStageData) {
+          const mols = this.molEditor.getMolecules ? this.molEditor.getMolecules() : (this.taskMolecules?.[this.currentTaskId] || []);
+          window.API.saveStageData(this.currentTaskId, 'mol', { molecules: mols }).catch(() => {});
+        } else if (this.currentStage === 'doc' && this.docBoxEditor && window.API?.saveStageData) {
+          window.API.saveStageData(this.currentTaskId, 'doc', { regions: this.docBoxEditor.getBoxes() }).catch(() => {});
+        } else if (this.currentStage === 'separator' && this.boxEditor && window.API?.saveStageData) {
+          const boxes = this.boxEditor.getBoxes ? this.boxEditor.getBoxes() : [];
+          window.API.saveStageData(this.currentTaskId, 'separator', { boxes }).catch(() => {});
+        }
+      }
+      const isEn = window.MRI18n && typeof window.MRI18n.getLang === 'function' && window.MRI18n.getLang() === 'en-US';
+      if (this.currentStage === 'mol') {
+        const curTask = this.getCurrentTask();
+        if (!curTask) return;
+        const mols = this.currentStageData?.molecules || this.taskMolecules?.[curTask.id] || [];
+        if (mols.length <= 1) {
+          if (isForward) this.nextTask?.();
+          else this.prevTask?.();
+          return;
+        }
+        const curIdx = (this.selectedMolIndex !== undefined && this.selectedMolIndex >= 0) ? this.selectedMolIndex : 0;
+        if (isForward && curIdx === mols.length - 1) {
+          this.nextTask?.();
+          return;
+        }
+        if (!isForward && curIdx === 0) {
+          this.prevTask?.();
+          return;
+        }
+        const nextIdx = isForward ? curIdx + 1 : curIdx - 1;
+        this.selectMolecule?.(nextIdx, mols);
+        const mId = mols[nextIdx]?.mol_id || (`MOL_${nextIdx}`);
+        this.showToast?.(isEn ? `Molecule: ${mId} (${nextIdx + 1}/${mols.length})` : `切换至分子: ${mId} (${nextIdx + 1}/${mols.length})`, 'info', 1300);
+        return;
+      }
+      if (isForward) this.nextTask?.();
+      else this.prevTask?.();
     },
   };
 

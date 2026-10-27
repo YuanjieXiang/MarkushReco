@@ -1,10 +1,10 @@
-"""CXSMILES 可视化对比工具
+"""CXSMILES Visual Comparison Tool
 
-参考自 MarkushGrapher 的 `display_markush` / `display_eval_sample` 实现，
-用于将"识别预测"与"真值(GT)"两条 CXSMILES 字符串渲染为分子结构图后并排展示，
-帮助用户在肉眼难以分辨字符差异时通过图像直接比较结构差异。
+Renders predicted and ground-truth (GT) CXSMILES molecules side-by-side
+for visual structural comparison and disparity diagnosis.
+Enables direct structural verification when string diffs are non-trivial.
 
-主要 API:
+Primary APIs:
     - render_cxsmiles_to_image(cxsmiles, ...) -> PIL.Image
     - compare_cxsmiles_pair(gt, pred, ...) -> matplotlib.figure.Figure
     - batch_compare_from_csv(gt_csv, pred_csv, output_dir, ...) -> dict
@@ -25,6 +25,8 @@ from matplotlib.font_manager import FontProperties
 from PIL import Image, ImageOps
 from rdkit import Chem, RDLogger
 from rdkit.Chem.Draw import rdMolDraw2D
+import logging
+logger = logging.getLogger(__name__)
 
 from markushreco.chemistry.serialization.cxsmiles_tokenizer import CXSMILESTokenizer
 
@@ -32,7 +34,7 @@ RDLogger.DisableLog("rdApp.*")
 
 
 # ------------------------------------------------------------------------------
-# 字体: 用 FontProperties 显式挂到每个 Text，避免被全局 rcParams 篡改后再次出现方块
+# Font: bind FontProperties explicitly to text nodes
 # ------------------------------------------------------------------------------
 _CJK_FONT_CANDIDATES = [
     "Microsoft YaHei",
@@ -52,14 +54,14 @@ def _resolve_cjk_fontproperties():
                 return FontProperties(fname=path)
         except Exception:
             continue
-    return FontProperties()  # 兜底, 不一定包含 CJK 字形
+    return FontProperties()  # Fallback font properties
 
 
 _CJK_FP = _resolve_cjk_fontproperties()
 _CJK_FP_BOLD = FontProperties(fname=_CJK_FP.get_file(), weight="bold") \
     if _CJK_FP.get_file() else FontProperties(weight="bold")
 
-# 同步设置 rcParams 让没有显式传 fontproperties 的文本也能落到 CJK 字体
+# Set rcParams fallback font
 plt.rcParams["font.sans-serif"] = [_CJK_FP.get_name()] + _CJK_FONT_CANDIDATES
 plt.rcParams["font.family"] = "sans-serif"
 plt.rcParams["axes.unicode_minus"] = False
@@ -69,7 +71,7 @@ _TOKENIZER = CXSMILESTokenizer()
 
 
 def _safe_parse_molecule(cxsmiles):
-    """宽松地把 CXSMILES 解析为 RDKit Mol，失败返回 None"""
+    """Permissively parse CXSMILES into RDKit Mol; returns None on failure."""
     if not cxsmiles or not isinstance(cxsmiles, str):
         return None
     params = Chem.SmilesParserParams()
@@ -81,15 +83,15 @@ def _safe_parse_molecule(cxsmiles):
         if mol is not None:
             try:
                 mol.UpdatePropertyCache(strict=False)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("mol.UpdatePropertyCache failed: %s", e)
         return mol
     except Exception:
         return None
 
 
 def _drop_invalid_sections(cxsmiles, mol):
-    """剔除那些原子下标越界的 m: / Sg: 段，避免 DrawMoleculeWithHighlights 触发 segfault。"""
+    """Prune out-of-bounds m: and Sg: sections to avoid segfaults in DrawMoleculeWithHighlights."""
     if "|" not in cxsmiles:
         return cxsmiles
     body = cxsmiles.split("|")[1]
@@ -129,14 +131,14 @@ def _drop_invalid_sections(cxsmiles, mol):
 
 def render_cxsmiles_to_image(cxsmiles, image_size=(700, 700), alpha=0.55,
                              show_atom_indices=True):
-    """将单条 CXSMILES 字符串渲染为分子结构图
+    """Render a single CXSMILES string into a 2D molecular depiction.
 
-    高亮约定:
-        - m: 段同色 (atom_connector 与对应环原子)
-        - Sg 段同色 (并在键上注释 Sg:label)
-        - R 基团 ([*]) 临时替换为碳并保留 atomLabel 注释
+    Highlight conventions:
+        - m: section colored uniformly (atom connector and candidate ring atoms)
+        - Sg section colored uniformly (with Sg:label annotated on bonds)
+        - R-groups ([*]) temporarily replaced with carbon while preserving atomLabel
 
-    解析失败时返回带提示文字的占位图，便于在网格中保持布局对齐。
+    Returns placeholder image with diagnostic text on failure to keep grid aligned.
     """
     placeholder = Image.new("RGB", image_size, (245, 245, 245))
     if not cxsmiles:
@@ -144,14 +146,14 @@ def render_cxsmiles_to_image(cxsmiles, image_size=(700, 700), alpha=0.55,
 
     mol = _safe_parse_molecule(cxsmiles)
     if mol is None:
-        return _annotate_placeholder(placeholder, "RDKit 无法解析此 CXSMILES")
+        return _annotate_placeholder(placeholder, "RDKit failed to parse CXSMILES")
 
     cxsmiles = _drop_invalid_sections(cxsmiles, mol)
     mol = _safe_parse_molecule(cxsmiles)
     if mol is None:
-        return _annotate_placeholder(placeholder, "清理后仍无法解析")
+        return _annotate_placeholder(placeholder, "Parsing failed after cleaning")
 
-    # 临时把 * 改为 C，让 R 基团 atomLabel 可以正常绘制
+    # Temporarily convert * to C so R-group atomLabel renders cleanly
     for atom in mol.GetAtoms():
         if atom.GetSymbol() == "*":
             atom.SetAtomicNum(6)
@@ -164,7 +166,7 @@ def render_cxsmiles_to_image(cxsmiles, image_size=(700, 700), alpha=0.55,
     color_idx = 0
     highlights = defaultdict(list)
 
-    # m: 段
+    # m: section
     if "|" in cxsmiles:
         for section in _TOKENIZER.parse_sections(cxsmiles.split("|")[1]):
             if not section.startswith("m:"):
@@ -178,7 +180,7 @@ def render_cxsmiles_to_image(cxsmiles, image_size=(700, 700), alpha=0.55,
                 highlights[r].append(color)
             color_idx += 1
 
-    # Sg 段 (使用 RDKit 自身解析的 SubstanceGroups)
+    # Sg section (using RDKit parsed SubstanceGroups)
     for sgroup in Chem.rdchem.GetMolSubstanceGroups(mol):
         color = palette[color_idx % len(palette)]
         for atom_idx in sgroup.GetAtoms():
@@ -198,7 +200,7 @@ def render_cxsmiles_to_image(cxsmiles, image_size=(700, 700), alpha=0.55,
         img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
         return ImageOps.contain(img, image_size)
     except Exception as exc:
-        return _annotate_placeholder(placeholder, f"绘图失败: {exc}")
+        return _annotate_placeholder(placeholder, f"Rendering failed: {exc}")
 
 
 def _annotate_placeholder(image, msg):
@@ -213,10 +215,10 @@ def _annotate_placeholder(image, msg):
 
 
 def _try_compute_scores(gt, pred):
-    """尝试调用项目内 eval_utils 计算关键指标；失败时返回空 dict。
+    """Compute key metrics using internal eval_utils; returns empty dict on failure.
 
-    eval_utils.compute_markush_prediction_quality 会打印大量调试信息，
-    在 Windows 默认 GBK 终端下还会出现乱码，此处统一吞掉。
+    compute_markush_prediction_quality outputs diagnostic info,
+    suppressed here to avoid encoding issues.
     """
     try:
         from markushreco.core.utils.eval_utils import compute_markush_prediction_quality
@@ -238,12 +240,12 @@ def _try_compute_scores(gt, pred):
 
 
 def is_prediction_incorrect(gt, pred, criterion="cxsmi_equality"):
-    """判定一条预测是否"错"。默认采用最严格的 cxsmi_equality。
+    """Determine whether a prediction is incorrect (defaulting to strict cxsmi_equality).
 
     Args:
-        criterion: 可选 'cxsmi_equality' / 'string_equality' / 'inchi_equality' /
-                   'tanimoto1' 等 compute_markush_prediction_quality 输出键。
-                   特别地, 当无法解析或字符串解析失败时也算作 incorrect。
+        criterion: 'cxsmi_equality' / 'string_equality' / 'inchi_equality' /
+                   'tanimoto1' and other compute_markush_prediction_quality output keys.
+                   Failures in parsing are treated as incorrect.
     """
     if not pred:
         return True
@@ -254,15 +256,15 @@ def is_prediction_incorrect(gt, pred, criterion="cxsmi_equality"):
         return True
     val = scores.get(criterion)
     if val is None:
-        # eval_utils 对某些键 (r/m/sg) 在 GT 不含该结构时返回 None,
-        # 但 cxsmi_equality 应该总有值; 这里保守地视为 incorrect 以便人工核查。
+        # eval_utils returns None for certain keys when GT lacks that structure,
+        # treated conservatively as incorrect for human verification.
         return True
     return not bool(val)
 
 
 def compare_cxsmiles_pair(gt_cxsmiles, pred_cxsmiles, title="", image_size=(700, 700),
                           compute_scores=True, max_chars_per_line=90):
-    """生成 GT vs 预测的并排对比图。返回 matplotlib Figure。"""
+    """Generate side-by-side comparison figure for GT vs prediction; returns matplotlib Figure."""
     gt_img = render_cxsmiles_to_image(gt_cxsmiles, image_size=image_size)
     pred_img = render_cxsmiles_to_image(pred_cxsmiles, image_size=image_size)
 
@@ -285,18 +287,18 @@ def compare_cxsmiles_pair(gt_cxsmiles, pred_cxsmiles, title="", image_size=(700,
 
     info_lines = []
     if title:
-        info_lines.append(f"样本: {title}")
+        info_lines.append(f"Sample: {title}")
 
     info_lines.append("GT CXSMILES:")
-    info_lines.extend(wrap(gt_cxsmiles or "<空>", max_chars_per_line))
+    info_lines.extend(wrap(gt_cxsmiles or "<empty>", max_chars_per_line))
     info_lines.append("")
     info_lines.append("Pred CXSMILES:")
-    info_lines.extend(wrap(pred_cxsmiles or "<空>", max_chars_per_line))
+    info_lines.extend(wrap(pred_cxsmiles or "<empty>", max_chars_per_line))
 
     if compute_scores:
         info_lines.append("")
         scores = _try_compute_scores(gt_cxsmiles, pred_cxsmiles)
-        info_lines.append("评估指标: " + ", ".join(
+        info_lines.append("Evaluation Metrics: " + ", ".join(
             f"{k}={v}" for k, v in scores.items()
         ))
 
@@ -310,7 +312,7 @@ def compare_cxsmiles_pair(gt_cxsmiles, pred_cxsmiles, title="", image_size=(700,
 
 
 def _load_csv(path):
-    """读取 image_name / cxsmiles 两列 CSV 为 dict，兼容 BOM 与列名大小写。"""
+    """Load CSV with image_name and cxsmiles columns into dict; handles BOM and case-insensitivity."""
     if not os.path.exists(path):
         raise FileNotFoundError(path)
     data = {}
@@ -321,7 +323,7 @@ def _load_csv(path):
             return data
         header_norm = [h.strip().lower() for h in header]
         if "image_name" not in header_norm or "cxsmiles" not in header_norm:
-            raise ValueError(f"CSV {path} 缺少 image_name 或 cxsmiles 列, 表头: {header}")
+            raise ValueError(f"CSV {path} missing 'image_name' or 'cxsmiles' column, header: {header}")
         i_name = header_norm.index("image_name")
         i_cx = header_norm.index("cxsmiles")
         for row in reader:
@@ -339,24 +341,24 @@ def batch_compare_from_csv(gt_csv, pred_csv, output_dir,
                            incorrect_criterion="cxsmi_equality",
                            image_size=(700, 700), compute_scores=True,
                            filename_prefix="cmp", verbose=True):
-    """批量生成 GT vs 预测的对比图，保存到 output_dir。
+    """Batch generate GT vs prediction comparison figures, saved to output_dir.
 
     Args:
-        gt_csv:        含 image_name / cxsmiles 的真值 CSV 路径
-        pred_csv:      含 image_name / cxsmiles 的预测 CSV 路径
-        output_dir:    输出目录，会自动创建
-        max_samples:   最多导出多少个样本，None 表示全部命中的样本
-        only_mismatches:  True 时只导出 CXSMILES 字符串不相等的样本 (粗筛)
-        only_incorrect:   True 时调用 eval_utils 做语义比较，只导出"识别错误"的样本
-                          (默认基于 cxsmi_equality, 比 only_mismatches 更严格、更贴近"识别错")
-        incorrect_criterion: only_incorrect=True 时的判错依据键名
-        image_size:    单侧渲染分辨率
-        compute_scores: 是否调用 eval_utils 计算指标并写在图上
-        filename_prefix: 输出文件名前缀
-        verbose:        是否打印进度
+        gt_csv:        Path to ground truth CSV containing image_name / cxsmiles
+        pred_csv:      Path to prediction CSV containing image_name / cxsmiles
+        output_dir:    Output directory, created automatically
+        max_samples:   Maximum samples to export; None exports all matching samples
+        only_mismatches: Export only samples with mismatched CXSMILES strings
+        only_incorrect:  Call eval_utils for semantic comparison, exporting only incorrect samples
+                          (defaults to cxsmi_equality for semantic error identification)
+        incorrect_criterion: Criterion key when only_incorrect=True
+        image_size:    Single-side rendering resolution
+        compute_scores: Whether to compute eval_utils metrics and annotate on figure
+        filename_prefix: Output filename prefix
+        verbose:        Whether to print progress
 
     Returns:
-        dict: 包含统计信息与输出文件列表。
+        dict: Dictionary containing summary statistics and output file list.
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -381,7 +383,7 @@ def batch_compare_from_csv(gt_csv, pred_csv, output_dir,
         ):
             skipped_correct += 1
             if verbose and i % 10 == 0:
-                print(f"  [{i}/{total}] 已扫描, 当前正确 {skipped_correct}, 错误待画 {len(saved)}")
+                print(f"  [{i}/{total}] Scanned, currently correct {skipped_correct}, incorrect queued {len(saved)}")
             continue
 
         fig = compare_cxsmiles_pair(

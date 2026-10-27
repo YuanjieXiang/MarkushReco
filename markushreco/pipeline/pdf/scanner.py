@@ -18,7 +18,12 @@ import fitz
 import numpy as np
 from PIL import Image
 
-from markushreco.api import detect_molecules, molgraph_to_cxsmiles, recognize_molecule
+from markushreco.api import (
+    detect_molecules,
+    molgraph_to_cxsmiles,
+    recognize_molecule,
+    recognize_molecule_batch,
+)
 from markushreco.pipeline.document.assembler import extract_r_symbols_from_cxsmiles, is_markush_cxsmiles
 from markushreco.pipeline.pdf.schemas import PDFPageMolecule
 
@@ -77,19 +82,37 @@ class PDFMoleculeScanner:
                 scale_x = (page_rect.x1 - page_rect.x0) / max(1.0, float(iw))
                 scale_y = (page_rect.y1 - page_rect.y0) / max(1.0, float(ih))
 
+                valid_items: List[Tuple[Dict[str, Any], np.ndarray]] = []
                 for det in detected:
                     mx1, my1, mx2, my2 = det["bbox"]
                     crop = np_img[my1:my2, mx1:mx2]
                     if crop.size == 0 or crop.shape[0] < 20 or crop.shape[1] < 20:
                         continue
+                    valid_items.append((det, crop))
 
-                    # Recognize structure
+                if not valid_items:
+                    continue
+
+                try:
+                    molgraphs = recognize_molecule_batch([c for _, c in valid_items])
+                except Exception as e_batch:
+                    log.debug("Batch mol recognition failed, falling back to per-crop: %s", e_batch)
+                    molgraphs = []
+                    for _, c in valid_items:
+                        try:
+                            molgraphs.append(recognize_molecule(c))
+                        except Exception as e_rec:
+                            log.debug("Mol recognition fallback failed: %s", e_rec)
+                            molgraphs.append(None)
+
+                for (det, crop), molgraph in zip(valid_items, molgraphs):
+                    mx1, my1, mx2, my2 = det["bbox"]
                     cxsmiles = ""
-                    try:
-                        molgraph = recognize_molecule(crop)
-                        cxsmiles = molgraph_to_cxsmiles(molgraph)
-                    except Exception as e_rec:
-                        log.debug("Mol recognition failed: %s", e_rec)
+                    if molgraph is not None:
+                        try:
+                            cxsmiles = molgraph_to_cxsmiles(molgraph)
+                        except Exception as e_rec:
+                            log.debug("Mol recognition failed: %s", e_rec)
 
                     r_points = _extract_attachment_points(cxsmiles)
                     is_scaff = is_markush_cxsmiles(cxsmiles)
@@ -139,39 +162,56 @@ class PDFMoleculeScanner:
             scale_x = page.rect.width / float(pix.width)
             scale_y = page.rect.height / float(pix.height)
 
+            valid_items: List[Tuple[Dict[str, Any], np.ndarray]] = []
             for det in detected:
                 mx1, my1, mx2, my2 = det["bbox"]
                 crop = mat[my1:my2, mx1:mx2]
-                if crop.size == 0:
+                if crop.size == 0 or crop.shape[0] < 20 or crop.shape[1] < 20:
                     continue
+                valid_items.append((det, crop))
 
-                cxsmiles = ""
+            if valid_items:
                 try:
-                    molgraph = recognize_molecule(crop)
-                    cxsmiles = molgraph_to_cxsmiles(molgraph)
-                except Exception as e_rec:
-                    log.debug("Vector render mol recognition failed: %s", e_rec)
+                    molgraphs = recognize_molecule_batch([c for _, c in valid_items])
+                except Exception as e_batch:
+                    log.debug("Batch mol recognition failed for rendered page, falling back: %s", e_batch)
+                    molgraphs = []
+                    for _, c in valid_items:
+                        try:
+                            molgraphs.append(recognize_molecule(c))
+                        except Exception as e_rec:
+                            log.debug("Vector render mol recognition failed: %s", e_rec)
+                            molgraphs.append(None)
 
-                r_points = _extract_attachment_points(cxsmiles)
-                is_scaff = is_markush_cxsmiles(cxsmiles)
+                for (det, crop), molgraph in zip(valid_items, molgraphs):
+                    mx1, my1, mx2, my2 = det["bbox"]
+                    cxsmiles = ""
+                    if molgraph is not None:
+                        try:
+                            cxsmiles = molgraph_to_cxsmiles(molgraph)
+                        except Exception as e_rec:
+                            log.debug("Vector render mol recognition failed: %s", e_rec)
 
-                px0 = mx1 * scale_x
-                py0 = my1 * scale_y
-                px1 = mx2 * scale_x
-                py1 = my2 * scale_y
+                    r_points = _extract_attachment_points(cxsmiles)
+                    is_scaff = is_markush_cxsmiles(cxsmiles)
 
-                mols.append(
-                    PDFPageMolecule(
-                        page_idx=page_idx,
-                        bbox=[float(px0), float(py0), float(px1), float(py1)],
-                        score=float(det.get("score", 1.0)),
-                        cxsmiles=cxsmiles,
-                        source="page_render",
-                        image_crop=crop,
-                        is_scaffold=is_scaff,
-                        attachment_points=r_points,
+                    px0 = mx1 * scale_x
+                    py0 = my1 * scale_y
+                    px1 = mx2 * scale_x
+                    py1 = my2 * scale_y
+
+                    mols.append(
+                        PDFPageMolecule(
+                            page_idx=page_idx,
+                            bbox=[float(px0), float(py0), float(px1), float(py1)],
+                            score=float(det.get("score", 1.0)),
+                            cxsmiles=cxsmiles,
+                            source="page_render",
+                            image_crop=crop,
+                            is_scaffold=is_scaff,
+                            attachment_points=r_points,
+                        )
                     )
-                )
         except Exception as e_rend:
             log.debug("Page render scan failed on page %d: %s", page_idx, e_rend)
 

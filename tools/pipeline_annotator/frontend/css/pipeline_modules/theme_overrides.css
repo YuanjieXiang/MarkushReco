@@ -1,0 +1,68 @@
+/* ==========================================================================
+   Light Theme Explicit Contrast Overrides
+   ========================================================================== */
+body.theme-light .menu-trigger:hover,
+body.theme-light .menu-item.active .menu-trigger {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+body.theme-light .menu-entry {
+  color: var(--text-main);
+}
+
+body.theme-light .menu-entry:hover {
+  background: #e0f2fe;
+  color: var(--accent-blue);
+}
+
+body.theme-light .menu-entry kbd {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--text-dim);
+}
+
+body.theme-light .btn-topbar-icon:hover {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+body.theme-light .btn-icon-xs:hover {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+body.theme-light .tree-folder-header:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+body.theme-light .tree-folder.active > .tree-folder-header {
+  background: #e0f2fe;
+  color: #0284c7;
+  border-left: 3px solid #0284c7;
+}
+
+body.theme-light .tree-leaf-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+body.theme-light .tree-leaf-item.active {
+  background: #e0f2fe;
+  color: #0284c7;
+  border-left: 2px solid #0284c7;
+}
+
+body.theme-light .step-tab:hover:not(.disabled) {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+body.theme-light .btn-task-del {
+  color: var(--accent-red);
+}
+
+body.theme-light .btn-task-del:hover {
+  background: rgba(239, 68, 68, 0.1);
+}
+

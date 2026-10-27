@@ -25,8 +25,8 @@ GENERIC_R_HEADERS = {
 
 # Column headers to exclude (biological assay activity, physicochemical properties, etc.)
 NON_R_COLUMN_KEYWORDS = {
-    "ic50", "ec50", "mic", "cc50", "ki", "kd", "gi50", "ed50",
-    "yield", "purity", "ee", "dr", "mp", "bp", "mw", "logp", "clogp", "t1/2",
+    "ic50", "ec50", "ec5o", "ecs0", "ic5o", "ics0", "mic", "cc50", "ki", "kd", "gi50", "ed50",
+    "yield", "purity", "ee", "dr", "mp", "bp", "mw", "logp", "clogp", "t1/2", "t_/2",
     "activity", "potency", "efficacy", "inhibition", "sd", "sem",
     "fold", "selectivity", "ratio", "structure", "formula",
     "lle", "mlm", "hlm", "rlm", "clint", "auc", "cmax", "pka",
@@ -46,6 +46,13 @@ SUBSCRIPT_MAP = {
     '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
     '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
 }
+
+SUBSCRIPT_TRANS = str.maketrans(SUBSCRIPT_MAP)
+
+
+def normalize_subscripts(text: str) -> str:
+    """Normalize unicode subscripts and superscripts to standard ASCII characters."""
+    return text.translate(SUBSCRIPT_TRANS)
 
 # Frequent chemical OCR typo repairs
 CHEM_OCR_REPLACEMENTS = [
@@ -78,6 +85,8 @@ ASSIGNMENT_TOKEN_PATTERN = re.compile(
     r"([A-Za-z0-9_¹₁²₂³₃⁴₄⁵₅⁶₆⁷₇⁸₈]+)\s*=\s*([^,;]+)"
 )
 
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9#]+")
+
 
 def is_id_header(col_name: str) -> bool:
     """Determine if a table column header represents a compound identifier column using exact and fuzzy matching."""
@@ -91,7 +100,7 @@ def is_id_header(col_name: str) -> bool:
         return False
     if low in ID_HEADER_KEYWORDS:
         return True
-    cleaned = re.sub(r"[^a-z0-9#]+", " ", low).strip()
+    cleaned = _NON_ALNUM_RE.sub(" ", low).strip()
     if not cleaned:
         return False
     if cleaned in ID_HEADER_KEYWORDS:
@@ -105,4 +114,45 @@ def is_id_header(col_name: str) -> bool:
                 if difflib.SequenceMatcher(None, tok, target).ratio() >= 0.76:
                     return True
     return False
+
+
+_RE_CITE_HYPHEN_CODE = re.compile(r"^(.*?[-_A-Za-z])(\d{1,5})(\d{2})$")
+_RE_CITE_ALPHA_WORD = re.compile(r"^(.*?[A-Za-z])(\d{1,2})$")
+
+
+def clean_citation_suffix(alias: str) -> str:
+    """Strip literature citation footnote superscript digits attached to chemical names/aliases (e.g. acid11 -> acid, PSB-1643429 -> PSB-16434)."""
+    s = (alias or "").strip()
+    if not s:
+        return ""
+    m1 = _RE_CITE_HYPHEN_CODE.match(s)
+    if m1:
+        return f"{m1.group(1)}{m1.group(2)}"
+    m2 = _RE_CITE_ALPHA_WORD.match(s)
+    if m2:
+        return m2.group(1)
+    return s
+
+
+def clean_property_key(k: str) -> str:
+    """Normalize common OCR typos and characters in assay/property key names."""
+    k_clean = (k or "").strip()
+    k_clean = re.sub(r"\bEC5[oO]\b", "EC50", k_clean)
+    k_clean = re.sub(r"\bECs0\b", "EC50", k_clean)
+    k_clean = re.sub(r"\bIC5[oO]\b", "IC50", k_clean)
+    k_clean = re.sub(r"\bICs0\b", "IC50", k_clean)
+    k_clean = re.sub(r"\bt_/2\b", "t1/2", k_clean)
+    return k_clean
+
+
+def is_assay_or_property_key(key: str) -> bool:
+    """Check if a string represents a biological assay activity or physicochemical property name."""
+    kl = (key or "").strip().lower()
+    kl_norm = kl.replace("5o", "50").replace("s0", "50").replace("so", "50")
+    if any(kw in kl_norm for kw in ("ic50", "ec50", "mic", "gi50", "ed50", "ki", "kd", "t1/2", "t_/2", "mlm", "hlm", "rlm", "yield", "purity")):
+        return True
+    if any(kw in kl for kw in NON_R_COLUMN_KEYWORDS):
+        return True
+    return False
+
 

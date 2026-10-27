@@ -1,6 +1,6 @@
 /**
  * MarkushReco Pipeline Annotator - App: Stage Router & Stage Lifecycle
- * 流水线各阶段 (标注工作台、分子拓扑精修、结果展示) 切换调度、数据合并与阶段保存通过
+ * Stage router: annotation workbench, molecular topology refinement, data merge, and stage approvals.
  */
 (function (window) {
   'use strict';
@@ -27,10 +27,12 @@
       const task = this.tasks?.find(t => t.id === taskId) || this.getCurrentTask();
       const molSt = task?.stage_statuses?.mol;
       const molStageReady = !molSt || ['awaiting_review', 'confirmed'].includes(molSt);
+      const active = this.currentSession ? (this.currentSession.active_stages || []) : ['separator', 'mol', 'doc', 'compound'];
+      const hasDoc = active.includes('doc') || active.includes('doc_ocr') || active.includes('doc_layout');
       const [docData, sepData, molData] = await Promise.all([
-        API.getStageData(taskId, 'doc').catch(() => null),
-        API.getStageData(taskId, 'separator').catch(() => null),
-        molStageReady ? API.getStageData(taskId, 'mol').catch(() => null) : Promise.resolve(null),
+        hasDoc ? API.getStageData(taskId, 'doc').catch(() => null) : Promise.resolve(null),
+        active.includes('separator') ? API.getStageData(taskId, 'separator').catch(() => null) : Promise.resolve(null),
+        (active.includes('mol') && molStageReady) ? API.getStageData(taskId, 'mol').catch(() => null) : Promise.resolve(null),
       ]);
       this.stageData = {
         doc: docData || null,
@@ -178,6 +180,7 @@
         if (sashMain) sashMain.style.display = this.isRightSidebarCollapsed ? 'none' : 'block';
       }
 
+      this.updateProgressSummary?.();
       if (task) return this.loadStageData(task.id, stageName);
     },
 
@@ -200,11 +203,26 @@
       let st = task.stage_statuses ? task.stage_statuses[stage] : null;
       let canConfirm = (st === 'awaiting_review' || st === 'confirmed' || st === 'failed' || st === 'skipped');
 
+      const isDone = (s) => s === 'awaiting_review' || s === 'confirmed' || s === 'skipped';
+      let coreStages;
+      if (Array.isArray(this.currentSession?.active_stages) && this.currentSession.active_stages.length > 0) {
+        coreStages = this.currentSession.active_stages.filter(s => s !== 'compound');
+      } else if (this.pipelineMode === 'mol_only') {
+        coreStages = ['mol'];
+      } else if (this.pipelineMode === 'mol_extract') {
+        coreStages = ['separator', 'mol'];
+      } else {
+        coreStages = ['separator', 'mol', 'doc'];
+      }
+      const allCorePredicted = coreStages.length > 0 && coreStages.every(s => isDone(task.stage_statuses?.[s]));
+      const allCoreConfirmed = coreStages.length > 0 && coreStages.every(s => task.stage_statuses?.[s] === 'confirmed' || task.stage_statuses?.[s] === 'skipped');
+
       if (stage === 'doc') {
         const statuses = annotStages.map(s => task.stage_statuses?.[s]).filter(Boolean);
         canConfirm = statuses.some(s => s === 'awaiting_review' || s === 'confirmed') || Boolean(this.docBoxEditor?.boxes?.length);
-        if (statuses.length > 0 && statuses.every(s => s === 'confirmed' || s === 'skipped')) st = 'confirmed';
-        else if (statuses.some(s => s === 'running')) st = 'running';
+        if (statuses.some(s => s === 'running')) st = 'running';
+        else if (allCoreConfirmed) st = 'confirmed';
+        else if (allCorePredicted) st = 'predicted';
         else if (statuses.some(s => s === 'awaiting_review')) st = 'awaiting_review';
         else if (statuses.some(s => s === 'failed')) st = 'failed';
         else st = statuses[0] || 'pending';
@@ -217,18 +235,25 @@
         return;
       }
 
-      if (st === 'running') {
+      const rev = window.TreeHierarchy?.getTaskReviewStatus?.(task) || task.review_status;
+      if (rev === 'rejected') {
+        pill.classList.add('pill-rejected');
+        pill.textContent = t('status.rejected', '已拒绝 / 废弃');
+      } else if (st === 'running') {
         pill.classList.add('pill-running');
         pill.innerHTML = `<span class="spinner-small" style="width:10px;height:10px;border-width:1.5px;"></span> ${t('status.running', '推理中')}`;
+      } else if (st === 'confirmed' || allCoreConfirmed) {
+        pill.classList.add('pill-confirmed');
+        pill.textContent = t('status.confirmed', '已确认');
+      } else if (st === 'predicted' || allCorePredicted) {
+        pill.classList.add('pill-predicted');
+        pill.textContent = t('status.dotPredicted', '已预测 (待复核)');
       } else if (st === 'awaiting_review') {
         pill.classList.add('pill-awaiting');
         pill.textContent = t('status.awaiting_review', '待审查');
-      } else if (st === 'confirmed') {
-        pill.classList.add('pill-confirmed');
-        pill.textContent = t('status.confirmed', '已确认');
       } else if (st === 'failed') {
         pill.classList.add('pill-failed');
-        pill.textContent = t('status.failed', '失败');
+        pill.textContent = t('status.failed', '异常 (需重试)');
       } else if (st === 'skipped') {
         pill.classList.add('pill-skipped');
         pill.textContent = t('status.skipped', '已跳过');

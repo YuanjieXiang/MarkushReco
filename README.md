@@ -1,110 +1,135 @@
-# MarkushReco: 高精度端到端马库什化学结构识别与全信息抽取系统
+# MarkushReco: High-Precision End-to-End Markush Optical Chemical Structure Recognition and Document Extraction System
+
+**English** | [中文说明](README_zh.md)
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
-[![Tests Passing](https://img.shields.io/badge/tests-130%20passed-brightgreen.svg)](tests/)
+[![Tests Passing](https://img.shields.io/badge/tests-174%20passed-brightgreen.svg)](tests/)
 [![FastAPI](https://img.shields.io/badge/workbench-FastAPI%20%2B%20Canvas-orange.svg)](tools/pipeline_annotator/)
 
-**MarkushReco** 是专为化学专利与科技文献中复杂的**马库什化学结构 (Markush Structures)** 设计的高精度端到端光学化学结构识别 (OCSR) 与文献图文全信息抽取系统。
+**MarkushReco** is a production-grade, state-of-the-art Optical Chemical Structure Recognition (OCSR) and multi-modal document extraction system specifically engineered for complex **Markush chemical structures** found in chemical patents and scientific publications.
 
-系统提供两大核心能力：
-1. **底层单分子/图表马库什 OCSR 引擎**：原生识别变位异构挂点、括号重复聚合单元与多位置取代基，输出工业标准 ChemAxon CXSMILES；
-2. **顶层整页文献/专利端到端全信息抽取流水线**：涵盖版面分析、双轨抽取、文本语义实体分类、拓扑空间共指关系抽取、LLM 结构化取代基解析与衍生化合物全自动拓扑枚举装配。
-3. **全栈交互式标注、分流 (Triage) 与人机复核工作台**：轻量级 FastAPI + 纯原生 Canvas 前端，支持局域网协同与双阶段质检。
-
----
-
-## 📖 背景与核心价值 (Background & Significance)
-
-在药物研发与化学生物学专利保护中，发明人普遍使用**马库什结构 (Markush Structures)** 来保护一系列具有相似骨架的化合物通式。一个典型的真实文献场景往往是**“图-文-表多模态混合排版”**：
-1. **通式母核 (Scaffold)** 与变异位点（如 $R_1, R_2$、波浪键/虚线挂点）；
-2. **频次变体 (Frequency Variations)**：括号包围的重复聚合单元或变频基团（如 $-(CH_2)_n-$）；
-3. **变位异构 (Position Variations)**：挂载于芳环中心或跨多个环原子的非定域连接位点；
-4. **编号标签与共指关系**：如 `1a-f`, `Compound 3` 标注在分子图侧边，与正文/表格建立映射；
-5. **多重取代基定义 (Substituent Text / Tables)**：随附文本或多行多列的 R-Group 表格。
-
-**传统挑战**：主流单分子 OCSR 模型（如 DECIMER, MolScribe 原始版, OSRA）均针对确定性单分子设计，在处理马库什结构时会将括号、变量和非定域挂点误识别为非法碳链或噪点，或依赖破坏母核骨架的暴力图像抹白与腐蚀，且无法打通整页文献图文关联。
-
-**MarkushReco 的解决方案**：
-* 采用专有马库什拓扑识别模型 **MolScribe-Markush** 拓扑底座，原生识别变位挂点 `[*]` 与编号挂点 `[1*]`...`[8*]`，无需任何破坏性图像抹白；
-* 配合分子文本与括号定向检测模型 **BracketText-OBB** (多任务旋转边界框检测)，单次前向同时检出括号、连接点与文字；
-* **常驻 JVM 化学命名引擎 (OPSIN)** 与三重化学文本解析算法，具备化学价态感知、超原子空间展开与多自由基异构体装配能力；
-* **6阶段文献图文流水线**：集成 36 维多模态文本分类与 50 维拓扑空间竞争特征的匈牙利二分图共指匹配（RxnScribe 验证集标签匹配率达 99.07%），结合 LLM/规则双轨取代基抽取实现全自动产物装配；
-* **工业级交付**：组装为标准 **CXSMILES**（包含 `|Sg:...|` 拓展语义）、**MolRecBench** 评测格式以及结构化化合物知识库。
+The system delivers three core capabilities:
+1. **Low-Level Markush OCSR Engine**: Natively recognizes position variation connection points, repeating polymer units, and multi-attachment substituents, outputting industry-standard ChemAxon CXSMILES;
+2. **Top-Level End-to-End Document-to-Markush Pipeline**: Integrates layout analysis, dual-track extraction, multi-modal text classification, topological coreference matching, and LLM-assisted substituent parsing for automated chemical product assembly and enumeration;
+3. **Full-Stack Interactive Workbench & Triage Platform**: Lightweight FastAPI backend with a native Canvas frontend, featuring real-time valence checking, multi-user concurrency control, and dual-stage document/molecule review.
 
 ---
 
-## 🏗️ 核心架构与数据流 (Pipeline Flow)
+## 📖 Background & Scientific Significance
 
-### 1. 完整文献全流程抽取流水线 (Document-to-Markush Pipeline)
+In chemical and pharmaceutical patent protection, inventors routinely utilize **Markush structures** to encompass extensive chemical spaces derived from common molecular scaffolds. Real-world documents typically feature complex multi-modal layouts combining text, tables, and chemical diagrams:
+1. **Scaffold Core**: Markush core skeleton with variable attachment positions ($R_1, R_2$, wavy bonds, dashed bonds);
+2. **Frequency Variations**: Polymer repeating units or variable-frequency groups enclosed in brackets (e.g., $-(CH_2)_n-$);
+3. **Position Variations**: Delocalized connection bonds attached to aromatic ring centers or spanning multiple candidate atoms;
+4. **Compound Identifiers & Coreference Links**: Labels such as `1a-f` or `Compound 3` positioned adjacent to chemical diagrams;
+5. **Multi-Column Substituent Tables**: Multi-row, multi-column definitions specifying combinations of variable groups.
+
+### Limitations of Prior Systems
+Conventional OCSR models (such as DECIMER, baseline MolScribe, or OSRA) are engineered strictly for deterministic, single-molecule depictions. When encountering Markush structures, they frequently misinterpret brackets, wildcard variables, and delocalized bonds as spurious aliphatic chains or visual artifacts. Furthermore, previous work often relied on destructive image masking or binarization, disrupting stereocenters and failing to bridge document-level relationships.
+
+### The MarkushReco Solution
+* **MolScribe-Markush Backbone**: Specialized chemical topology transformer checkpoint (`experiments/ckpts/swin_base_transformer_best_v3.pth`) that natively identifies connection points `[*]` and numbered wildcards `[1*]`...`[8*]` without destructive image masking;
+* **BracketText-OBB Detector**: Unified multi-task oriented bounding box detector (`experiments/ckpts/yolo_obb_v2.pt`), resolving brackets, connection points, and text in a single forward pass;
+* **Resident JVM OPSIN Bridge**: In-memory Java virtual machine integration (`OPSIN`) paired with rule-based formula parsers, ensuring sub-millisecond chemical nomenclature translation and spatial superatom expansion;
+* **Six-Stage Document Pipeline**: 36-dimensional multimodal text classification coupled with 50-dimensional topological spatial coreference matching via the Hungarian algorithm (achieving 99.07% label matching on the RxnScribe benchmark);
+* **Industrial Standardization**: Outputs standard **CXSMILES** (with `|Sg:...|` and `m:...` tags), standard **MolRecBench** evaluation formats, and structured compound knowledge graphs.
+
+---
+
+## 🏗️ Architecture & Pipeline Flow
+
+### Document-to-Markush End-to-End Architecture
 
 ```mermaid
 flowchart TD
-    subgraph S1 ["Stage 1: 文档版面解析 (Layout Parsing)"]
-        In["输入文献页面/图表图像"] --> DocParser["版面分析引擎 (DocParsing / YOLO / MinerU)"]
-        DocParser --> RegMol["分子图/化学图像区域"]
-        DocParser --> RegTbl["取代基表格区域"]
-        DocParser --> RegTxt["随附文字/脚注区域"]
+    subgraph S1 ["Stage 1: Document Layout Parsing"]
+        In["Input Document Page / Patent Image"] --> DocParser["Document Layout Engine (DocParsing / YOLO / MinerU)"]
+        DocParser --> RegMol["Molecule / Chemical Figure Regions"]
+        DocParser --> RegTbl["Substituent Table Regions"]
+        DocParser --> RegTxt["Text Paragraphs / Footnotes"]
     end
 
-    subgraph S2 ["Stage 2: 双轨解耦提取与识别 (Dual-Track Extraction)"]
-        RegMol --> MolDet["分子检测器 (MolExtraction)"]
-        MolDet --> MolCrops["分子结构切片"]
-        MolCrops --> OCSR["【核心】Markush OCSR 引擎 (BracketText-OBB + MolScribe-Markush)"]
-        OCSR --> ScaffoldCXSMILES["母核拓扑与连接点 (CXSMILES)"]
+    subgraph S2 ["Stage 2: Dual-Track Decoupled Extraction"]
+        RegMol --> MolDet["Molecule Detector (MolExtraction)"]
+        MolDet --> MolCrops["Cropped Molecule Images"]
+        MolCrops --> OCSR["Markush OCSR Engine (BracketText-OBB + MolScribe-Markush)"]
+        OCSR --> ScaffoldCXSMILES["Scaffold Topology & Attachment Points (CXSMILES)"]
 
-        RegMol & RegTxt --> TextDet["文本检测与 OCR (PP-OCRv6 ONNX)"]
-        RegTbl --> TblParser["表格结构化解析 (AdaptiveTableDetector)"]
-        TextDet --> AllTextBoxes["候选文本实体框"]
-        TblParser --> StructuredTableData["结构化表格矩阵 (2D Grid)"]
+        RegMol & RegTxt --> TextDet["Text Detection & OCR (PP-OCRv6 ONNX)"]
+        RegTbl --> TblParser["Structured Table Parser (AdaptiveTableDetector)"]
+        TextDet --> AllTextBoxes["Candidate Text Entities"]
+        TblParser --> StructuredTableData["Structured Table Grid (2D Matrix)"]
     end
 
-    subgraph S3 ["Stage 3: 文本实体语义分类 (Text Classification)"]
-        AllTextBoxes --> Feat36D["提取 36 维多模态几何与文本特征"]
-        Feat36D --> TextClassifier["梯度提升树分类器 (HistGradientBoosting)"]
-        TextClassifier --> IDBoxes["化合物编号标签 (Identifiers: 1a, 2b, Compd 3)"]
-        TextClassifier --> CondBoxes["过滤文本 (反应条件/溶剂/说明)"]
+    subgraph S3 ["Stage 3: Text Entity Semantic Classification"]
+        AllTextBoxes --> Feat36D["Extract 36D Multimodal & Geometric Features"]
+        Feat36D --> TextClassifier["Gradient Boosted Classifier (HistGradientBoosting)"]
+        TextClassifier --> IDBoxes["Compound Identifier Labels (1a, 2b, Compd 3)"]
+        TextClassifier --> CondBoxes["Filtered Metadata (Reaction conditions, solvents)"]
     end
 
-    subgraph S4 ["Stage 4: 拓扑共指关系抽取 (Coreference Matching)"]
-        MolCrops & IDBoxes --> EdgePairs["候选关联边生成 (Mol_i, Label_j)"]
-        EdgePairs --> Feat50D["提取 50 维空间拓扑竞争特征"]
-        Feat50D --> RelModel["关系连边预测模型"]
-        RelModel --> Hungarian["匈牙利二分图全局最优匹配"]
-        Hungarian --> CorefLinks["精准绑定: 分子骨架 <---> 编号标签"]
+    subgraph S4 ["Stage 4: Topological Coreference Matching"]
+        MolCrops & IDBoxes --> EdgePairs["Candidate Coreference Edges (Mol_i, Label_j)"]
+        EdgePairs --> Feat50D["Extract 50D Spatial Topological Features"]
+        Feat50D --> RelModel["Edge Compatibility Prediction Model"]
+        RelModel --> Hungarian["Global Hungarian Bipartite Matching"]
+        Hungarian --> CorefLinks["Matched Pairs: Molecule Scaffold <---> Identifier"]
     end
 
-    subgraph S5 ["Stage 5: 取代基结构化解析 (Substituent Structuring)"]
-        StructuredTableData & CondBoxes & ScaffoldCXSMILES --> LLMExtractor["LLM / 正则规则双轨解析引擎"]
-        LLMExtractor --> SubMap["标准化取代基字典: {ID: {R1: 'Me', R2: '4-F-Ph'}}"]
+    subgraph S5 ["Stage 5: Substituent Structuring & Normalization"]
+        StructuredTableData & CondBoxes & ScaffoldCXSMILES --> LLMExtractor["Dual-Track LLM & Regex Extraction Engine"]
+        LLMExtractor --> SubMap["Standardized Substituent Dictionary: {ID: {R1: 'Me', R2: '4-F-Ph'}}"]
     end
 
-    subgraph S6 ["Stage 6: 全局 Markush 组装与产物衍生 (Assembly & Enumeration)"]
-        ScaffoldCXSMILES & CorefLinks & SubMap --> MolAssembler["RDKit 拓扑替换组装器"]
-        MolAssembler --> FinalOutput["交付物: 母核 + 取代基表格 + 装配化合物 SMILES 集合"]
+    subgraph S6 ["Stage 6: Global Markush Assembly & Enumeration"]
+        ScaffoldCXSMILES & CorefLinks & SubMap --> MolAssembler["RDKit Topological Substitution Assembler"]
+        MolAssembler --> FinalOutput["Deliverables: Scaffold + Substituent Table + Assembled SMILES Set"]
     end
 ```
 
 ---
 
-## 🚀 快速上手 (Quick Start)
+## 📊 Benchmark & Performance Comparison
 
-### 1. 环境准备与依赖安装
-推荐使用 Python 3.10+ 环境（如 Anaconda/Miniconda）：
+We evaluated **MarkushReco** against leading state-of-the-art chemical structure recognition models on a comprehensive benchmark suite of **1,001 diverse Markush samples** (spanning the [IP5 Patent Benchmark](data/benchmark/ip5/gt.csv) [878], [USPTO-Markush](data/benchmark/uspto_markush/gt.csv) [74], and [Journal Articles](data/benchmark/journal/gt.csv) [49]):
+
+| Model | Source Repository | Glyph Strict (Exact Match) ↑ | MG2 Official (Subgraph Tol.) ↑ | Core InChI ↑ | Mean HED (Edits) ↓ |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **MarkushReco (Ours)** | *Ours* | **67.43% (675/1001)** | **70.63% (707/1001)** | **86.81%** | **4.13** |
+| **MarkushReco (w/o Post-Repair)** | *Ours (Ablation)* | 49.35% (494/1001) | 50.65% (507/1001) | 66.73% | 7.20 |
+| **MarkushGlyph** | [EdisonScientific/glyph](https://github.com/EdisonScientific/glyph) | 47.25% (473/1001) | 59.74% (598/1001) | 74.03% | 7.26 |
+| **MolParser-Mobile V2** | [dptech-corp/MolParser](https://github.com/dptech-corp/MolParser) | 44.26% (443/1001) | 45.65% (457/1001) | 65.43% | 9.06 |
+| **MarkushGrapher-2** | [DS4SD/MarkushGrapher](https://github.com/DS4SD/MarkushGrapher) | 44.26% (443/1001) | 46.05% (461/1001) | 60.84% | 9.75 |
+
+> [!NOTE]
+> **Understanding the Evaluation Protocols**:
+> - **Glyph Strict Isomorphism**: Requires 100% bijective topological equivalence of the core scaffold graph, exact attachment points, position variation sets ($m:$), and repeat unit subscripts ($Sg:n$). Any chemical hallucination, broken ring closure, or incorrect R-group index results in zero credit.
+> - **MG2 Official Protocol**: IBM MarkushGrapher-2's official metric based on Maximum Common Subgraph (MCS) matching with `sanitize=False`. It permits partial subgraph overlaps and scores $m:$ / $Sg:$ blocks using asymmetric recall (ignoring false positive hallucinations), which allows models with aromaticity or valence defects to gain up to $+12.49\%$ tolerance.
+>
+> 📖 **Comprehensive Fine-Grained Evaluation**:
+> For dataset-level breakdowns (`journal`, `uspto_markush`, `ip5`), 3-way structural entity diagnostics ($P/R/F_1$ for substituents, position variations, repeat units), and the full curator **Human Edit Distance (HED) Step Distribution Ladder**, see the interactive tutorial:
+> 👉 **[tutorials/04_evaluation_benchmarks.ipynb](tutorials/04_evaluation_benchmarks.ipynb)**
+
+---
+
+## 🚀 Quick Start
+
+### 1. Environment Setup
+
+Recommended Python environment: Python 3.10+ (Anaconda / Miniconda recommended):
 ```bash
-# 激活环境并安装依赖
+# Clone the repository and install dependencies
 pip install -r requirements.txt
 ```
 
-设置环境变量（系统内置多级动态依赖发现机制，支持自动探测 `external/molscribe` 及自定义目录）：
+Set system environment variables (an automatic dependency resolver is built-in to detect `external/molscribe` and standard package locations):
 ```powershell
-# Windows PowerShell (基础推荐 — 大多数场景仅需此项)
+# Windows PowerShell (Recommended for standard usage)
 $env:PYTHONPATH="e:\Desktop\MarkushReco"
 
-# 若 molscribe 存放在自定义路径，可指定环境变量 (优先级高于内置路径)
+# Optional: Specify custom path if MolScribe is outside project root
 $env:MOLSCRIBE_PATH="D:\projects\molscribe"
-# 或指定包含 molscribe 的父目录
-$env:EXTERNAL_PROJECTS_DIR="D:\projects\external"
 ```
 ```bash
 # Linux / macOS
@@ -112,148 +137,130 @@ export PYTHONPATH="/path/to/MarkushReco"
 export MOLSCRIBE_PATH="/path/to/molscribe"
 ```
 
-### 2. 命令行一键推理 (CLI)
-
-#### A. 核心单分子图 / 批处理 OCSR 推理 (`pipeline_run.py`)
-使用根目录的端到端 CLI 工具 [pipeline_run.py](pipeline_run.py)，结果默认存放在标准 YOLO 风格的 `experiments/runs/predict/` 目录下：
-
-```bash
-# 识别单张分子图片 (输出至 experiments/runs/predict/predictions.csv, 生成 6-Panel 可视化)
-python pipeline_run.py -i data/benchmark/ip5/0004919566_39_6.png --save_vis
-
-# 批量处理图片文件夹，单次前向批处理聚合
-python pipeline_run.py -i data/benchmark/ip5/ -o experiments/runs/predict/ip5_out.csv --batch_size 4
-```
-
-#### B. 完整文献/专利整页全流程抽取 (`run_document_pipeline.py`)
-输入整页文献图像，执行版面解析、分子检测、OCR、共指关联与取代基自动装配：
-
-```bash
-# 处理整页文献，生成结构化 JSON 与可视化调试面板
-python run_document_pipeline.py -i data/benchmark/jmc_annotated/sample.png -o experiments/runs/doc_pipeline/ --save_vis
-```
-
-#### C. 启动全栈标注、分流审查与人机复核工作台 (`tools/pipeline_annotator/run.py`)
-提供现代化交互式 Web 审查界面，支持双阶段标注（文档级与分子拓扑级）、局域网协同与实时化学价态合规审查：
-
-```bash
-# 启动标注 Web 服务 (默认监听 8788 端口，自动拉起浏览器)
-python tools/pipeline_annotator/run.py --port 8788
-```
-
-### 3. 标准 Markush 评测 (Evaluation CLI)
-使用 [tools/evaluate.py](tools/evaluate.py) 进行标准马库什图同构匹配精度评测：
-
-```bash
-# 单模型评测
-python tools/evaluate.py --gt data/benchmark/ip5/gt.csv --pred experiments/runs/predict/predictions.csv
-
-# 多模型横向对比评测 (自动生成对比报表)
-python tools/evaluate.py --gt data/benchmark/ip5/gt.csv \
-    --pred "MolScribe_Markush=experiments/runs/predict/predictions.csv" \
-           "Baseline=experiments/_archive/legacy_experiments_202608/run/ip5_output.csv" \
-    --output_dir experiments/runs/eval/
-```
-
-### 4. Python API 高层解耦调用
-`markushreco.api` 提供了模块化、高内聚、对外稳定的函数接口：
+### 2. Pythonic SDK (`MarkushRecognizer`)
+The unified high-level facade [MarkushRecognizer](markushreco/recognizer.py) provides safe context management, automatic GPU cleanup, and rich domain entities:
 
 ```python
-import cv2
-from markushreco.api import (
-    recognize_molecule_batch,
-    detect_molecules,
-    molgraph_to_cxsmiles,
-)
+from markushreco import MarkushRecognizer
 
-# 1. 读取分子图像 (BGR 格式)
-img = cv2.imread("data/benchmark/ip5/0004919566_39_6.png")
-
-# 2. 批量识别分子拓扑图 (返回强类型 MolGraph 对象)
-graphs = recognize_molecule_batch([img])
-mol_graph = graphs[0]
-
-# 3. 转换为 ChemAxon CXSMILES 拓展格式
-cxsmiles = molgraph_to_cxsmiles(mol_graph)
-print("识别结果 CXSMILES:", cxsmiles)
+with MarkushRecognizer() as recognizer:
+    # Single or batch chemical recognition
+    mol = recognizer.recognize("data/benchmark/ip5/0004919566_39_6.png")
+    print(f"CXSMILES: {mol.cxsmiles}")
+    print(f"Is Markush: {mol.is_markush()}, Atoms: {len(mol.atoms)}, Bonds: {len(mol.bonds)}")
+    
+    # 2D vector depiction and RDKit conversion
+    svg_data = mol.draw_svg(size=(400, 300))
+    rdkit_mol = mol.to_rdkit(sanitize=False)
 ```
+
+### 3. Global CLI Entrypoints
+MarkushReco provides 4 standalone global CLI commands (as well as the unified `markush <cmd>` router):
+
+| Command | Target Script | Description |
+|---|---|---|
+| `markush-reco` | [pipeline_run.py](pipeline_run.py) | Single & batch molecule OCSR inference (`--save_vis`, `--batch_size`) |
+| `markush-doc` | [run_document_pipeline.py](run_document_pipeline.py) | Full-page literature & patent extraction pipeline (`-i doc.png -o out/`) |
+| `markush-ui` | [tools/pipeline_annotator/run.py](tools/pipeline_annotator/run.py) | Interactive web review workbench (`--port 8788`) |
+| `markush-eval` | [tools/evaluate.py](tools/evaluate.py) | Glyph Strict & MG2 standard benchmark evaluation (`--gt`, `--pred`) |
+
+```bash
+# Examples of global CLI usage
+markush-reco -i data/benchmark/ip5/0004919566_39_6.png --save_vis
+markush-doc  -i data/benchmark/jmc_annotated/sample.png -o experiments/runs/doc_pipeline/ --save_vis
+markush-ui   --port 8788
+markush-eval --gt data/benchmark/ip5/gt.csv --pred experiments/runs/predict/predictions.csv
+```
+
+### 4. Domain Models & Quality Guards
+- **`PatentDocument`**: Rich domain aggregate root produced by `recognizer.extract_document(image)`. Provides Pandas conversion (`doc.to_dataframe()`), industrial chemical file export (`doc.export_sdf("compounds.sdf")`), and research audit reporting (`doc.to_markdown()`).
+- **`ChemicalInvariantGuard`**: Real-time validation guarding against AI chemical hallucinations (pentavalent carbon, unkekulizable aromaticity, isolated noise artifacts). Enables automatic heuristic repair via `mol.repair_invariants()` or `MarkushRecognizer(auto_repair=True)`.
+
+### 5. 🎓 Interactive Jupyter Tutorials
+Explore step-by-step interactive walkthroughs in [tutorials/](tutorials/):
+- **[01_quickstart_recognition.ipynb](tutorials/01_quickstart_recognition.ipynb)**: Single/batch molecular OCSR, `MarkushMolecule` exploration, 2D vector visualization, and context lifecycle.
+- **[02_patent_document_pipeline.ipynb](tutorials/02_patent_document_pipeline.ipynb)**: 6-stage patent extraction pipeline, `PatentDocument` domain aggregate, Pandas analysis, and SDF export.
+- **[03_chemical_invariant_guards.ipynb](tutorials/03_chemical_invariant_guards.ipynb)**: Chemical invariant guard architecture, pentavalent carbon detection, and heuristic auto-repair.
+- **[04_evaluation_benchmarks.ipynb](tutorials/04_evaluation_benchmarks.ipynb)**: Glyph Strict vs MG2 protocols, multi-metric breakdown (MCS Tanimoto, HED), and parallel benchmarking.
 
 ---
 
-## 📂 项目结构概览
+## 📂 Repository Structure
+
+The codebase strictly adheres to modular architecture with a hard limit of $\le 500$ lines per file:
 
 ```text
 MarkushReco/
-├── AGENT.md                     # Agent 工作守则与协作开发规范
-├── AGENTS.md                    # Agent 规范兼容镜像
-├── README.md                    # 本文档
-├── requirements.txt             # 生产环境依赖规格
-├── pipeline_run.py              # 单图/批次纯分子图端到端 OCSR 推理 CLI
-├── run_document_pipeline.py     # 完整整页文献/专利端到端全信息抽取 CLI
-├── configs/                     # 系统集中配置中心 (pipeline.yaml, models.yaml, base.yaml)
-├── docs/                        # 各模块技术文档与设计规格
-│   ├── FULL_PIPELINE_ARCHITECTURE.md # 6阶段全流程文献马库什抽取架构文档
-│   ├── architecture.md          #   系统核心架构与数据流技术文档
-│   ├── models.md                #   模型配置、检查点与加载指南
-│   ├── substituent_parsing.md   #   取代基文本解析与多位置解析算法
-│   └── evaluation.md            #   马库什图同构与标准评测体系
-├── markushreco/                 # 核心算法业务包
-│   ├── api/                     # 统一高层解耦 API 门面 (对外部工程/下游系统开放)
-│   ├── chemistry/               # 化学信息学核心领域层 (取代基、立体化学、OPSIN 桥接、价键守卫)
-│   ├── config/                  # 集中配置中心 (强类型 Pydantic V2)
-│   ├── core/                    # 底层支撑基础层 (geometry, contracts, system_limits, utils)
-│   ├── eval/                    # 解耦的标准 Glyph 马库什评测引擎
-│   ├── markush/                 # 马库什语义解析 (变位异构、重复单元、片段过滤)
-│   ├── models/                  # 模型封装 (MolScribe-Markush, BracketText-OBB, TextRec)
-│   ├── pipeline/                # 推理调度流水线
-│   │   ├── markush_pipeline.py  #     核心单图 OCSR 调度门面与批处理切片
-│   │   ├── batch_ocr.py         #     批处理 OCR 聚合器
-│   │   ├── document/            #     完整 6 阶段文献流水线实现
-│   │   ├── pdf/                 #     PDF 渲染与切片管线
-│   │   └── postprocessor.py     #     拓扑后处理与环位变位异构解析
-│   ├── resources/               # 静态词典与化学资源文件 (abbreviations.csv, superatoms)
-│   ├── substituent_extraction/  # 规则与模式化取代基抽取引擎 (带置信度打分)
-│   ├── substituent_text/        # 取代基文本公式解析与解析树
-│   ├── utils/                   # 工具库 (dependency_resolver, pred_cache, converters)
-│   └── vision/                  # 计算机视觉与深度学习模型层 (DocParsing, MolExtraction, table_detector)
-├── tools/                       # 独立工具套件与交互工作台
-│   ├── pipeline_annotator/      # 全栈可视化标注、分流 (Triage) 与人机复核工作台
-│   └── evaluate.py              # 标准马库什评测 CLI 入口
-├── external/                    # 项目内置外部依赖包 (external/molscribe, external/opsin)
-├── research/                    # 学术论文稿件与文献调研材料 (manuscript, literature)
-├── scripts/                     # 批处理脚本与离线分析工具
-├── tests/                       # 自动化回归测试套件 (130 项测试, ~30 秒安全网)
-├── work/                        # [临时工作区] 所有临时脚本与试探文件存放处 (git ignored)
-├── data/                        # 数据中心 (benchmark, datasets, samples)
-├── experiments/                 # 实验与结果产物 (ckpts, pred_cache, runs)
-└── _archive/                    # 历史模型与工程备份归档 (legacy_models, backups)
+├── AGENTS.md                    # Agent engineering laws and architecture contracts
+├── README.md                    # Primary technical documentation (English)
+├── README_zh.md                 # Mirrored technical documentation (Chinese)
+├── requirements.txt             # Production dependency specifications
+├── pipeline_run.py              # End-to-end single/batch OCSR inference CLI
+├── run_document_pipeline.py     # Full-page literature/patent extraction CLI
+├── configs/                     # Centralized configuration (pipeline.yaml, models.yaml, base.yaml)
+├── docs/                        # In-depth architectural & evaluation documentation
+│   ├── FULL_PIPELINE_ARCHITECTURE.md # 6-stage literature extraction architecture
+│   ├── architecture.md          #   Single-image OCSR data flow documentation
+│   ├── models.md                #   Model checkpoints, specifications, and loading guides
+│   ├── substituent_parsing.md   #   Substituent text formula algorithms
+│   └── evaluation.md            #   Standard Markush graph isomorphism metrics
+├── markushreco/                 # Core algorithmic package (English, <= 500 lines per file)
+│   ├── api/                     # Public decoupled API facade
+│   ├── chemistry/               # Cheminformatics core (substituents, stereochemistry, OPSIN bridge)
+│   ├── config/                  # Configuration management (Pydantic V2 schemas)
+│   ├── core/                    # Foundations (geometry, contracts, limits, visualizers)
+│   ├── eval/                    # Decoupled standard Glyph Markush evaluation suite
+│   ├── markush/                 # Markush topological semantics (variations, repeat units)
+│   ├── models/                  # Deep learning wrappers (MolScribe-Markush, BracketText-OBB)
+│   ├── pipeline/                # Pipeline orchestrators and batch OCR schedulers
+│   ├── resources/               # Static dictionaries and abbreviations
+│   ├── substituent_extraction/  # Rule-based and pattern substituent extraction
+│   ├── substituent_text/        # Substituent text syntax parsing
+│   ├── utils/                   # System utilities and converters
+│   └── vision/                  # Vision models and document preprocessors
+├── tools/                       # Standalone tools and interactive workbench
+│   ├── pipeline_annotator/      # Full-stack Canvas + FastAPI review workbench
+│   └── evaluate.py              # Glyph evaluation CLI entry point
+├── external/                    # Bundled external packages (external/molscribe, external/opsin)
+├── research/                    # Manuscripts and literature survey materials
+├── scripts/                     # Data processing and batch benchmark scripts
+├── tests/                       # Automated regression test suite (228+ golden tests)
+├── tutorials/                   # Interactive Jupyter tutorial notebooks (4 comprehensive guides)
+├── work/                        # Temporary scratch workspace (git ignored)
+├── data/                        # Datasets (benchmark, datasets, samples)
+├── experiments/                 # Checkpoints, prediction caches, and run outputs
+└── _archive/                    # Archived legacy models and code
 ```
 
 ---
 
-## 🧪 自动化测试与持续验证
+## 🧪 Testing & Continuous Verification
 
-本系统拥有严密的黄金回归测试与领域契约安全网，任何代码更新必须保证测试全部通过：
+MarkushReco maintains a comprehensive regression and contract test suite. All tests must pass before deployment:
 
-```bash
-# 运行核心回归测试套件 (覆盖 API、立体化学、取代基展开、文献流水线等)
-python -m pytest tests/ -v
+```powershell
+# 1. Run core automated test suite (228+ tests, ~35s execution time)
+$env:PYTHONPATH="e:\Desktop\MarkushReco"; pytest tests/ -v
+
+# 2. Run tutorial notebook syntax & structural contract test
+$env:PYTHONPATH="e:\Desktop\MarkushReco"; pytest tests/test_tutorials.py -v
+
+# 3. Run workbench backend contract tests (14 tests)
+$env:PYTHONPATH="e:\Desktop\MarkushReco"; pytest tools/pipeline_annotator/tests/test_backend_contract.py -v
+
+# 4. Verify architectural line-limit constraints (hard limit <= 500 lines per file)
+$env:PYTHONPATH="e:\Desktop\MarkushReco"; pytest tools/pipeline_annotator/tests/test_file_line_limits.py -v
 ```
-基准状态：**130 项测试全部通过** (约 30 秒)。
-
-```bash
-# 运行标注工作台契约测试
-python -m pytest tools/pipeline_annotator/tests/test_backend_contract.py -v
-```
-基准状态：**14 项契约测试全部通过**。
 
 ---
 
-## ⚙️ 环境变量参考
+## ⚙️ Environment Variables Reference
 
-| 环境变量 | 用途 | 示例 |
+| Variable | Description | Example |
 |---|---|---|
-| `PYTHONPATH` | 项目根目录 (确保 `markushreco` 包可导入) | `e:\Desktop\MarkushReco` |
-| `MOLSCRIBE_PATH` | MolScribe 源码目录路径 (优先级 2) | `D:\projects\molscribe` |
-| `EXTERNAL_PROJECTS_DIR` | 外部依赖父目录路径 (优先级 2 备用) | `D:\projects\external` |
-| `ANNOTATOR_PASSWORD` | 标注工作台局域网访问授权密码 | `markush2026` |
+| `PYTHONPATH` | Project root path (ensures `markushreco` is resolvable) | `e:\Desktop\MarkushReco` |
+| `MOLSCRIBE_PATH` | Path to MolScribe repository directory | `D:\projects\molscribe` |
+| `EXTERNAL_PROJECTS_DIR` | Directory containing external dependencies | `D:\projects\external` |
+| `ANNOTATOR_PASSWORD` | Access password for pipeline annotator web service | `markush2026` |
+| `MARKUSHRECO_ONNX_DEVICE` | Force ONNX runtime device (`cuda` or `cpu`) | `cuda` |
+| `MINERU_TABLE_DEVICE` | MinerU table extraction device (`cuda` or `cpu`) | `cuda` |

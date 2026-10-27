@@ -32,17 +32,117 @@ def build_formula_regex(abbreviation_keys: Optional[List[str]] = None) -> re.Pat
     patterns = []
     if abbr_pattern:
         patterns.append(abbr_pattern)
-    patterns.extend([
-        r'R[0-9]*',
-        r'[A-Z][a-z]+',
-        r'[A-Z]',
-        r'[0-9]+',
-        r'[\(\)]',
-    ])
+    patterns.extend([r'R[0-9]*', r'[A-Z][a-z]+', r'[A-Z]', r'[0-9]+', r'[\(\)]'])
     return re.compile('(' + '|'.join(patterns) + ')')
 
 
-DEFAULT_FORMULA_REGEX = build_formula_regex()
+_DEFAULT_FORMULA_REGEX: Optional[re.Pattern] = None
+
+
+def _get_default_formula_regex() -> re.Pattern:
+    global _DEFAULT_FORMULA_REGEX
+    if _DEFAULT_FORMULA_REGEX is None:
+        _DEFAULT_FORMULA_REGEX = build_formula_regex()
+    return _DEFAULT_FORMULA_REGEX
+
+
+def __getattr__(name: str):
+    if name == "DEFAULT_FORMULA_REGEX":
+        return _get_default_formula_regex()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# Subscript character translation table
+_SUBSCRIPT_TRANS = str.maketrans(SUBSCRIPTS)
+
+# Fast greedy prefix-hash tokenizer structures for formula parsing
+_ABBR_SET: set[str] = set(ABBREVIATIONS.keys())
+_MAX_ABBR_LEN: int = max(len(k) for k in _ABBR_SET) if _ABBR_SET else 0
+
+_ABBR_LENGTHS_BY_CHAR: Dict[str, Tuple[int, ...]] = {}
+for _k in _ABBR_SET:
+    _ABBR_LENGTHS_BY_CHAR.setdefault(_k[0], set()).add(len(_k))
+_ABBR_LENGTHS_BY_CHAR = {
+    _c: tuple(sorted(_lens, reverse=True))
+    for _c, _lens in _ABBR_LENGTHS_BY_CHAR.items()
+}
+
+
+def tokenize_formula(formula: str) -> List[str]:
+    """Tokenize condensed chemical formula using greedy prefix-hash matching.
+
+    Performs O(1) prefix lookup against known chemical abbreviations, R-group symbols,
+    standard element symbols, numbers, and structural parentheses.
+    """
+    if not formula:
+        return []
+
+    if not formula.isascii():
+        formula = formula.translate(_SUBSCRIPT_TRANS)
+
+    tokens: List[str] = []
+    n = len(formula)
+    i = 0
+    while i < n:
+        ch = formula[i]
+
+        # 1. Greedy longest match in chemical abbreviations
+        matched = False
+        lens = _ABBR_LENGTHS_BY_CHAR.get(ch)
+        if lens is not None:
+            remaining = n - i
+            for l in lens:
+                if l <= remaining:
+                    candidate = formula[i : i + l]
+                    if candidate in _ABBR_SET:
+                        tokens.append(candidate)
+                        i += l
+                        matched = True
+                        break
+        if matched:
+            continue
+
+        # 2. R variable token (R[0-9]*)
+        if ch == 'R':
+            j = i + 1
+            while j < n and formula[j].isdigit():
+                j += 1
+            tokens.append(formula[i:j])
+            i = j
+            continue
+
+        # 3. Element tokens ([A-Z][a-z]+ or [A-Z])
+        if 'A' <= ch <= 'Z':
+            if i + 1 < n and formula[i + 1].islower():
+                j = i + 2
+                while j < n and formula[j].islower():
+                    j += 1
+                tokens.append(formula[i:j])
+                i = j
+            else:
+                tokens.append(ch)
+                i += 1
+            continue
+
+        # 4. Digits token ([0-9]+)
+        if ch.isdigit():
+            j = i + 1
+            while j < n and formula[j].isdigit():
+                j += 1
+            tokens.append(formula[i:j])
+            i = j
+            continue
+
+        # 5. Parentheses
+        if ch in '()':
+            tokens.append(ch)
+            i += 1
+            continue
+
+        # 6. Skip non-alphanumeric or unhandled characters
+        i += 1
+
+    return tokens
 
 
 def _parse_formula(formula: str, regex: Optional[re.Pattern] = None) -> List[Tuple[Union[str, list], int]]:
@@ -58,18 +158,18 @@ def _parse_formula(formula: str, regex: Optional[re.Pattern] = None) -> List[Tup
     if not formula:
         return []
 
-    # 1. 规范化下标字符 (如 ₂ -> 2, ₃ -> 3)
-    clean_formula = formula
-    for sub_ch, norm_ch in SUBSCRIPTS.items():
-        if sub_ch in clean_formula:
-            clean_formula = clean_formula.replace(sub_ch, norm_ch)
+    # 1. Normalize unicode subscript digits (e.g., ₂ -> 2, ₃ -> 3)
+    clean_formula = formula.translate(_SUBSCRIPT_TRANS) if not formula.isascii() else formula
 
-    reg = regex or DEFAULT_FORMULA_REGEX
-    tokens = reg.findall(clean_formula)
+    if regex is not None:
+        tokens = regex.findall(clean_formula)
+    else:
+        tokens = tokenize_formula(clean_formula)
+
     if not tokens:
         return []
 
-    # 2. 栈式匹配多层括号结构
+    # 2. Stack-based matching for nested parenthesized groups
     stack: List[List[Tuple[Union[str, list], int]]] = [[]]
     i = 0
     n = len(tokens)
@@ -96,7 +196,7 @@ def _parse_formula(formula: str, regex: Optional[re.Pattern] = None) -> List[Tup
             stack[-1].append((elt, num))
             i += 1
 
-    # 3. 处理括号未正确闭合的异常情况
+    # 3. Handle unclosed parenthesis edge cases gracefully
     while len(stack) > 1:
         unclosed = stack.pop()
         stack[-1].extend(unclosed)

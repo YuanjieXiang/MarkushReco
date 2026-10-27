@@ -127,10 +127,10 @@ def re_recognize_roi(task_id: str, req: ReRecognizeRoiRequest) -> Dict[str, Any]
             "bbox": [x1, y1, x2, y2],
             "atoms": atoms_list,
             "bonds": bonds_list,
-            "brackets": brackets_list,
-            "position_variations": pv_list,
-            "smiles": smiles,
-            "cxsmiles": cxsmiles,
+            "brackets": brackets_list if len(atoms_list) > 0 else [],
+            "position_variations": pv_list if len(atoms_list) > 0 else [],
+            "smiles": smiles if len(atoms_list) > 0 else "",
+            "cxsmiles": cxsmiles if len(atoms_list) > 0 else "",
             "score": 1.0,
             "status": "success" if atoms_list else "failed_no_atoms",
             "has_scaffold": len(atoms_list) > 0,
@@ -140,7 +140,7 @@ def re_recognize_roi(task_id: str, req: ReRecognizeRoiRequest) -> Dict[str, Any]
         mol_dict["role"] = role
         mol_dict["is_scaffold"] = (role == "scaffold")
 
-    # 更新任务在 storage 中的 mol 阶段数据
+    # Update task mol stage data in storage
     mol_data = storage.load_stage_data(task_id, StageName.MOL.value, prefer_confirmed=False) or {}
     molecules = list(mol_data.get("molecules", []))
 
@@ -164,7 +164,7 @@ def re_recognize_roi(task_id: str, req: ReRecognizeRoiRequest) -> Dict[str, Any]
     mol_data["has_scaffold"] = any(bool(m.get("atoms")) for m in molecules)
     storage.save_stage_data(task_id, StageName.MOL.value, mol_data, is_confirmed=False)
 
-    # 广播更新事件并使下游失效
+    # Broadcast update event and invalidate downstream
     if engine:
         session = storage.get_session(task["session_id"])
         active_stages = session.active_stages if session else []

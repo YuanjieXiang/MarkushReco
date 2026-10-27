@@ -5,25 +5,26 @@
 pipeline:
   device: "cuda"
   batch_size: 4
-  use_fp16: false                      # 混合精度推理开关 (FP16/AMP)，开启可加速模型前向并降低显存
+  use_fp16: false                      # Mixed precision inference switch (FP16/AMP)
 
-  # 识别模型与 OCR 协同策略
-  ocr_repair_mode: "competitive"       # competitive: 竞争性补全 (推荐), 只补全缺失括号/下标与后缀，不覆写原图
+  # Recognition and OCR synergy strategy
+  ocr_repair_mode: "competitive"       # competitive: competitive completion (recommended), fills missing brackets/subscripts
 
 
-  # 归一化与去重 (V3 自回归解码特性修正)
-  dedup_coincident_atoms: true         # 坐标重叠重复原子去重
-  dedup_thr_px: 2.0                    # 重叠判断阈值 (像素)
-  normalize_explicit_hydrogen: false   # 是否将 [NH], [OH] 等显式氢规范化交由 RDKit 隐式处理 (false 保留原生显式氢)
+  # Normalization and deduplication (V3 autoregressive decoding corrections)
+  dedup_coincident_atoms: true         # Deduplicate coincident overlapping atoms
+  dedup_thr_px: 2.0                    # Coincident threshold (pixels)
+  normalize_explicit_hydrogen: true    # Normalize explicit hydrogens e.g. [NH], [OH] to implicit RDKit hydrogens
 
-  # Markush 变量与化学语义
-  expand_superatoms: true              # 是否将缩写标签 (如 COOH, MeO, NO2, Bn) 展开为完整原子图 (遵循基准规范)
-  expand_position_variations: true     # 是否将环位变位异构展开为 [R1α], [R1β]...
-  connect_position_variations: false   # 是否为位置可变基团强行合成骨架共价键 (false: 对齐公开基准孤立碎片标注; true: 严格单连通图规范)
-  prune_placeholders: false            # 环内占位碳原子剪除门禁 (true: 严谨物理/RDKit模式; false: 公开基准对齐模式)
-  filter_noise_fragments: true         # 过滤脱离骨架的游离小碳链噪声
-  b_as_element: false                  # B 符号是否强制解析为化学硼元素 (False 则允许作为 Markush 标签)
+  # Markush variables and chemical semantics
+  expand_superatoms: true              # Expand abbreviation labels (COOH, MeO, NO2, Bn) into full atom graphs
+  expand_position_variations: true     # Expand position variations to [R1a], [R1b]...
+  connect_position_variations: true   # Connect position variations with covalent bonds (true: single connected graph; false: benchmark alignment)
+  prune_placeholders: true            # Prune placeholder carbon atoms on rings (true: physical/RDKit; false: benchmark alignment)
+  include_occupied_ring_atoms: false   # Allow position variation attachment to occupied ring atoms (default false)
+  filter_noise_fragments: true         # Filter disconnected small aliphatic noise fragments
+  b_as_element: false                  # Force boron element interpretation for 'B' (false allows Markush label B)
 
-  # 缓存配置
+  # Cache configuration
   cache_dir: "experiments/pred_cache"
   cache_enabled: true

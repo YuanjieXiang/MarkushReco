@@ -45,6 +45,14 @@ class StorageManager:
         self._session_repo = SessionRepository(self.db, self.cache_root, lambda: self._task_repo, lambda: self)
         self._parsing_docs: Dict[str, Any] = {}
 
+        try:
+            from .cache_lifecycle import cleanup_orphan_sessions
+            active_ids = {s.id for s in self._session_repo.list_sessions()}
+            cleanup_orphan_sessions(self.cache_root, active_ids)
+            self._task_repo.reconcile_unsettled_tasks()
+        except Exception as e:
+            log.debug(f"StorageManager: Startup orphan cleanup skipped: {e}")
+
     def _get_conn(self):
         return self.db.get_conn()
 
@@ -245,3 +253,23 @@ class StorageManager:
         prefer_confirmed: bool = True,
     ) -> Optional[dict]:
         return self._task_repo.load_stage_data(task_id, stage_name, prefer_confirmed=prefer_confirmed)
+
+    def reconcile_unsettled_tasks(self) -> int:
+        return self._task_repo.reconcile_unsettled_tasks()
+
+    def cleanup_task_cache(self, task_id: str) -> dict:
+        """Post-review garbage collection for a confirmed task."""
+        task = self.get_task(task_id)
+        if not task:
+            return {"freed_bytes": 0}
+        from .cache_lifecycle import cleanup_task_intermediate_cache
+        return cleanup_task_intermediate_cache(Path(task["task_dir"]))
+
+    def purge_cache(self) -> dict:
+        """Purge all sessions and reset storage cache."""
+        from .cache_lifecycle import purge_all_cache
+        res = purge_all_cache(self.cache_root)
+        self.db = DatabaseManager(self.db_path)
+        self._task_repo = TaskRepository(self.db, self.cache_root)
+        self._session_repo = SessionRepository(self.db, self.cache_root, lambda: self._task_repo, lambda: self)
+        return res

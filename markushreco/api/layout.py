@@ -41,20 +41,9 @@ class LayoutBox(dict):
             raise AttributeError(name)
 
 
-def _load_image_np(img: Union[np.ndarray, Image.Image, str, Path]) -> np.ndarray:
-    """Normalize input image to uint8 BGR/RGB numpy array."""
-    if isinstance(img, (str, Path)):
-        p = str(Path(img).resolve())
-        mat = cv2.imread(p)
-        if mat is None:
-            raise ValueError(f"Failed to read image from path: {p}")
-        return mat
-    elif isinstance(img, Image.Image):
-        return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-    elif isinstance(img, np.ndarray):
-        return img
-    else:
-        raise TypeError(f"Unsupported image type: {type(img)}")
+from markushreco.core.utils.image_loader import ensure_bgr_image
+
+_load_image_np = ensure_bgr_image
 
 
 @dataclass
@@ -243,7 +232,7 @@ def parse_document_layout_batch(
                     p = Path(orig_img)
                     if p.is_file():
                         pred_input = str(p.resolve())
-                res = doc_parser.predict([pred_input], ocr_mode=ocr_mode)
+                res = doc_parser.predict([pred_input], ocr_mode=ocr_mode, target_size=(w, h))
                 raw_blocks = res[0].get("parsing_res_list", []) if res else []
             except Exception as pred_err:
                 log.warning(f"DocParsing prediction failed: {pred_err}")

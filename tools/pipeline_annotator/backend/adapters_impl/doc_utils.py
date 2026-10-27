@@ -220,7 +220,7 @@ def classify_single_text_region(
                 cid = parts[0] if parts else "Deriv_01"
                 entries = [type("E", (), {"compound_id": cid, "normalized_r_groups": lambda self=r_map: self, "notes": ""})()]
                 r_keys = list(r_map.keys())
-        if entries and (_R_DEF_INLINE_RE.search(s) or len(entries) >= 1):
+        if entries:
             seen_k = set(r_keys)
             m_entries = []
             for ent in entries:
@@ -229,24 +229,32 @@ def classify_single_text_region(
                     if k not in seen_k:
                         seen_k.add(k)
                         r_keys.append(k)
-                m_entries.append({"compound_id": str(getattr(ent, "compound_id", "")), "r_groups": nrg, "notes": getattr(ent, "notes", "") or ""})
-            out.update({"text_type": "substituent_text", "is_label": True, "markush_entries": m_entries, "markush_r_groups": r_keys})
-            if scaffolds and len(bbox) == 4:
-                tcx, tcy = (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
-                best_s = min(scaffolds, key=lambda m: ((m["bbox"][0] + m["bbox"][2]) / 2.0 - tcx) ** 2 + ((m["bbox"][1] + m["bbox"][3]) / 2.0 - tcy) ** 2)
-                mid = best_s.get("mol_id") or best_s.get("label") or best_s.get("id")
-                if mid:
-                    out["linked_mol_id"], out["linked_mol_ids"] = str(mid), [str(mid)]
-            return out
+                m_entries.append({
+                    "compound_id": str(getattr(ent, "compound_id", "") or ""),
+                    "r_groups": nrg,
+                    "properties": dict(getattr(ent, "properties", {}) or {}),
+                    "notes": getattr(ent, "notes", "") or "",
+                })
+            has_r_var = bool(r_keys or any(e["r_groups"] for e in m_entries) or _R_DEF_INLINE_RE.search(s))
+            if has_r_var:
+                out.update({"text_type": "substituent_text", "is_label": True, "markush_entries": m_entries, "markush_r_groups": r_keys})
+                if scaffolds and len(bbox) == 4:
+                    tcx, tcy = (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
+                    best_s = min(scaffolds, key=lambda m: ((m["bbox"][0] + m["bbox"][2]) / 2.0 - tcx) ** 2 + ((m["bbox"][1] + m["bbox"][3]) / 2.0 - tcy) ** 2)
+                    mid = best_s.get("mol_id") or best_s.get("label") or best_s.get("id")
+                    if mid:
+                        out["linked_mol_id"], out["linked_mol_ids"] = str(mid), [str(mid)]
+                return out
+            else:
+                out["markush_entries"] = m_entries
+                out["markush_r_groups"] = []
     except Exception as e_sub:
         log.debug(f"classify_single_text_region substituent check warning: {e_sub}")
 
-    if any(kw in s.lower() for kw in ("ic50", "ec50", "ki =", "kd =", "yield", "mmol", "equiv", "reflux")):
-        out["text_type"] = "supplementary_text"
-        return out
-
     cand_mols = [m for m in valid_mols if m.get("role") != "substituent"] or valid_mols
-    is_ident = bool(_SHORT_LABEL_RE.match(s))
+    first_line = s.splitlines()[0].strip() if s else ""
+    has_valid_cid = any(bool(e.get("compound_id") and e["compound_id"] not in ("cpd_1", "")) for e in out.get("markush_entries", []))
+    is_ident = bool(has_valid_cid or _SHORT_LABEL_RE.match(s) or _SHORT_LABEL_RE.match(first_line))
     if not is_ident and len(bbox) == 4:
         try:
             from markushreco.pipeline.document.text_classifier import TextEntityClassifier
@@ -262,6 +270,17 @@ def classify_single_text_region(
             mid = best_m.get("mol_id") or best_m.get("label") or best_m.get("id")
             if mid:
                 out["linked_mol_id"], out["linked_mol_ids"] = str(mid), [str(mid)]
+        return out
+
+    if any(kw in s.lower() for kw in ("ic50", "ec50", "ki =", "kd =", "yield", "mmol", "equiv", "reflux", "t1/2", "t_/2", "inactive")):
+        out["text_type"] = "supplementary_text"
+        if cand_mols and len(bbox) == 4:
+            tcx, tcy = (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
+            best_m = min(cand_mols, key=lambda m: ((m["bbox"][0] + m["bbox"][2]) / 2.0 - tcx) ** 2 + ((m["bbox"][1] + m["bbox"][3]) / 2.0 - tcy) ** 2)
+            mid = best_m.get("mol_id") or best_m.get("label") or best_m.get("id")
+            if mid:
+                out["linked_mol_id"], out["linked_mol_ids"] = str(mid), [str(mid)]
+        return out
     return out
 
 
@@ -299,14 +318,16 @@ def bind_relations(regions: List[Dict[str, Any]], mols: List[Dict[str, Any]], w:
             for orig_idx, c_info in zip(raw_indices, classified):
                 is_ident = bool(c_info.get("is_identifier", False))
                 reg = regions[orig_idx]
-                reg["is_label"] = is_ident
                 if not reg.get("text_type"):
                     cls_info = classify_single_text_region(reg.get("text", ""), reg.get("bbox", []), (h, w), mols=target_mols)
+                    if cls_info.get("is_label"):
+                        is_ident = True
                     if cls_info["text_type"] == "substituent_text":
                         reg.update({k: cls_info[k] for k in ("text_type", "is_label", "markush_entries", "markush_r_groups", "linked_mol_id", "linked_mol_ids") if cls_info.get(k)})
-                        is_ident = True
-                    elif is_ident:
-                        reg["text_type"] = "label_text"
+                    else:
+                        reg.update({k: cls_info[k] for k in ("markush_entries", "markush_r_groups") if cls_info.get(k)})
+                        reg["text_type"] = "label_text" if is_ident else (cls_info.get("text_type") or "other_text")
+                reg["is_label"] = is_ident
                 if is_inside_mol_bboxes(reg.get("bbox", []), mol_boxes, min_overlap=0.35):
                     if is_ident:
                         txt_indices.append(orig_idx)
@@ -349,9 +370,8 @@ def bind_relations(regions: List[Dict[str, Any]], mols: List[Dict[str, Any]], w:
                 target_mol = target_mols[m_idx]
                 mid = target_mol.get("mol_id") or target_mol.get("label") or str(target_mol.get("id", f"MOL_{m_idx:02d}"))
                 reg_t = regions[txt_indices[lbl_idx]]
-                if not reg_t.get("linked_mol_id"):
-                    reg_t["linked_mol_id"] = mid
-                    reg_t["linked_mol_ids"] = [mid] if mid else []
+                reg_t["linked_mol_id"] = mid
+                reg_t["linked_mol_ids"] = [mid] if mid else []
     except Exception as e_rel:
         log.warning(f"resolve_scaffold_relations warning: {e_rel}")
 

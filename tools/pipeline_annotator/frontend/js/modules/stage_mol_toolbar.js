@@ -1,6 +1,6 @@
 /**
  * Stage 2 Molecule Toolbar & Palette Handlers
- * 包含元素与超原子面板生成、键型切换、工具选择与化学编辑应用
+ * Element and superatom panel, bond type toggling, tool selection, and chemical editing actions.
  */
 (function (window) {
   'use strict';

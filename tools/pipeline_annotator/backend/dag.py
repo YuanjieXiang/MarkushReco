@@ -4,6 +4,7 @@ from typing import Any, Dict, List
 from tools.pipeline_annotator.backend.orchestrator import (
     SPECULATIVE_WINDOW_SIZE,
     TaskOrchestrator,
+    _READY_STATUSES,
 )
 from tools.pipeline_annotator.backend.scheduler import PRIORITY_FOCUS
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
@@ -18,7 +19,12 @@ DAG_DOWNSTREAM_ALL: Dict[str, List[str]] = {
         StageName.DOC_OCR.value,
         StageName.COMPOUND.value,
     ],
-    StageName.MOL.value: [StageName.COMPOUND.value],
+    StageName.MOL.value: [
+        StageName.DOC.value,
+        StageName.DOC_LAYOUT.value,
+        StageName.DOC_OCR.value,
+        StageName.COMPOUND.value,
+    ],
     StageName.DOC.value: [StageName.COMPOUND.value],
     StageName.DOC_LAYOUT.value: [StageName.DOC_OCR.value, StageName.COMPOUND.value],
     StageName.DOC_OCR.value: [StageName.COMPOUND.value],
@@ -31,7 +37,11 @@ DAG_DIRECT_DOWNSTREAM: Dict[str, List[str]] = {
         StageName.DOC.value,
         StageName.DOC_LAYOUT.value,
     ],
-    StageName.MOL.value: [StageName.COMPOUND.value],
+    StageName.MOL.value: [
+        StageName.DOC.value,
+        StageName.DOC_LAYOUT.value,
+        StageName.COMPOUND.value,
+    ],
     StageName.DOC.value: [StageName.COMPOUND.value],
     StageName.DOC_LAYOUT.value: [StageName.DOC_OCR.value],
     StageName.DOC_OCR.value: [StageName.COMPOUND.value],
@@ -40,7 +50,7 @@ DAG_DIRECT_DOWNSTREAM: Dict[str, List[str]] = {
 
 
 class DAGResolver:
-    """负责菱形 DAG (separator -> [mol || doc] -> compound) 依赖解锁、关系合流与受控窗口推进"""
+    """Diamond DAG dependency resolution (separator -> [mol || doc] -> compound), relation merging, and sliding window progression"""
 
     @staticmethod
     def unlock_downstream_stages(engine: Any, task_id: str, completed_stage: str, active_stages: List[str]):
@@ -56,6 +66,10 @@ class DAGResolver:
             boxes = sep_data.get("boxes", []) if sep_data else []
             if not boxes:
                 engine.storage.set_task_archived(task_id, True)
+                for s in (StageName.MOL.value, StageName.COMPOUND.value, StageName.DOC.value, StageName.DOC_LAYOUT.value, StageName.DOC_OCR.value):
+                    if s in active_stages:
+                        engine.storage.update_stage_status(task_id, s, StageStatus.SKIPPED)
+                DAGResolver.check_task_completed(engine, task_id, active_stages)
                 return
             TaskOrchestrator.unlock_after_separator(
                 engine, task_id, active_stages, priority=PRIORITY_FOCUS, force=True
@@ -70,6 +84,14 @@ class DAGResolver:
 
         elif completed_stage in (StageName.MOL.value, StageName.DOC.value, StageName.DOC_OCR.value):
             if completed_stage == StageName.MOL.value:
+                doc_target = (
+                    StageName.DOC_LAYOUT.value if StageName.DOC_LAYOUT.value in active_stages
+                    else (StageName.DOC.value if StageName.DOC.value in active_stages else None)
+                )
+                if doc_target:
+                    rec_doc = engine.storage.get_stage_record(task_id, doc_target)
+                    if not rec_doc or rec_doc.get("status") not in _READY_STATUSES:
+                        engine.schedule_stage(task_id, doc_target, priority=PRIORITY_FOCUS, force=True)
                 TaskOrchestrator.sync_mol_doc_relations(engine, task_id, active_stages)
             if StageName.COMPOUND.value in active_stages:
                 if TaskOrchestrator.is_compound_ready(engine, task_id, active_stages, require_confirmed=not auto_advance):
@@ -124,13 +146,15 @@ class DAGResolver:
             if not boxes:
                 if getattr(engine, "auto_archive_empty", True):
                     engine.storage.set_task_archived(task_id, True)
+                    for s in (StageName.MOL.value, StageName.COMPOUND.value, StageName.DOC.value, StageName.DOC_LAYOUT.value, StageName.DOC_OCR.value):
+                        if s in active_stages:
+                            engine.storage.update_stage_status(task_id, s, StageStatus.SKIPPED)
+                    DAGResolver.check_background_task_completed(engine, task_id, active_stages)
                     engine.broadcast_event(
                         "task_archived", {"task_id": task_id, "session_id": session_id, "is_archived": True}
                     )
                 if session and getattr(session, "auto_advance", True) and session.status != "paused":
                     TaskOrchestrator.refill_speculative_window(engine, session_id)
-                return
-            if not TaskOrchestrator.is_separator_sweep_complete(engine, session_id):
                 return
 
         if not session or not getattr(session, "auto_advance", True) or session.status == "paused":

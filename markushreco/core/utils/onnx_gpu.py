@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
-"""ONNX Runtime GPU 加速引导 (CUDAExecutionProvider).
+"""ONNX Runtime GPU bootstrap (CUDAExecutionProvider).
 
-背景 (为什么需要这个模块)
+Background:
 ------------------------
-1. MinerU 4.0 的 ONNX 运行时不看 ``device`` 参数, 其
-   ``mineru.model.runtime.onnx.ort_providers`` 恒定只返回
-   ``CPUExecutionProvider``, 表格工厂则通过 ``MINERU_TABLE_DEVICE`` 选择设备。
-2. ``onnxruntime-gpu`` 的 CUDA EP 需要 ``dlopen`` 到 ``libcudnn.so.9`` /
-   ``libcublas.so.12`` 等动态库。本环境的这些库来自 PyTorch 的 ``nvidia-*``
-   pip 包 (``site-packages/nvidia/*/lib``), 既不在系统 ld 搜索路径, 也不在
-   ORT wheel 的 RPATH 内, 因此默认情况下 CUDA EP 无法初始化。
+1. MinerU 4.0 ONNX runtime ignores the ``device`` parameter, and its
+   ``mineru.model.runtime.onnx.ort_providers`` constant only returns
+   ``CPUExecutionProvider``. Table factory selects devices via ``MINERU_TABLE_DEVICE``.
+2. ``onnxruntime-gpu`` CUDA EP requires dynamic libraries like ``libcudnn.so.9`` /
+   ``libcublas.so.12``, etc. In pip-installed environments, these libraries reside in
+   PyTorch nvidia packages (``site-packages/nvidia/*/lib``), outside system ld search paths
+   and ORT wheel RPATH, causing CUDA EP initialization failure by default.
 
-本模块做两件事:
-* :func:`preload_cuda_runtime_libraries` — 以 ``RTLD_GLOBAL`` 预加载 nvidia pip
-  库; 之后 ORT 的 ``dlopen("libcudnn.so.9")`` 会命中已加载对象表, 无需配置
-  ``LD_LIBRARY_PATH`` (对绝对路径启动解释器、Jupyter、后台服务同样生效)。
-* :func:`enable_mineru_onnx_cuda` — 在 CUDA 可用时把 MinerU 的
-  ``ort_providers`` 注入为 "CUDA 优先 + CPU 兜底", 并设置
+This module accomplishes two tasks:
+* :func:`preload_cuda_runtime_libraries` -- Preload nvidia pip
+  libraries with ``RTLD_GLOBAL``; subsequent ``dlopen`` hits the loaded object table, without configuring
+  ``LD_LIBRARY_PATH`` (effective for interpreter, Jupyter, and background services).
+* :func:`enable_mineru_onnx_cuda` -- Inject 'CUDA priority + CPU fallback' into MinerU
+  ``ort_providers`` when CUDA is available, and configure
   ``MINERU_TABLE_DEVICE=cuda``。
 
-两个函数都是幂等的, 可安全地在每个 ONNX 引擎的 ``load_model`` 入口调用。
+Both functions are idempotent and can be safely called during model loading.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from typing import List
 
 logger = logging.getLogger(__name__)
 
-# ORT CUDA EP 需要的动态库 (按名字子串过滤, 避免加载 nccl/cupti 等无关大库)
+# Dynamic libraries required by ORT CUDA EP (filtered by substring)
 _CUDA_LIB_HINTS = (
     "libcudart",
     "libnvjitlink",
@@ -46,26 +46,27 @@ _CUDA_LIB_HINTS = (
     "libcudnn",
 )
 
-# CUDA provider 配置 (与原 DocParsing 内联配置保持一致)
+# CUDA provider configuration (consistent with DocParsing inline config)
+# Allow dynamic arena allocation without arbitrary small hard caps that trigger BFCArena OOM.
 _CUDA_PROVIDER = (
     "CUDAExecutionProvider",
     {
         "device_id": 0,
         "cudnn_conv_algo_search": "HEURISTIC",
         "do_copy_in_default_stream": True,
-        "arena_extend_strategy": "kSameAsRequested",
+        "arena_extend_strategy": "kNextPowerOfTwo",
     },
 )
 _CPU_PROVIDER = ("CPUExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"})
 
-# 允许显式回退 CPU (调试/对照/无显卡机器): MARKUSHRECO_ONNX_DEVICE=cpu
+# Allow explicit CPU fallback (debug / comparison / headless): MARKUSHRECO_ONNX_DEVICE=cpu
 _DEVICE_ENV = "MARKUSHRECO_ONNX_DEVICE"
 
 _preload_done = False
 
 
 def _nvidia_lib_dirs() -> List[Path]:
-    """返回所有 pip 版 nvidia 运行库目录 (site-packages/nvidia/*/lib)。"""
+    """Return all pip nvidia runtime library directories (site-packages/nvidia/*/lib)."""
     dirs: List[Path] = []
     seen = set()
     for entry in sys.path:
@@ -80,7 +81,7 @@ def _nvidia_lib_dirs() -> List[Path]:
 
 
 def _loaded_library_names() -> str:
-    """读取当前进程已加载的动态库清单 (Linux 下用于跳过重复加载)。"""
+    """Read list of dynamic libraries currently loaded in the process."""
     try:
         return Path("/proc/self/maps").read_text(errors="ignore")
     except OSError:
@@ -88,10 +89,10 @@ def _loaded_library_names() -> str:
 
 
 def preload_cuda_runtime_libraries() -> int:
-    """以 ``RTLD_GLOBAL`` 预加载 pip 版 nvidia CUDA/cuDNN 动态库。
+    """Preload pip nvidia CUDA/cuDNN dynamic libraries with ``RTLD_GLOBAL``.
 
     Returns:
-        本次新加载的库数量 (0 表示全部已由 PyTorch 等提前加载)。
+        Number of newly loaded libraries (0 indicates already loaded by PyTorch, etc.).
     """
     global _preload_done
     if _preload_done:
@@ -101,7 +102,7 @@ def preload_cuda_runtime_libraries() -> int:
     pending: List[Path] = []
     for lib_dir in _nvidia_lib_dirs():
         for so_path in sorted(lib_dir.glob("*.so*")):
-            # 只加载真实文件, 跳过 .so -> .so.12 之类的开发符号链接
+            # Only load real files, skipping symlinks like .so -> .so.12
             if so_path.is_symlink() or not so_path.is_file():
                 continue
             if not so_path.name.startswith(_CUDA_LIB_HINTS):
@@ -111,7 +112,7 @@ def preload_cuda_runtime_libraries() -> int:
             pending.append(so_path)
 
     loaded = 0
-    # 依赖顺序未知时多轮重试: 某一轮加载失败的库往往在其依赖加载成功后即可加载
+    # Multi-round retry when dependency order is unknown: a failed library often loads after its dependencies succeed
     for _ in range(4):
         if not pending:
             break
@@ -121,11 +122,11 @@ def preload_cuda_runtime_libraries() -> int:
                 ctypes.CDLL(str(so_path), mode=ctypes.RTLD_GLOBAL)
                 loaded += 1
             except OSError as exc:
-                logger.debug("ONNX GPU 引导: 暂无法加载 %s (%s)", so_path.name, exc)
+                logger.debug("ONNX GPU bootstrap: unable to load %s (%s)", so_path.name, exc)
                 remaining.append(so_path)
         if len(remaining) == len(pending):
             logger.warning(
-                "ONNX GPU 引导: %d 个 CUDA 库预加载失败 (例如 %s)。",
+                "ONNX GPU bootstrap: %d CUDA libraries failed to preload (e.g., %s).",
                 len(remaining),
                 remaining[0].name,
             )
@@ -134,45 +135,45 @@ def preload_cuda_runtime_libraries() -> int:
 
     _preload_done = True
     if loaded:
-        logger.info("ONNX GPU 引导: 已预加载 %d 个 CUDA/cuDNN 运行库。", loaded)
+        logger.info("ONNX GPU bootstrap: preloaded %d CUDA/cuDNN runtime libraries.", loaded)
     return loaded
 
 
 def enable_mineru_onnx_cuda() -> bool:
-    """在可用时启用 MinerU ONNX 的 CUDAExecutionProvider (CUDA 优先, CPU 兜底)。
+    """Enable CUDAExecutionProvider for MinerU ONNX when available (CUDA priority, CPU fallback).
 
     Returns:
-        True 表示 CUDA EP 已就绪并完成 provider 注入; False 表示保持 CPU 推理。
+        True indicates CUDA EP ready; False indicates CPU fallback.
     """
     forced = os.environ.get(_DEVICE_ENV, "cuda").strip().lower()
     if forced in {"cpu", "off", "false", "0"}:
         os.environ["MINERU_TABLE_DEVICE"] = "cpu"
-        logger.info("ONNX GPU 引导: 已由 %s=%s 强制使用 CPU。", _DEVICE_ENV, forced)
+        logger.info("ONNX GPU bootstrap: forced CPU inference via %s=%s.", _DEVICE_ENV, forced)
         return False
 
     try:
         import torch
 
         if not torch.cuda.is_available():
-            logger.info("ONNX GPU 引导: PyTorch 未检测到可用 CUDA 设备, 保持 CPU 推理。")
+            logger.info("ONNX GPU bootstrap: No CUDA device detected by PyTorch; using CPU inference.")
             return False
-    except Exception as exc:  # pragma: no cover - 环境缺 torch 时优雅降级
-        logger.warning("ONNX GPU 引导: PyTorch CUDA 不可用 (%s), 保持 CPU 推理。", exc)
+    except Exception as exc:  # pragma: no cover - graceful fallback if torch missing
+        logger.warning("ONNX GPU bootstrap: PyTorch CUDA unavailable (%s); using CPU.", exc)
         return False
 
-    # 必须在 import onnxruntime / 创建会话之前完成预加载
+    # Must complete preloading prior to import onnxruntime / session creation
     preload_cuda_runtime_libraries()
 
     try:
         import onnxruntime as ort
     except Exception as exc:  # pragma: no cover
-        logger.warning("ONNX GPU 引导: onnxruntime 导入失败 (%s), 保持 CPU 推理。", exc)
+        logger.warning("ONNX GPU bootstrap: Failed to import onnxruntime (%s); using CPU.", exc)
         return False
 
     available = ort.get_available_providers()
     if "CUDAExecutionProvider" not in available:
         logger.warning(
-            "ONNX GPU 引导: 当前 onnxruntime 未提供 CUDAExecutionProvider (可用: %s), 保持 CPU 推理。",
+            "ONNX GPU bootstrap: onnxruntime lacks CUDAExecutionProvider (available: %s); using CPU.",
             available,
         )
         return False
@@ -183,11 +184,11 @@ def enable_mineru_onnx_cuda() -> bool:
 
         rto.ort_providers = lambda device=None: [_CUDA_PROVIDER, _CPU_PROVIDER]
     except Exception as exc:
-        logger.warning("ONNX GPU 引导: MinerU provider 注入失败 (%s), 保持 CPU 推理。", exc)
+        logger.warning("ONNX GPU bootstrap: Failed to inject MinerU provider (%s); using CPU.", exc)
         return False
 
     logger.info(
-        "ONNX GPU 引导: CUDAExecutionProvider 已启用 (onnxruntime %s, providers=%s)。",
+        "ONNX GPU bootstrap: CUDAExecutionProvider enabled (onnxruntime %s, providers=%s).",
         ort.__version__,
         available,
     )

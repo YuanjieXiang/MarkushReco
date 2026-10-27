@@ -16,14 +16,14 @@ paths:
   cache_dir: "${CACHE_DIR:experiments/pred_cache}"
 
 external_tools:
-  # OPSIN JAR 路径：优先读取环境变量 OPSIN_JAR_PATH，其次使用项目内置 external/opsin/opsin-cli.jar
+  # OPSIN JAR path: prioritized from OPSIN_JAR_PATH, then repository external/opsin/opsin-cli.jar
   opsin_jar_path: "${OPSIN_JAR_PATH:external/opsin/opsin-cli.jar}"
-  # MolScribe 第三方源码或本地依赖路径
+  # MolScribe source or local dependency path
   molscribe_path: "${MOLSCRIBE_PATH:external/molscribe}"
 
 substituent:
-  # 缩写 -> SMILES 词典相对项目根目录的路径
+  # Abbreviations -> SMILES dictionary relative path
   abbr_dict_file: "${ABBR_DICT_FILE:data/abbreviations.csv}"
-  # IUPAC 解析是否走 OPSIN 官方 Web API；False 时使用本地 py2opsin
+  # Whether IUPAC parsing uses OPSIN Web API (False uses local py2opsin)
   use_opsin_web_api: false
 

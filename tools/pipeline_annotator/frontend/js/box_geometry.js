@@ -1,6 +1,6 @@
 /**
  * Box & Polygon Geometric Calculations and Hit Testing Utilities
- * 支持选区矩形坐标变换、多边形包围盒同步、距离投影与手柄/边线/多边形命中测试
+ * Supports bounding box transforms, polygon sync, projection distance, and hit testing.
  */
 
 const BoxGeometry = {

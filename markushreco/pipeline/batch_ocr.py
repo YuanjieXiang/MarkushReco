@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Markush 批聚合 OCR 调度门面 (Facade for ocr_batching).
+"""Markush Batch Aggregated OCR Scheduler Facade (Facade for ocr_batching).
 
-向后兼容导出 markushreco.core.utils.ocr_batching 中的聚合推理接口。
+Exports aggregated inference interfaces from markushreco.pipeline.ocr_batching for backward compatibility.
 """
 
 from markushreco.pipeline.ocr_batching import (

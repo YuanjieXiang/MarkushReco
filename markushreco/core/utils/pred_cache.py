@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
-"""逐图预测缓存: 把昂贵的 OCSR/OCR 结果落盘, 使同一推理配置可零成本重放。
+"""Per-image prediction cache: persists costly OCSR/OCR results for zero-cost replay.
 
-缓存的是"后处理之前"的最终 mol_pred 及配套结构 (repeat_units / position_variations /
-attachment_points / carbon_dict / smiles_dict), 因此:
-  - 换 expand_superatoms / b_as_element 等**只影响 CXSMILES 渲染**的开关时, 可直接重放,
-    不必再跑模型 (见 scripts/replay_variants.py);
-  - 同一推理配置再跑一次 (如只改了评估口径) 可整表命中, 跳过 GPU。
+Caches final mol_pred prior to postprocessing alongside repeat_units and position_variations,
+enabling instant replay without model inference when switching rendering flags.
+  - When changing switches affecting only CXSMILES rendering, replay directly without models;
+    - Repeat runs on identical configurations hit cache completely.
+  - Repeat runs on identical configurations hit cache completely.
 
-布局: <cache_dir>/<cache_key>/<stem>.pkl
+Layout: <cache_dir>/<cache_key>/<stem>.pkl
 """
 import hashlib
+import logging
+logger = logging.getLogger(__name__)
 import os
 import pickle
 from typing import Any, Dict, Optional
@@ -20,7 +22,7 @@ _CACHE_VERSION = 1
 
 
 def image_hash(img) -> str:
-    """图像内容哈希, 防止换图后误命中旧缓存。"""
+    """Compute image content hash to prevent stale cache hits on modified images."""
     try:
         arr = np.ascontiguousarray(img)
         h = hashlib.sha1()
@@ -84,5 +86,5 @@ def save_record(cache_dir: str, cache_key: str, image_name: str, img_hash: str,
         with open(tmp, "wb") as f:
             pickle.dump(rec, f, protocol=4)
         os.replace(tmp, record_path(cache_dir, cache_key, image_name))
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("Failed to save prediction cache record for %s: %s", image_name, e)

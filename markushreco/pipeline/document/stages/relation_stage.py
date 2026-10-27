@@ -50,6 +50,10 @@ def _compute_spatial_affinity(
     return score, norm_dist
 
 
+_SUBST_REGEX = re.compile(r'(?:\b[RXYZ]\d*\s*=|\\mathsf\{[RXYZ]\}\s*=)', re.IGNORECASE)
+_CMPD_PREFIX_REGEX = re.compile(r'^\s*\(?[0-9IVXivx]+[a-zA-Z]?\)?\s*[:;=]', re.IGNORECASE)
+
+
 class RelationStage(BasePipelineStage):
     """Stage 4: Coreference binding between molecular diagrams and compound labels."""
 
@@ -60,7 +64,18 @@ class RelationStage(BasePipelineStage):
         extractor: Optional[ChemicalRelationExtractor] = None,
         min_match_prob: float = 0.30,
     ) -> None:
-        self.extractor = extractor or ChemicalRelationExtractor(min_match_prob=min_match_prob)
+        self._extractor = extractor
+        self.min_match_prob = min_match_prob
+
+    @property
+    def extractor(self) -> ChemicalRelationExtractor:
+        if self._extractor is None:
+            self._extractor = ChemicalRelationExtractor(min_match_prob=self.min_match_prob)
+        return self._extractor
+
+    @extractor.setter
+    def extractor(self, val: Optional[ChemicalRelationExtractor]) -> None:
+        self._extractor = val
 
     def should_run(self, ctx: DocumentPipelineContext) -> bool:
         has_mols = bool(ctx.mol_results) or bool(ctx.placeholders)
@@ -96,9 +111,6 @@ class RelationStage(BasePipelineStage):
             log.info("[RelationStage] No molecular structures available for relation pairing.")
             return
 
-        subst_regex = re.compile(r'(?:\b[RXYZ]\d*\s*=|\\mathsf\{[RXYZ]\}\s*=)', re.IGNORECASE)
-        cmpd_prefix_regex = re.compile(r'^\s*\(?[0-9IVXivx]+[a-zA-Z]?\)?\s*[:;=]', re.IGNORECASE)
-
         # 2. Filter candidate label and substituent boxes
         candidate_labels: List[Tuple[int, Dict[str, Any], str]] = []
         for tb_idx, tb in enumerate(ctx.text_boxes):
@@ -107,8 +119,8 @@ class RelationStage(BasePipelineStage):
                 continue
 
             is_id = bool(tb.get("is_identifier"))
-            has_subst = bool(subst_regex.search(txt))
-            has_cmpd = bool(cmpd_prefix_regex.search(txt))
+            has_subst = bool(_SUBST_REGEX.search(txt))
+            has_cmpd = bool(_CMPD_PREFIX_REGEX.search(txt))
 
             # Strictly require genuine identifier classification or substituent/compound syntax.
             # Completely drop and ignore atomic symbols, conditions, and context text (e.g. HO, MeO, N, O).

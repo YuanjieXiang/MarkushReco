@@ -13,11 +13,13 @@ log = logging.getLogger(__name__)
 
 
 def molgraph_to_cxsmiles(
-    graph: MolGraph,
+    graph: Any,
     expand_superatoms: bool = False,
     b_as_element: bool = False,
 ) -> str:
-    """将标准 MolGraph 转换为带有 Markush 扩展标签 (|Sg:..., m:...|) 的 CXSMILES"""
+    """Convert standard MolGraph or MarkushMolecule to CXSMILES with Markush extension tags (|Sg:..., m:...|)"""
+    if hasattr(graph, "to_molgraph"):
+        graph = graph.to_molgraph()
     if not graph.atoms:
         return ""
 
@@ -26,9 +28,9 @@ def molgraph_to_cxsmiles(
     pos_variations = [pv.to_dict() for pv in graph.position_variations]
 
     attachment_points = [
-        {"atom_idx": a.id, "label": "_AP"}
+        {"atom_idx": a.id, "label": a.label or "_AP"}
         for a in graph.atoms
-        if a.is_attachment_point
+        if a.is_attachment_point or a.symbol in ("*", "[*]")
     ]
 
     try:

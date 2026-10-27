@@ -473,6 +473,16 @@ const API = {
       method: 'POST',
     });
   },
+
+  getSystemMetrics() {
+    return this.request('/api/system/metrics');
+  },
+
+  cleanMemory(unloadModels = false) {
+    return this.request(`/api/system/clean-memory?unload_models=${Boolean(unloadModels)}`, {
+      method: 'POST',
+    });
+  },
 };
 
 window.API = API;

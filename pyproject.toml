@@ -1,0 +1,86 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "markushreco"
+version = "0.5.0"
+description = "Industrial-grade Deep Learning and Rule Engine Framework for Markush Structure Recognition and Literature Extraction"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [
+    {name = "MarkushReco Research Team"}
+]
+keywords = [
+    "chemistry",
+    "cheminformatics",
+    "markush",
+    "patents",
+    "optical-chemical-structure-recognition",
+    "ocsr",
+    "deep-learning"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "torch>=2.0.0",
+    "torchvision>=0.15.0",
+    "ultralytics>=8.0.0",
+    "opencv-python>=4.8.0",
+    "pillow>=9.5.0",
+    "scikit-image>=0.20.0",
+    "matplotlib>=3.7.0",
+    "shapely>=2.0.0",
+    "rdkit>=2024.3.5",
+    "networkx>=3.0",
+    "JPype1>=1.5.0",
+    "mineru>=4.0.10",
+    "pymupdf>=1.23.0",
+    "timm>=0.4.12",
+    "OpenNMT-py>=2.2.0",
+    "SmilesPE>=0.0.3",
+    "pydantic>=2.0.0",
+    "fastapi>=0.100.0",
+    "uvicorn>=0.20.0",
+    "python-dotenv>=1.0.0",
+    "numpy>=1.23.0",
+    "scipy>=1.10.0"
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "playwright>=1.30.0",
+    "flake8>=6.0.0",
+    "black>=23.0.0"
+]
+viz = [
+    "seaborn>=0.12.0",
+    "pandas>=1.5.0"
+]
+docs = [
+    "jupyter>=1.0.0",
+    "ipykernel>=6.0.0"
+]
+
+[project.scripts]
+markush-reco = "markushreco.cli:main_reco"
+markush-doc = "markushreco.cli:main_doc"
+markush-ui = "markushreco.cli:main_ui"
+markush-eval = "markushreco.cli:main_eval"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["markushreco*"]
+exclude = ["tests*", "tools*", "experiments*", "work*", "data*"]

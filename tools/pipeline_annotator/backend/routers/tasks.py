@@ -82,7 +82,7 @@ def archive_task(task_id: str, req: Optional[TaskArchiveRequest] = None):
 
 @router.post("/api/tasks/{task_id}/review-status")
 def update_task_review_status(task_id: str, req: TaskReviewStatusRequest):
-    """同步页面审核状态（如 approved / rejected / pending_review），若待审页数低于预推理页面上限则自动触发后台推理"""
+    """Sync page review status (approved / rejected / pending_review) and trigger background inference if below buffer threshold"""
     storage, engine = get_storage(), get_engine()
     task = storage.get_task(task_id)
     if not task:
@@ -181,7 +181,7 @@ def confirm_compound_stage(task_id: str, req: CompoundConfirmRequest):
 
 @router.post("/api/tasks/{task_id}/stage/compound/precalc")
 def precalc_compound_stage(task_id: str):
-    """在后台线程静默预计算 Stage 4 (compound)，绝不阻塞用户切换任务或界面操作。"""
+    """Silently precompute Stage 4 (compound) in background thread without blocking UI interactions."""
     storage = get_storage()
     engine = get_engine()
     task = storage.get_task(task_id)

@@ -460,7 +460,8 @@ const MRLocaleEn = {
   'stage.separator.boxPropsTitle': 'Selected Box Properties', 'stage.separator.imgBaseTitle': 'Image Attributes',
   'status.archivedSummary': 'Archived', 'status.dotApproved': 'Approved',
   'status.dotAwaiting': 'Molecule Detected (Awaiting Review)', 'status.dotPending': 'Pending',
-  'status.dotPredicted': 'All Predictions Completed (Awaiting Review)', 'status.dotRejected': 'Rejected / Discarded',
+  'status.dotPredicted': 'All Predictions Completed (Awaiting Review)', 'status.dotRejected': 'Rejected / Discarded', 'status.rejected': 'Rejected / Discarded',
+  'status.dotArchived': 'Archived (No Molecules)', 'status.dotFailed': 'Prediction Error (Can Retry)',
   'status.dotRunning': 'Predicting', 'storageBox.archive': 'Archive', 'storageBox.globalTitle': 'Storage Box (Archived Pages)',
   'storageBox.inDocTitle': 'Archived Pages in Document', 'storageBox.toastArchived': 'Moved to storage box',
   'storageBox.toastUnarchived': 'Restored from storage box as active page', 'storageBox.unarchive': 'Restore',
@@ -481,8 +482,16 @@ const MRLocaleEn = {
   'auth.logoutSuccess': 'Operator control released.', 'auth.guestActionBlocked': 'Guest mode is read-only. Please log in as an operator to edit.',
   'auth.guestBannerTitle': 'Guest Mode (Read-Only)', 'auth.guestBannerHint': 'You can browse every session and result, but editing, saving and re-running stages require operator rights.',
   'auth.leaseHolderHint': '{ip} is editing (idle {idle}s, auto-release in {remain}s).',
-  'auth.idleReleaseWarning': 'No activity detected for a while — edit control will be auto-released when the lease times out.',
-  'auth.leaseLost': 'Edit control was released (idle timeout or taken over). Please log in again to continue editing.',
+  'auth.idleReleaseWarning': 'No activity detected for a while — edit control will be auto-released when the lease times out.', 'auth.leaseLost': 'Edit control was released (idle timeout or taken over). Please log in again to continue editing.',
+  'errorDiag.title': 'Operation Failed & System Diagnostic', 'errorDiag.suggestionLabel': 'Troubleshooting & Suggestions:', 'errorDiag.viewDetails': '🔍 View Technical Details & Stacktrace',
+  'errorDiag.copy': 'Copy Diagnostic Info', 'errorDiag.settings': '⚙️ System Settings', 'errorDiag.dismiss': 'Dismiss',
+  'resource.title': 'System Resources', 'resource.statusIdle': 'System Idle', 'resource.statusReady': 'Ready (Models Loaded)', 'resource.statusInferring': 'Running Inference ({n} active)',
+  'resource.vram': 'GPU VRAM', 'resource.cpu': 'CPU Load', 'resource.ram': 'RAM Memory', 'resource.noGpu': 'CPU Mode (No CUDA)', 'resource.loadedModels': 'Models in Memory',
+  'resource.noModels': 'No models loaded', 'resource.cleanMemory': 'Trim Memory', 'resource.cleaning': 'Cleaning...', 'resource.cleanSuccess': 'Memory cleaned!',
+  'auth.roleLocalhostTip': 'Operator (Local) - Full Edit Rights', 'auth.roleOperatorTip': 'Operator (Active) - Click to release control', 'auth.roleGuestTip': 'Guest (Read-Only) - Click to login as Operator', 'auth.guestPill': 'Guest',
+  'shortcuts.cfg.prevItem': 'Previous Page / Molecule', 'shortcuts.cfg.nextItem': 'Next Page / Molecule', 'shortcuts.cfg.groupGlobal': 'Global Navigation', 'shortcuts.cfg.conflictWarn': 'Duplicate shortcut detected in the same group',
+  'modal.settings.autoSaveNav': '💾 Auto-save on Navigation', 'modal.settings.autoSaveNavDesc': 'Auto-save current annotations when navigating with Q/E or switching pages.',
+  'status.readyMsg': 'Ready', 'progress.statsWithPredicted': 'Predicted: {predicted} / Valid: {valid}', 'progress.statsCompleted': 'Completed: {completed} / Total: {total}', 'prog.predictedRatio': 'Predicted', 'prog.reviewRatio': 'Review', 'prog.archived': 'Archived', 'common.copied': 'Copied to clipboard', 'error.title': 'Error', 'error.defaultSuggestion': 'Please check network connection or retry later',
 };
 
 if (typeof window !== 'undefined') {

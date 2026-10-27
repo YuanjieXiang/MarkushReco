@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MarkushReco Chemistry & Substituents Domain (化学信息学与取代基领域层).
+"""MarkushReco Chemistry & Substituents Domain.
 
 Encompasses:
 - substituents: Substituent text parsing, IUPAC resolution, OPSIN integration, formula geometry.
@@ -9,3 +9,18 @@ Encompasses:
 """
 
 from __future__ import annotations
+
+from .guards import (
+    ChemicalInvariantGuard,
+    InvariantIssue,
+    InvariantSeverity,
+    ValidationReport,
+)
+
+__all__ = [
+    "ChemicalInvariantGuard",
+    "InvariantIssue",
+    "InvariantSeverity",
+    "ValidationReport",
+]
+

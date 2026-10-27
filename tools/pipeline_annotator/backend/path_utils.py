@@ -22,8 +22,8 @@ except ImportError:
 
 
 def get_project_root() -> Path:
-    """获取 MarkushReco 项目根目录"""
-    # 路径规则: tools/pipeline_annotator/backend/path_utils.py -> 往上4级到根目录
+    """Get MarkushReco project root directory"""
+    # Path resolution: tools/pipeline_annotator/backend/path_utils.py -> 4 levels up to root
     try:
         root = Path(__file__).resolve().parents[3]
         if (root / "markushreco").exists() or (root / "data").exists():
@@ -43,7 +43,7 @@ def get_project_root() -> Path:
 
 
 def clean_path_string(raw: Optional[str]) -> str:
-    """清理用户输入的路径字符串：去除首尾空格、中英文引号、控制字符"""
+    """Sanitize user-provided path string: strip whitespace, quotes, and control characters"""
     if not raw:
         return ""
     p = str(raw).strip()

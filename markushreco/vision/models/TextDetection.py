@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 
 def _resolve_text_det_model_dir(model_path: Optional[str] = None) -> Optional[str]:
-    """跨平台自动发现与解析 PP-OCR 检测模型权重目录。"""
+    """Cross-platform auto-discovery and resolution of PP-OCR detection model directory."""
     candidates = []
     if model_path:
         candidates.append(Path(model_path))
@@ -45,9 +45,9 @@ def _resolve_text_det_model_dir(model_path: Optional[str] = None) -> Optional[st
 
 @register_detection_model("paddle_text_det", "doc_text_det", "pp_ocr_det", "onnx_text_det")
 class TextDetectionModel(BaseDetectionModel):
-    """纯 ONNX 文档文本框检测器 (基于 PP-OCRv6 Tiny Det ONNX)。
+    """Pure ONNX document text detector based on PP-OCRv6 Tiny Det ONNX.
 
-    无需 Paddle 依赖，高速检测页面行文本区域，提供几何外接矩形与页面字符基准高度。
+    High-speed page text detection without Paddle dependency, providing bounding boxes and baseline font heights.
     """
 
     def __init__(self, config: ModelConfig):
@@ -57,13 +57,13 @@ class TextDetectionModel(BaseDetectionModel):
     @classmethod
     def load_model(cls, config: ModelConfig) -> "TextDetectionModel":
         instance = cls(config)
-        # ONNX GPU 引导: 必须在 import mineru / 创建 ORT 会话之前完成 CUDA 库预加载
+        # ONNX GPU bootstrap: CUDA libraries must be preloaded before ORT session creation
         enable_mineru_onnx_cuda()
         from mineru.model.ocr.pp_ocr_v6_onnx import TextDetectorONNX
 
         resolved_file = _resolve_text_det_model_dir(config.model_path)
         if not resolved_file:
-            raise FileNotFoundError("未找到 PP-OCR 检测 ONNX 模型文件。")
+            raise FileNotFoundError("PP-OCR detection ONNX model file not found.")
 
         device = config.device or "cuda"
         det_device = "cuda" if device.startswith("cuda") or device.startswith("gpu") else "cpu"
@@ -117,7 +117,7 @@ class TextDetectionModel(BaseDetectionModel):
         else:
             img = image.copy()
 
-        # 支持列表或字典格式输入
+        # Supports list or dict format input
         items = prediction if isinstance(prediction, list) else prediction.get("boxes", [])
         for item in items:
             polygon = item.get("polygon")

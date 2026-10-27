@@ -13,10 +13,19 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from markushreco.core.utils.geometry import normalize_bbox
 from markushreco.pipeline.document.relation_extractor import ChemicalRelationExtractor, CoreferenceLink
-from markushreco.pipeline.document.stages.relation_stage import _compute_spatial_affinity
 from markushreco.vision.document.schema import StructuredTable, TextBlock
 
 log = logging.getLogger(__name__)
+
+_DEFAULT_EXTRACTOR: Optional[ChemicalRelationExtractor] = None
+
+
+def _get_relation_extractor(min_match_prob: float = 0.30) -> ChemicalRelationExtractor:
+    """Retrieve or lazily create cached ChemicalRelationExtractor singleton."""
+    global _DEFAULT_EXTRACTOR
+    if _DEFAULT_EXTRACTOR is None or getattr(_DEFAULT_EXTRACTOR, "min_match_prob", None) != min_match_prob:
+        _DEFAULT_EXTRACTOR = ChemicalRelationExtractor(min_match_prob=min_match_prob)
+    return _DEFAULT_EXTRACTOR
 
 
 def _normalize_bbox(box: Any, w: float, h: float) -> List[int]:
@@ -151,15 +160,15 @@ def resolve_scaffold_relations(
             smi = m.get("cxsmiles") or str(raw_m.get("smiles", ""))
             if "*" in smi or "[*:" in smi or "_R" in smi or "R" in smi:
                 cand_scaffolds.append(m)
-    # 注意：普通结构绝不与表格建立关系，若页面无骨架结构，则不将表格关联至普通分子
+    # Note: ordinary molecules never link to tables; if page lacks backbone, tables remain unlinked
 
     # Hungarian Coreference Matching for in-figure text labels
-    extractor = ChemicalRelationExtractor(min_match_prob=0.30)
     links: List[CoreferenceLink] = []
     text_to_scaffold: Dict[int, int] = {}
 
     if cand_mols and norm_texts:
         try:
+            extractor = _get_relation_extractor(min_match_prob=0.30)
             links = extractor.match_structures_and_labels(
                 mol_boxes=[{"bbox": m["bbox"], "idx": m["idx"]} for m in cand_mols],
                 label_boxes=[{"bbox": t["bbox"], "text": t["text"], "idx": t["idx"]} for t in norm_texts],

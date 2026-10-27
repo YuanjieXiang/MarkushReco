@@ -3,17 +3,13 @@ import numpy as np
 from collections import deque
 from typing import Dict, Any, List, Set, Tuple, Optional
 
+from markushreco.core.utils.geometry import dist_segment_to_segment
+from markushreco.chemistry.graph_utils import build_adjacency
+
 
 def _build_adjacency(atoms: List[Dict], bonds: List[Dict]) -> Dict[int, Set[int]]:
-    """构建分子图的邻接表"""
-    adj = {i: set() for i in range(len(atoms))}
-    for b in bonds:
-        if 'endpoint_atoms' in b:
-            u, v = b['endpoint_atoms']
-            if u < len(atoms) and v < len(atoms):
-                adj[u].add(v)
-                adj[v].add(u)
-    return adj
+    """Build molecular graph adjacency list"""
+    return build_adjacency(len(atoms), bonds, as_set=True)
 
 
 def _traverse_connected_subgraph(
@@ -21,7 +17,7 @@ def _traverse_connected_subgraph(
     start_nodes: Set[int],
     forbidden_nodes: Set[int],
 ) -> Set[int]:
-    """受限 BFS：从 start_nodes 出发，遇到 forbidden_nodes 即停止。"""
+    """Constrained BFS: traverse from start_nodes, stopping upon encountering forbidden_nodes."""
     visited: Set[int] = set()
     queue = deque()
 
@@ -39,21 +35,19 @@ def _traverse_connected_subgraph(
     return visited
 
 
-def _get_bracket_outer_edge(
-    corners: np.ndarray, is_left: bool
+def _get_bracket_midline(
+    corners: np.ndarray, extend_ratio: float = 0.10
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """提取括号 OBB 的外侧长边。
+    """Extract midline of bracket OBB, extending endpoints slightly for robustness.
 
-    左括号 '(' 的外侧边为 OBB 的左边（远离重复单元内容的一侧），
-    右括号 ')' 的外侧边为 OBB 的右边。穿越括号的键必然从外侧进入 → 内侧
-    穿出，因此用外侧长边作为检测门即可捕获穿越键，且覆盖括号全高，
-    不会像中线那样因键偏离几何中心几像素就漏检。
+    Connect midpoints of long edges to form a detection midline traversing the bracket arc.
+    Reliably intersects both standard bonds and terminal attachment (* / _AP) bonds.
 
-    :param corners: (4, 2) 定向边界框四角点
-    :param is_left: True 表示左括号，False 表示右括号
-    :return: (pt1, pt2) 外侧长边的两个端点
+    :param corners: (4, 2) Oriented bounding box corner coordinates
+    :param extend_ratio: Extension ratio along midline endpoints (default 10%)
+    :return: (pt1, pt2) Endpoints of central midline segment
     """
-    # 四条边: 0→1, 1→2, 2→3, 3→0
+    # Four edges: 0->1, 1->2, 2->3, 3->0
     edges = [
         (corners[0], corners[1]),
         (corners[1], corners[2]),
@@ -62,37 +56,24 @@ def _get_bracket_outer_edge(
     ]
     lengths = [float(np.linalg.norm(e[0] - e[1])) for e in edges]
 
-    # 确定哪组对边是长边
+    # Determine which edge pair corresponds to long edges
     if lengths[0] + lengths[2] >= lengths[1] + lengths[3]:
-        # 长边: (0→1) 和 (2→3)
+        # Long edges: (0->1) and (2->3)
         edge_a, edge_b = edges[0], edges[2]
     else:
-        # 长边: (1→2) 和 (3→0)
+        # Long edges: (1->2) and (3->0)
         edge_a, edge_b = edges[1], edges[3]
 
-    # 按 x 坐标中点区分左/右边
-    mid_a_x = (edge_a[0][0] + edge_a[1][0]) / 2.0
-    mid_b_x = (edge_b[0][0] + edge_b[1][0]) / 2.0
+    # Connect midpoints of long edges to form central axis
+    mid1 = (edge_a[0] + edge_b[1]) / 2.0
+    mid2 = (edge_a[1] + edge_b[0]) / 2.0
 
-    if is_left:
-        # 左括号：取 x 较小的长边（左边线）
-        pt1, pt2 = edge_a if mid_a_x <= mid_b_x else edge_b
-    else:
-        # 右括号：取 x 较大的长边（右边线）
-        pt1, pt2 = edge_a if mid_a_x >= mid_b_x else edge_b
+    # Extend slightly along midline to avoid misses due to angle or pixel rounding
+    vec = mid2 - mid1
+    ext1 = mid1 - vec * (extend_ratio / 2.0)
+    ext2 = mid2 + vec * (extend_ratio / 2.0)
 
-    return np.asarray(pt1), np.asarray(pt2)
-
-
-def _build_edge_line_mask(
-    h: int, w: int, pt1: np.ndarray, pt2: np.ndarray, thickness: int = 8
-) -> np.ndarray:
-    """在 (h,w) 画布上绘制括号外侧长边的线段掩膜，用于检测穿越键。"""
-    mask = np.zeros((h, w), dtype=np.uint8)
-    p1 = (int(round(pt1[0])), int(round(pt1[1])))
-    p2 = (int(round(pt2[0])), int(round(pt2[1])))
-    cv2.line(mask, p1, p2, 255, thickness=thickness)
-    return mask
+    return np.asarray(ext1), np.asarray(ext2)
 
 
 def extract_repeat_units(
@@ -103,14 +84,14 @@ def extract_repeat_units(
     position_variations: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    重复单元提取：用括号 OBB 外侧长边替代完整边界框命中穿越键。
+    Repeat unit extraction: use bracket OBB outer long edges to detect crossing bonds.
 
-    :param image: 原始图像 (H, W, C)
-    :param prediction: OCSR 分子预测结果，含 atoms 和 bonds
-    :param pairs_dict: erase_bracket 返回的配对信息
-    :param edge_thickness: 外侧边线绘制线宽（像素）
-    :param position_variations: 提前提取的位置异变结果，用于桥接断开的图拓扑
-    :return: repeat_units 列表
+    :param image: Original image (H, W, C)
+    :param prediction: OCSR molecular prediction containing atoms and bonds
+    :param pairs_dict: Bracket pairing information from bracket matching
+    :param edge_thickness: Drawing thickness (pixels) for outer edge lines
+    :param position_variations: Pre-extracted position variations to bridge graph topology
+    :return: List of repeat_units
     """
     repeat_units: List[Dict[str, Any]] = []
     h, w = image.shape[:2]
@@ -123,14 +104,14 @@ def extract_repeat_units(
     adj = _build_adjacency(atoms, bonds)
 
     # ==========================================================
-    # 修复 Bug：为位置异变（悬浮的马库什取代基）建立虚拟拓扑连接
+    # Bridge disconnected graph topology for position variations (floating Markush substituents)
     # ==========================================================
     if position_variations:
         for pv in position_variations:
             anchor = pv.get('anchor_idx')
             ring_atoms = pv.get('ring_atoms', [])
             if anchor is not None and ring_atoms:
-                # 将悬浮锚点与它的母环的所有原子在图中打通
+                # Connect floating anchor with all parent ring atoms in graph
                 for r_idx in ring_atoms:
                     if anchor < len(atoms) and r_idx < len(atoms):
                         adj[anchor].add(r_idx)
@@ -147,26 +128,26 @@ def extract_repeat_units(
         left_corners: np.ndarray = left_item["corners"]
         right_corners: np.ndarray = right_item["corners"]
 
-        # 计算左右括号的外侧长边（检测门）
-        l_pt1, l_pt2 = _get_bracket_outer_edge(left_corners, is_left=True)
-        r_pt1, r_pt2 = _get_bracket_outer_edge(right_corners, is_left=False)
+        # Calculate midline (detection gate) of bracket glyph centers
+        l_pt1, l_pt2 = _get_bracket_midline(left_corners)
+        r_pt1, r_pt2 = _get_bracket_midline(right_corners)
 
-        # 绘制外侧边掩膜
-        L_mask = _build_edge_line_mask(h, w, l_pt1, l_pt2, thickness=edge_thickness)
-        R_mask = _build_edge_line_mask(h, w, r_pt1, r_pt2, thickness=edge_thickness)
+        # Midline detection tolerance to capture closely adhering bonds
+        eff_thickness = max(edge_thickness, 10)
+        half_thick = eff_thickness / 2.0 + 0.5
 
-        # 计算配对中心点
+        # Calculate pair center point
         pair_center = (
             (float(left_item["center"][0]) + float(right_item["center"][0])) / 2.0,
             (float(left_item["center"][1]) + float(right_item["center"][1])) / 2.0,
         )
 
-        # 计算合并旋转框
+        # Calculate merged rotated bounding box
         combined_pts = np.vstack((left_corners, right_corners)).astype(np.float32)
         rect = cv2.minAreaRect(combined_pts)
         rotated_box = np.int32(np.round(cv2.boxPoints(rect)))
 
-        # 计算下标的 AABB
+        # Calculate subscript AABB
         subscript_box: Optional[List[int]] = None
         if subscript_items:
             all_sub_corners = np.vstack([s["corners"] for s in subscript_items])
@@ -177,7 +158,7 @@ def extract_repeat_units(
             subscript_box = [sx1, sy1, sx2, sy2]
 
         # ==========================================================
-        # 第一阶段：外侧边命中键检测
+        # Stage 1: Outer edge hit bond detection
         # ==========================================================
         left_hits: List[int] = []
         right_hits: List[int] = []
@@ -188,19 +169,16 @@ def extract_repeat_units(
             u, v = bond['endpoint_atoms']
             if u >= len(atoms) or v >= len(atoms):
                 continue
-            pt1 = (int(atoms[u]['x'] * w), int(atoms[u]['y'] * h))
-            pt2 = (int(atoms[v]['x'] * w), int(atoms[v]['y'] * h))
+            pt1 = (float(atoms[u]['x'] * w), float(atoms[u]['y'] * h))
+            pt2 = (float(atoms[v]['x'] * w), float(atoms[v]['y'] * h))
 
-            line_mask = np.zeros((h, w), dtype=np.uint8)
-            cv2.line(line_mask, pt1, pt2, 255, 1)
-
-            if cv2.countNonZero(cv2.bitwise_and(L_mask, line_mask)) > 0:
+            if dist_segment_to_segment(pt1, pt2, l_pt1, l_pt2) <= half_thick:
                 left_hits.append(b_idx)
-            if cv2.countNonZero(cv2.bitwise_and(R_mask, line_mask)) > 0:
+            if dist_segment_to_segment(pt1, pt2, r_pt1, r_pt2) <= half_thick:
                 right_hits.append(b_idx)
 
         # ==========================================================
-        # 第二阶段：穿越键检测
+        # Stage 2: Crossing bond detection
         # ==========================================================
         explicit_set = set(left_hits + right_hits)
         crossing_bonds: List[int] = []
@@ -220,7 +198,7 @@ def extract_repeat_units(
                 crossing_bonds.append(b_idx)
 
         # ==========================================================
-        # 第三阶段：决策树
+        # Stage 3: Decision tree
         # ==========================================================
         all_hits = list(explicit_set)
         total_hits = len(all_hits)
@@ -264,9 +242,17 @@ def extract_repeat_units(
                     start_nodes.add(v)
                     forbidden_nodes.add(u)
 
+        # Constrain maximum crossing bond candidate distance using bracket height scale
+        bracket_h = max(
+            float(np.linalg.norm(l_pt1 - l_pt2)),
+            float(np.linalg.norm(r_pt1 - r_pt2)),
+            30.0,
+        )
+        max_crossing_dist = bracket_h * 1.5
+
         def _nearest_crossing_to(ref: Tuple[float, float]) -> int:
             best_idx = -1
-            best_dist = float('inf')
+            best_dist = max_crossing_dist
             for cb in crossing_bonds:
                 d = _dist(cb, ref)
                 if d < best_dist:
@@ -323,17 +309,17 @@ def extract_repeat_units(
             continue
 
         # ==========================================================
-        # 图遍历扩张
+        # Graph traversal expansion
         # ==========================================================
         final_inside_atoms_idx = _traverse_connected_subgraph(adj, start_nodes, forbidden_nodes)
 
         # ==========================================================
-        # 后处理：分类内部键 vs 穿越键
+        # Post-processing: classify internal bonds vs crossing bonds
         # ==========================================================
         crossing_bonds = []
         internal_bonds = []
 
-        # 注意：此处遍历的是原始 bonds 数组，虚拟连接不会被误识别为内部键
+        # Note: traverses original bonds array; virtual connections are not recognized as internal
         for b_idx, bond in enumerate(bonds):
             if 'endpoint_atoms' not in bond:
                 continue

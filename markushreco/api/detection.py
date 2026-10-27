@@ -21,32 +21,21 @@ log = logging.getLogger(__name__)
 FIGURE_LABELS: Set[str] = {"image", "figure", "display_formula", "formula"}
 
 
-def _load_image_np(img: Union[np.ndarray, Image.Image, str, Path]) -> np.ndarray:
-    """标准化输入图像为 uint8 BGR/RGB numpy 数组"""
-    if isinstance(img, (str, Path)):
-        p = str(Path(img).resolve())
-        mat = cv2.imread(p)
-        if mat is None:
-            raise ValueError(f"Failed to read image from path: {p}")
-        return mat
-    elif isinstance(img, Image.Image):
-        return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-    elif isinstance(img, np.ndarray):
-        return img
-    else:
-        raise TypeError(f"Unsupported image type: {type(img)}")
+from markushreco.core.utils.image_loader import ensure_bgr_image
+
+_load_image_np = ensure_bgr_image
 
 
 from markushreco.core.utils.geometry import expand_bbox, dedup_boxes
 
 
 def _expand_bbox(bbox: List[int], w: int, h: int, expand_ratio: float = 0.035, min_pad: int = 4, **kwargs) -> List[int]:
-    """边界自适应扩张：调用 core.utils.geometry.expand_bbox"""
+    """Adaptive box expansion: delegates to core.utils.geometry.expand_bbox"""
     return expand_bbox(bbox, w=w, h=h, expand_ratio=expand_ratio, min_pad=min_pad, expand_px=kwargs.get("expand_px"))
 
 
 def _dedup_boxes(boxes: List[Dict[str, Any]], iou_thresh: float = 0.55) -> List[Dict[str, Any]]:
-    """去除重叠度过高的重复检测框 (NMS 去重) 并重新编号。"""
+    """Remove highly overlapping duplicate bounding boxes (NMS) and reindex."""
     kept = dedup_boxes(boxes, iou_thresh=iou_thresh)
     kept.sort(key=lambda b: (b["bbox"][1] // 50, b["bbox"][0]))
     for i, b in enumerate(kept):
@@ -65,9 +54,9 @@ def detect_molecules(
     allow_full_image_fallback: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    单张图像分子区域检测 API。
-    采用 MolDet 专有小模型检测独立分子结构，配合边界扩张算法避免外侧化学键/文本截断；
-    当未检测到分子时严格返回空列表 []，不伪造兜底框。
+    Single-image molecule region detection API.
+    Detects independent molecular structures via MolDet model with adaptive padding;
+    strictly returns empty list [] when no molecule detected without falsifying boxes.
     """
     results = detect_molecules_batch(
         [image],
@@ -91,8 +80,8 @@ def detect_molecules_batch(
     allow_full_image_fallback: bool = False,
 ) -> List[List[Dict[str, Any]]]:
     """
-    批量图像分子区域检测 API。
-    采用 YOLO MolDet 极速检测单分子结构并施加边界安全外扩，无分子时严格返回 []。
+    Batch image molecule region detection API.
+    High-speed molecule detection via YOLO MolDet with safety expansion, returns [] when empty.
     """
     if not images:
         return []
@@ -168,3 +157,93 @@ def detect_molecules_batch(
         all_results.append(boxes_out)
 
     return all_results
+
+
+OBB_CLASS_NAMES: Dict[int, str] = {
+    0: "text",
+    1: "l_bracket",
+    2: "r_bracket",
+    3: "bracket_sub",
+    4: "wave_ap",
+    5: "dash_ap",
+}
+
+
+def detect_obbs(
+    image: Union[np.ndarray, Image.Image, str, Path],
+    conf_threshold: float = 0.18,
+    classes: Optional[Union[List[int], Set[int]]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Single-image multi-target OBB oriented detection (brackets, subscripts, attachments, text).
+    Based on BracketText-OBB (Unified YOLO-OBB v2) with cross-class/same-class NMS.
+    """
+    results = detect_obbs_batch([image], conf_threshold=conf_threshold, classes=classes)
+    return results[0] if results else []
+
+
+def detect_obbs_batch(
+    images: List[Union[np.ndarray, Image.Image, str, Path]],
+    conf_threshold: float = 0.18,
+    classes: Optional[Union[List[int], Set[int]]] = None,
+) -> List[List[Dict[str, Any]]]:
+    """
+    Batch image multi-target OBB oriented detection API.
+    """
+    if not images:
+        return []
+
+    np_images = [_load_image_np(img) for img in images]
+    det = model_loader.get_unified_obb_det()
+
+    # Unified forward pass and cross-class deduplication
+    obb_data_list = det._predict_all(np_images)
+
+    allowed_classes = set(classes) if classes is not None else None
+    all_results: List[List[Dict[str, Any]]] = []
+
+    for img_idx, data in enumerate(obb_data_list):
+        cls_arr = data["cls"]
+        conf_arr = data["conf"]
+        corners_arr = data["corners"]
+
+        boxes: List[Dict[str, Any]] = []
+        for i, (c_id, score, corners) in enumerate(zip(cls_arr, conf_arr, corners_arr)):
+            c_id_int = int(c_id)
+            score_float = float(score)
+            if score_float < conf_threshold:
+                continue
+            if allowed_classes is not None and c_id_int not in allowed_classes:
+                continue
+
+            boxes.append({
+                "id": f"box_{len(boxes) + 1}",
+                "class_id": c_id_int,
+                "class_name": OBB_CLASS_NAMES.get(c_id_int, f"cls_{c_id_int}"),
+                "corners": corners.tolist(),
+                "conf": round(score_float, 4),
+            })
+        all_results.append(boxes)
+
+    return all_results
+
+
+def detect_brackets(
+    image: Union[np.ndarray, Image.Image, str, Path],
+    conf_threshold: float = 0.18,
+) -> List[Dict[str, Any]]:
+    """
+    Single-image bracket target detection (l_bracket, r_bracket, bracket_sub).
+    """
+    return detect_obbs(image, conf_threshold=conf_threshold, classes=[1, 2, 3])
+
+
+def detect_brackets_batch(
+    images: List[Union[np.ndarray, Image.Image, str, Path]],
+    conf_threshold: float = 0.18,
+) -> List[List[Dict[str, Any]]]:
+    """
+    Batch image bracket target detection (l_bracket, r_bracket, bracket_sub).
+    """
+    return detect_obbs_batch(images, conf_threshold=conf_threshold, classes=[1, 2, 3])
+

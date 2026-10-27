@@ -148,7 +148,7 @@ def markush_expand_api(req: MarkushExpandRequest):
     if core_mol is None:
         return {"success": False, "error": f"Invalid core SMILES: {core_smiles}", "compounds": [], "total": 0}
 
-    core_svg = render_aligned_svg(core_mol, core_mol=None, size=(220, 160))
+    core_svg = render_aligned_svg(core_smiles, core_mol=None, size=(220, 160))
     scaffold_info = {
         "core_id": first_mol.get("mol_id", "CORE_01") if first_mol else "CORE_01",
         "core_name": f"Core Scaffold ({first_mol.get('mol_id', 'CORE_01')})" if first_mol else "Core Scaffold",
@@ -340,6 +340,19 @@ def extract_structured_markush_api(req: MarkushExtractStructuredRequest):
     if target is None or (isinstance(target, str) and not target.strip()):
         return {"success": True, "strategy": "llm" if req.use_llm else "rule", "r_groups": r_symbols, "r_groups_detected": r_symbols, "entries": []}
 
+    if req.use_llm:
+        from markushreco.substituent_extraction.llm.factory import create_llm_client
+        client = create_llm_client()
+        if client is None or not getattr(client, "api_key", ""):
+            return {
+                "success": False,
+                "error_code": "MISSING_API_KEY",
+                "error": "未检测到有效的大模型 API 密钥 (OPENAI_API_KEY / DEEPSEEK_API_KEY / GEMINI_API_KEY)",
+                "suggestion": "1. 请在系统设置或服务器环境变量中配置对应的大模型 API Key；\n2. 若无需大模型推理，可直接使用内置化学规则抽取。",
+                "details": "Client creation returned None or empty api_key.",
+                "r_groups": r_symbols, "r_groups_detected": r_symbols, "entries": [],
+            }
+
     strategy = "llm_only" if req.use_llm else "rule_only"
     norm_scaf = normalize_scaffold_cxsmiles(scaffold_cx) if scaffold_cx else ""
     try:
@@ -392,5 +405,29 @@ def extract_structured_markush_api(req: MarkushExtractStructuredRequest):
         }
     except Exception as e:
         log.warning("extract_structured_markush_api failed: %s", e)
-        return {"success": False, "error": str(e), "r_groups": r_symbols, "r_groups_detected": r_symbols, "entries": []}
+        err_str = str(e)
+        err_lower = err_str.lower()
+        if any(w in err_lower for w in ["connect", "network", "unreachable", "timed out", "timeout", "proxy", "getaddrinfo", "dns"]):
+            code = "NETWORK_ERROR"
+            suggestion = "外网连接失败或超时。请检查服务器网络连通性、DNS 域名解析或 HTTP/HTTPS 代理配置。"
+        elif any(w in err_lower for w in ["401", "unauthorized", "invalid api key", "authentication", "api_key"]):
+            code = "AUTH_ERROR"
+            suggestion = "API 密钥无效或未通过验证，请在系统设置中核查密钥是否有效或账户额度是否用尽。"
+        elif "429" in err_lower or "rate limit" in err_lower:
+            code = "RATE_LIMIT_ERROR"
+            suggestion = "大模型调用频率超限或配额耗尽，请稍后再试。"
+        else:
+            code = "LLM_INFERENCE_ERROR"
+            suggestion = "大模型服务调用异常，请检查模型名称与后端配置。"
+
+        return {
+            "success": False,
+            "error_code": code,
+            "error": f"大模型提取失败: {err_str}",
+            "suggestion": suggestion,
+            "details": f"{type(e).__name__}: {err_str}",
+            "r_groups": r_symbols,
+            "r_groups_detected": r_symbols,
+            "entries": [],
+        }
 

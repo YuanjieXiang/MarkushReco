@@ -215,9 +215,22 @@ class CanvasEngine {
     this.renderBottom();
   }
 
-  render() {
-    this.renderBottom();
-    this.renderTop();
+  render(immediate = false) {
+    if (immediate) {
+      if (this._renderRafId) {
+        cancelAnimationFrame(this._renderRafId);
+        this._renderRafId = null;
+      }
+      this.renderBottom();
+      this.renderTop();
+      return;
+    }
+    if (this._renderRafId) return;
+    this._renderRafId = requestAnimationFrame(() => {
+      this._renderRafId = null;
+      this.renderBottom();
+      this.renderTop();
+    });
   }
 
   renderBottom() {

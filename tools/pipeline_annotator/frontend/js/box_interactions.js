@@ -1,6 +1,6 @@
 /**
  * Box & Polygon Canvas Mouse & Keyboard Interaction Handlers
- * 管理选区新建拖拽、框选、多选、4px防误触死区平移/缩放、双击回调与右键菜单/拖拽平移
+ * Manages selection creation, drag, marquee, multi-select, 4px deadzone pan/zoom, and context menu.
  */
 
 const DRAG_DEADZONE_PX = 4;

@@ -7,12 +7,13 @@ from markushreco.core.constants import (
     ELEMENT_SYMBOLS as ELEMENTS,
     CSV_ABBREVIATIONS_MAP,
     get_element_valences,
+    generate_standard_rgroup_symbols,
+    is_markush_rgroup_label,
+    MARKUSH_VARIABLE_LETTERS,
 )
 
-RGROUP_SYMBOLS = [
-    'R', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12',
-    'Ra', 'Rb', 'Rc', 'Rd', 'X', 'Y', 'Z', 'Q', 'A', 'E', 'Ar'
-]
+# Dynamically generated standard Markush R-group symbols
+RGROUP_SYMBOLS = generate_standard_rgroup_symbols()
 
 PREFIXES = {
     'o': 'ortho-', 'm': 'meta-', 'p': 'para-',
@@ -41,25 +42,33 @@ class Substitution:
         self.probability = probability
 
 
-# Supplemental abbreviations to ensure complete coverage for formula matching
-_SUPPLEMENTAL_ABBRS = {
-    'Cbm': '[C](=O)N',
-    'Py': '[c]1ncccc1',
-    'Suc': '[C](=O)CCC(=O)O',
-    'TBZ': '[C](=S)c1ccccc1',
-    'NCF3': '[NH]C(F)(F)F',
-}
-
 # Unified abbreviation dictionary powered by data/abbreviations.csv (2800+ entries)
 ABBREVIATIONS = {
     abbr: Substitution([abbr], smiles=smi.lstrip('*'))
-    for abbr, smi in {**CSV_ABBREVIATIONS_MAP, **_SUPPLEMENTAL_ABBRS}.items()
+    for abbr, smi in CSV_ABBREVIATIONS_MAP.items()
 }
 
-_sorted_abbr_keys = sorted(ABBREVIATIONS.keys(), key=len, reverse=True)
-FORMULA_REGEX = re.compile('(' + '|'.join(map(re.escape, _sorted_abbr_keys)) + '|R[0-9]*|[A-Z][a-z]+|[A-Z]|[0-9]+|\(|\))')
+_FORMULA_REGEX_CACHE = None
 
-# TODO: 原子序，用于处理位置信息
+
+def _get_formula_regex():
+    """Lazily compile formula regex kept for rare backward compatibility."""
+    global _FORMULA_REGEX_CACHE
+    if _FORMULA_REGEX_CACHE is None:
+        _sorted = sorted(ABBREVIATIONS.keys(), key=len, reverse=True)
+        _FORMULA_REGEX_CACHE = re.compile(
+            '(' + '|'.join(map(re.escape, _sorted)) + '|R[0-9]*|[A-Z][a-z]+|[A-Z]|[0-9]+|\(|\))'
+        )
+    return _FORMULA_REGEX_CACHE
+
+
+def __getattr__(name: str):
+    """Dynamic module attribute accessor to avoid eager 2800-branch regex compilation on import."""
+    if name == "FORMULA_REGEX":
+        return _get_formula_regex()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+# TODO: Atomic index/number, used for positional information
 
 ABBRS = {
     'Me': 'methyl',

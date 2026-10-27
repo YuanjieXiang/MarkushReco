@@ -196,13 +196,16 @@
 
       for (let i = 0; i < editor.bonds.length; i++) {
         const b = editor.bonds[i];
-        const a1 = editor.atoms[b[0]];
-        const a2 = editor.atoms[b[1]];
+        if (!b) continue;
+        const u = Array.isArray(b) ? b[0] : (b.u !== undefined ? b.u : (b.atom1 !== undefined ? b.atom1 : 0));
+        const v = Array.isArray(b) ? b[1] : (b.v !== undefined ? b.v : (b.atom2 !== undefined ? b.atom2 : 1));
+        const a1 = editor.atoms[u];
+        const a2 = editor.atoms[v];
         if (!a1 || !a2) continue;
 
         const isSel = editor.selectedBonds.has(i);
         const isHover = (editor.hoverBondIdx === i);
-        const bType = parseInt(b[2]) || 1;
+        const bType = Array.isArray(b) ? (parseInt(b[2]) || 1) : (parseInt(b.type !== undefined ? b.type : (b.order !== undefined ? b.order : 1)) || 1);
 
         // AI vs Human Diff Highlight
         if (editor.diffHighlightEnabled) {
@@ -351,7 +354,8 @@
 
     /**
      * 绘制可变位置基团专用渲染层 (Position Variation Dashed Connections & Halos)
-     * 从锚点 (anchor_idx) 向各有效空位候选环原子 (candidate_atoms) 绘制专属紫/洋红 dash 虚线与定位光环
+     * 默认视图：从锚点 (anchor_idx) 向母环中心 (Centroid) 绘制单根整洁的紫色虚线连接，杜绝视觉杂乱
+     * 交互视图 (悬停/选中/编辑)：动态高亮环心虚线，并辐射展开候选环原子的定位光环与发散细线
      */
     drawPositionVariations(ctx, scale, editor) {
       if (editor.varPosEditing && typeof editor.drawVarPosEditingOverlay === 'function') {
@@ -363,8 +367,6 @@
                      (window.ChemUtils && window.ChemUtils.isDarkTheme && window.ChemUtils.isDarkTheme());
       const baseDashColor = isDark ? 'rgba(192, 132, 252, 0.85)' : 'rgba(147, 51, 234, 0.75)';
       const activeDashColor = isDark ? 'rgba(232, 121, 249, 0.95)' : 'rgba(217, 70, 239, 0.95)';
-      const haloFillColor = isDark ? 'rgba(192, 132, 252, 0.22)' : 'rgba(147, 51, 234, 0.18)';
-      const haloStrokeColor = isDark ? 'rgba(192, 132, 252, 0.65)' : 'rgba(147, 51, 234, 0.60)';
       const activeHaloFill = isDark ? 'rgba(232, 121, 249, 0.38)' : 'rgba(217, 70, 239, 0.32)';
 
       ctx.save();
@@ -386,30 +388,25 @@
         if (!candidates?.length && pv.ring_atoms?.length) candidates = pv.ring_atoms;
         if (!candidates?.length) continue;
 
+        // 计算母环几何中心 (Centroid)
+        const ringList = (pv.ring_atoms && pv.ring_atoms.length) ? pv.ring_atoms : candidates;
+        let cx = 0, cy = 0, cCount = 0;
+        for (const rIdx of ringList) {
+          const at = editor.atoms[rIdx];
+          if (at) { cx += at.x; cy += at.y; cCount++; }
+        }
+        if (cCount > 0) { cx /= cCount; cy /= cCount; } else { cx = anchor.x; cy = anchor.y; }
+
         const isPvSelected = (editor.selectedPositionVariation === pvIdx) || (editor.hoveredPvIdx === pvIdx);
         const isAnchorSelected = editor.selectedAtoms?.has(pv.anchor_idx);
         const isBranchSelected = (pv.branch_nodes || []).some(n => editor.selectedAtoms?.has(n));
-        const isActive = isPvSelected || isAnchorSelected || isBranchSelected;
+        const isEditingThis = editor.varPosEditing && editor.varPosEditing.pvIndex === pvIdx;
+        const isActive = isPvSelected || isAnchorSelected || isBranchSelected || isEditingThis;
 
         const strokeColor = isActive ? activeDashColor : baseDashColor;
         const lineWidth = (isActive ? 2.2 : 1.5) / scale;
 
-        // 1. 候选环原子外围定位光环 (默认清晰常显)
-        for (const cIdx of candidates) {
-          const target = editor.atoms[cIdx];
-          if (!target) continue;
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(target.x, target.y, (isActive ? 13 : 11) / scale, 0, Math.PI * 2);
-          ctx.fillStyle = isActive ? activeHaloFill : haloFillColor;
-          ctx.fill();
-          ctx.strokeStyle = isActive ? activeDashColor : haloStrokeColor;
-          ctx.lineWidth = (isActive ? 1.6 : 1.2) / scale;
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // 2. 从真实锚点发散连接母环候选原子专属虚线 (默认清晰常显)
+        // 1. 单根中心连接虚线 (从真实锚点直连母环几何中心，保持画面极致清爽)
         ctx.save();
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = lineWidth;
@@ -419,15 +416,44 @@
           ctx.shadowColor = isDark ? 'rgba(232, 121, 249, 0.7)' : 'rgba(217, 70, 239, 0.65)';
           ctx.shadowBlur = 8 / scale;
         }
-        for (const cIdx of candidates) {
-          const target = editor.atoms[cIdx];
-          if (!target) continue;
-          ctx.beginPath();
-          ctx.moveTo(anchor.x, anchor.y);
-          ctx.lineTo(target.x, target.y);
-          ctx.stroke();
-        }
+        ctx.beginPath();
+        ctx.moveTo(anchor.x, anchor.y);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+
+        // 环心精巧定位圆点
+        ctx.beginPath();
+        ctx.arc(cx, cy, (isActive ? 3.5 : 2.5) / scale, 0, Math.PI * 2);
+        ctx.fillStyle = strokeColor;
+        ctx.fill();
         ctx.restore();
+
+        // 2. 交互激活态 (悬停/选中/编辑时)：动态高亮环上候选原子光环与发散微弱引线
+        if (isActive) {
+          for (const cIdx of candidates) {
+            const target = editor.atoms[cIdx];
+            if (!target) continue;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(target.x, target.y, 12 / scale, 0, Math.PI * 2);
+            ctx.fillStyle = activeHaloFill;
+            ctx.fill();
+            ctx.strokeStyle = activeDashColor;
+            ctx.lineWidth = 1.4 / scale;
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            ctx.strokeStyle = isDark ? 'rgba(232, 121, 249, 0.55)' : 'rgba(217, 70, 239, 0.55)';
+            ctx.lineWidth = 1.2 / scale;
+            ctx.setLineDash([3 / scale, 3 / scale]);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(target.x, target.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
 
         // 3. 真实可变位置原子精致标记 (外围虚线环与右上角 PV 微标)
         ctx.save();

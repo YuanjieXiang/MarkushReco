@@ -35,26 +35,9 @@ from markushreco.vision.adapters.molscribe import (
 log = logging.getLogger(__name__)
 
 
-def _load_image_mat(img: Union[np.ndarray, Image.Image, str, Path]) -> np.ndarray:
-    if isinstance(img, (str, Path)):
-        p = str(Path(img).resolve())
-        mat = cv2.imread(p)
-        if mat is None:
-            raise ValueError(f"Failed to read image from path: {p}")
-    elif isinstance(img, Image.Image):
-        mat = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-    elif isinstance(img, np.ndarray):
-        mat = img
-    else:
-        raise TypeError(f"Unsupported image type: {type(img)}")
+from markushreco.core.utils.image_loader import ensure_bgr_image
 
-    if mat.ndim == 2:
-        mat = cv2.cvtColor(mat, cv2.COLOR_GRAY2BGR)
-    elif mat.shape[2] == 1:
-        mat = cv2.cvtColor(mat[:, :, 0], cv2.COLOR_GRAY2BGR)
-    elif mat.shape[2] == 4:
-        mat = cv2.cvtColor(mat, cv2.COLOR_BGRA2BGR)
-    return mat
+_load_image_mat = ensure_bgr_image
 
 
 def recognize_molecule(
@@ -64,8 +47,8 @@ def recognize_molecule(
     normalize_h: Optional[bool] = None,
 ) -> MolGraph:
     """
-    单张切片分子识别顶级 API。
-    输入单张分子图像（路径、PIL图像或 numpy 数组），输出高精度解耦的 MolGraph 图数据对象。
+    Top-level API for single-crop molecular recognition.
+    Inputs molecule image (path, PIL, or numpy array) and outputs decoupled MolGraph object.
     """
     results = recognize_molecule_batch([image], filter_noise=filter_noise, ocr_repair=ocr_repair, normalize_h=normalize_h)
     return results[0] if results else MolGraph()
@@ -78,8 +61,8 @@ def recognize_molecule_batch(
     normalize_h: Optional[bool] = None,
 ) -> List[MolGraph]:
     """
-    工业级批量分子结构识别 API。
-    单次批量推理 OCSR 与检测模型，输出高内聚、低耦合的标准 MolGraph 列表。
+    Production-grade batch molecular structure recognition API.
+    Batch inference for OCSR and detection models, outputting standard MolGraph list.
     """
     if not images:
         return []
@@ -104,7 +87,7 @@ def recognize_molecule_batch(
     except Exception:
         text_recognizer = None
 
-    # 1. 批量白边填充与骨架推理
+    # 1. Batch padding and backbone inference
     batch_padded = []
     batch_orig_sizes = []
     for mat in np_images:
@@ -135,16 +118,19 @@ def recognize_molecule_batch(
         for k in range(len(np_images)):
             scaffold_results[k] = predict_scaffold_with_retries(mol_rec, np_images[k])
 
-    # 2. 括号、附着点与文本检测
+    # 2. Bracket, attachment, and text detection
     bracket_results = [[] for _ in np_images]
     attach_results = [[] for _ in np_images]
     text_results = [None for _ in np_images]
 
     if unified_detector is not None:
         try:
-            b_res = unified_detector.predict_brackets(np_images)
-            a_res, _ = unified_detector.predict_attach(np_images)
-            t_res = unified_detector.predict_text(np_images)
+            if hasattr(unified_detector, "predict_all_unified"):
+                b_res, a_res, t_res = unified_detector.predict_all_unified(np_images)
+            else:
+                b_res = unified_detector.predict_brackets(np_images)
+                a_res, _ = unified_detector.predict_attach(np_images)
+                t_res = unified_detector.predict_text(np_images)
             for k in range(len(np_images)):
                 if b_res and k < len(b_res):
                     bracket_results[k] = b_res[k]
@@ -155,18 +141,40 @@ def recognize_molecule_batch(
         except Exception as det_err:
             log.warning(f"Batch unified detector failed: {det_err}")
 
-    # 3. 逐个切片组装标准 MolGraph
+    # 3. Parse annotations and run batch aggregated OCR across crops
+    parsed_annotations = [
+        parse_bracket_and_attach_annotations(bracket_results[k], attach_results[k])
+        for k in range(len(np_images))
+    ]
+    bracket_pair_infos = [item[1] for item in parsed_annotations]
+
+    if ocr_repair and text_recognizer is not None:
+        try:
+            from markushreco.pipeline.batch_ocr import run_batch_aggregated_ocr
+            early_ocr_maps, precomputed_subst_ocrs = run_batch_aggregated_ocr(
+                batch_imgs=np_images,
+                bracket_pair_infos=bracket_pair_infos,
+                text_det_results=text_results,
+                text_recognizer=text_recognizer,
+            )
+        except Exception as ocr_err:
+            log.warning(f"Batch aggregated OCR failed: {ocr_err}")
+            early_ocr_maps = [None] * len(np_images)
+            precomputed_subst_ocrs = [None] * len(np_images)
+    else:
+        early_ocr_maps = [None] * len(np_images)
+        precomputed_subst_ocrs = [None] * len(np_images)
+
+    # 4. Assemble standard MolGraph per crop
     out_graphs: List[MolGraph] = []
     for k, mat in enumerate(np_images):
         ch, cw = mat.shape[:2]
         pred, attempt_log = scaffold_results[k]
-        brackets, pair_info, attach_polys = parse_bracket_and_attach_annotations(
-            bracket_results[k], attach_results[k]
-        )
+        brackets, pair_info, attach_polys = parsed_annotations[k]
 
         atoms_raw = pred.get("atoms", [])
         if not atoms_raw:
-            # 空骨架返回带有括号的空白图
+            # Return blank graph with brackets if backbone empty
             out_graphs.append(MolGraph.from_pred(
                 pred={"atoms": [], "bonds": []},
                 image_shape=(ch, cw),
@@ -178,51 +186,23 @@ def recognize_molecule_batch(
             continue
 
         try:
-            mol_pred, _ = normalize_prediction(
-                clone_mol_pred(pred), image_shape=(ch, cw), dedup=True, normalize_h=normalize_h, normalize_chiral=True
+            from markushreco.pipeline.postprocessor import postprocess_mol_pred
+            mol_pred, repeat_units, pos_variations, _, _ = postprocess_mol_pred(
+                orig_img=mat,
+                mol_pred=clone_mol_pred(pred),
+                pair_info=pair_info,
+                attach_polys=attach_polys,
+                early_ocr_map=early_ocr_maps[k],
+                precomputed_subst_ocr=precomputed_subst_ocrs[k],
+                text_recognizer=text_recognizer,
+                unified_detector=unified_detector,
+                ocr_repair_mode="competitive" if ocr_repair else "off",
+                filter_noise_fragments=filter_noise,
+                prune_placeholders=False,
+                dedup_coincident_atoms=True,
+                normalize_explicit_hydrogen=bool(normalize_h),
+                text_det_result=text_results[k] if (k < len(text_results)) else None,
             )
-            mol_pred = _fix_ocsr_nc_misrecognition(mol_pred)
-
-            # 提取位置可变片段 (保证 candidate_atoms 稳定非空)
-            pos_variations = position_variation.extract_position_variations(mat, mol_pred)
-
-            if filter_noise:
-                mol_pred, pos_variations, _ = _filter_noise_fragments(mol_pred, pos_variations)
-
-            repeat_units = frequency_variation.extract_repeat_units(
-                mat, mol_pred, pair_info, position_variations=pos_variations
-            )
-
-            repeat_units = _process_subscript_ocr(
-                mat, pair_info, repeat_units, text_recognizer, early_ocr_map=None
-            )
-
-            if ocr_repair and unified_detector and text_recognizer:
-                mol_pred, _ = apply_substituent_variations(
-                    mat, mol_pred, unified_detector, text_recognizer,
-                    return_debug=True, repeat_units=repeat_units,
-                    position_variations=pos_variations, repair_mode="competitive",
-                    text_det_result=text_results[k],
-                )
-
-            attachment_points = _match_attach_polygons_to_terminal_carbons(
-                polygons=attach_polys, mol_pred=mol_pred, image_shape=(ch, cw)
-            )
-            for ap in attachment_points:
-                idx = ap.get("atom_idx")
-                if idx is not None and idx < len(mol_pred.get("atoms", [])):
-                    if not mol_pred["atoms"][idx].get("ocr_overridden"):
-                        mol_pred["atoms"][idx]["atom_symbol"] = "*"
-                        mol_pred["atoms"][idx]["attachment_point"] = True
-
-            # 再次确认 candidate_atoms 计算与填充
-            if pos_variations:
-                for pv in pos_variations:
-                    if not pv.get("candidate_atoms"):
-                        pv["candidate_atoms"] = position_variation.calculate_ring_vacancies(
-                            mol_pred.get("atoms", []), mol_pred.get("bonds", []),
-                            pv.get("ring_atoms", []), pv.get("branch_nodes", []),
-                        )
 
             meta_data = {
                 "status": "success",

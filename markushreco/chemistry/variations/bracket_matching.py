@@ -1,9 +1,9 @@
 """
-Markush 括号几何配对与下标关联模块 (Bracket Matching)
+Markush Bracket Geometric Pairing and Subscript Association (Bracket Matching)
 ===================================================
-专为 V3 架构设计的轻量几何配对算法。
-直接根据 YOLO-OBB v2 检测结果将左括号、右括号与下标进行拓扑配对，
-不依赖分子键掩膜，不执行破坏性的图像级像素涂白。
+Lightweight geometric pairing algorithm designed for the V3 architecture.
+Topologically pairs opening brackets, closing brackets, and subscripts from YOLO-OBB v2 detections,
+without relying on molecular bond masks or performing destructive pixel erasing.
 """
 
 from typing import Dict, Any, Tuple, List, Optional
@@ -20,7 +20,7 @@ BRACKET_SUBSCRIPT = 2
 
 
 def _filter_detections(result: Any, conf_threshold: float = 0.25) -> Any:
-    """过滤低于置信度阈值的检测结果，支持 Ultralytics Results、字典或列表输入。"""
+    """Filter detection results below confidence threshold; supports Ultralytics Results, dicts, or lists."""
     if result is None:
         return None
 
@@ -59,16 +59,16 @@ def _filter_detections(result: Any, conf_threshold: float = 0.25) -> Any:
 
 
 def _separate_by_class(result: Any) -> Tuple[List[Dict], List[Dict], List[Dict]]:
-    """将 OBB 检测结果按类别分为左括号、右括号、下标三组。
+    """Partition OBB detection results into left brackets, right brackets, and subscripts.
 
-    支持 Ultralytics Results、SimpleResults、或通用字典/列表结构输入。
+    Supports Ultralytics Results, SimpleResults, or generic dict/list input structures.
     """
     if result is None:
         return [], [], []
 
     left_items, right_items, subscript_items = [], [], []
 
-    # 1. 深度学习框架 Results / SimpleResults (包含 .obb 属性)
+    # 1. Deep learning framework Results / SimpleResults (containing .obb attribute)
     obb = getattr(result, "obb", None)
     if obb is not None and len(obb) > 0:
         cls_arr = obb.cls.cpu().numpy().astype(int) - 1
@@ -93,7 +93,7 @@ def _separate_by_class(result: Any) -> Tuple[List[Dict], List[Dict], List[Dict]]
 
         return left_items, right_items, subscript_items
 
-    # 2. 通用列表/字典输入解耦
+    # 2. Decoupled generic list/dict inputs
     raw_items = []
     if isinstance(result, list):
         raw_items = result
@@ -134,13 +134,13 @@ def _pair_brackets_and_subscripts(
     right_items: List[Dict],
     subscript_items: List[Dict],
 ) -> Dict[str, Any]:
-    """贪心距离配对：每个左括号找最近的未配对右括号，再为每对关联邻近下标。"""
+    """Greedy distance pairing: match each left bracket with nearest unpaired right bracket, then associate adjacent subscripts."""
     pairs_dict: Dict[str, Any] = {}
 
     if not left_items or not right_items:
         return pairs_dict
 
-    # --- 左右括号配对 ---
+    # --- Bracket Pairing ---
     used_rights: set = set()
     pair_list: List[Tuple[Dict, Dict]] = []
 
@@ -151,7 +151,7 @@ def _pair_brackets_and_subscripts(
         for r_item in right_items:
             if r_item["index"] in used_rights:
                 continue
-            # 左括号必须严格位于右括号的左边（x 坐标约束）
+            # Left bracket must be strictly to the left of right bracket (x-coordinate constraint)
             if r_item["center"][0] <= l_item["center"][0]:
                 continue
             dist = float(np.linalg.norm(l_item["center"] - r_item["center"]))
@@ -163,7 +163,7 @@ def _pair_brackets_and_subscripts(
             pair_list.append((l_item, best_r))
             used_rights.add(best_r["index"])
 
-    # --- 下标关联：每个下标分配给最近的括号对 ---
+    # --- Subscript Association: assign each subscript to nearest bracket pair ---
     pair_meta = []
     for l_item, r_item in pair_list:
         r_corners = r_item["corners"]
@@ -198,7 +198,7 @@ def _pair_brackets_and_subscripts(
         if best_pair >= 0:
             pair_subs[best_pair].append(s_item)
 
-    # --- 构造输出结构 ---
+    # --- Construct Output Structures ---
     for i, (l_item, r_item) in enumerate(pair_list):
         associated = pair_subs[i]
         subscript_box = None
@@ -229,7 +229,7 @@ def pair_brackets(
     conf_threshold: float = 0.25,
     **kwargs
 ) -> Tuple[Dict[str, Any], Any]:
-    """执行括号与下标过滤及配对，返回 (pairs_dict, filtered_result)。支持 Results、字典或列表。"""
+    """Execute bracket and subscript filtering and pairing; returns (pairs_dict, filtered_result)."""
     filtered_result = _filter_detections(detection_result, conf_threshold)
     left_items, right_items, subscript_items = _separate_by_class(filtered_result)
     pairs_dict = _pair_brackets_and_subscripts(left_items, right_items, subscript_items)
@@ -242,13 +242,13 @@ def resolve_brackets_to_repeat_units(
     image_shape: Optional[Tuple[int, int]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    根据标注的左右括号组件及下标，自动推断包含在括号跨度范围内的内含原子 (inside_atoms)，
-    构造符合 ChemAxon 标准的 repeat_units 字典列表。
+    Infer atoms enclosed within bracket boundaries (inside_atoms) from detected bracket pairs,
+    constructing a list of ChemAxon-compliant repeat_units dictionaries.
 
-    :param atoms: 原子列表 (字典或 AtomNode)
-    :param brackets: 括号组件列表 (包含 left, right, subscript 组件)
-    :param image_shape: 可选的图像尺寸 (height, width)
-    :return: repeat_units 列表
+    :param atoms: List of atoms (dicts or AtomNodes)
+    :param brackets: List of bracket components (left, right, subscript)
+    :param image_shape: Optional image dimensions (height, width)
+    :return: List of repeat_units dictionaries
     """
     if not brackets or not atoms:
         return []
@@ -318,7 +318,7 @@ def resolve_brackets_to_repeat_units(
         right_items = [it for it in items if "right" in it["type"] or it["type"] == "1"]
         sub_items = [it for it in items if "sub" in it["type"] or it["type"] == "2"]
 
-        sub_label = "n"
+        sub_label = ""
         for s in sub_items:
             if s.get("text"):
                 sub_label = str(s["text"]).strip()

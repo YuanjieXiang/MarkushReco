@@ -1,6 +1,6 @@
 /**
  * MarkushReco Pipeline Annotator - Internationalization (i18n) Core Engine
- * 管理多语言字典合并、响应式切换通知、DOM 节点文本与属性自动翻译
+ * Manages multilingual dictionary merging, reactive language switching, and DOM translation
  */
 (function (window) {
   'use strict';
@@ -27,8 +27,8 @@
     }
 
     /**
-     * 语言优先级: 用户显式选择(localStorage.mr_lang) > 浏览器语言 > 英文兜底。
-     * 浏览器语言以 zh 开头(zh-CN / zh-TW / zh-Hans...)时使用简体中文, 其余一律英文。
+     * Language priority: User explicit choice (localStorage.mr_lang) > 'en-US' default.
+     * Default locale is 'en-US' unless explicitly configured.
      */
     _resolveInitialLanguage() {
       const saved = localStorage.getItem('mr_lang');
@@ -45,7 +45,7 @@
         candidates = [];
       }
       for (const lang of candidates) {
-        if (typeof lang === 'string' && /^zh\b/i.test(lang.trim())) return 'zh-CN';
+              // Default to 'en-US' globally unless saved preference exists in localStorage
       }
       return 'en-US';
     }
@@ -85,7 +85,7 @@
         }
         // Strict guard: Never leak Chinese strings into en-US mode
         if (typeof fallback === 'string' && /[\u4e00-\u9fa5]/.test(fallback)) {
-          return '';
+          return key ? (key.split('.').pop() || key) : '';
         }
         if (fallback !== undefined && fallback !== null && fallback !== '') {
           return fallback;
@@ -105,9 +105,10 @@
       const scope = (root && typeof root.querySelectorAll === 'function') ? root : document;
       scope.querySelectorAll('[data-i18n]').forEach((el) => {
         if (el.id === 'crumb-session-name' && window.app?.currentSession?.name) return;
-        if (el.id === 'crumb-file-name' && window.app?.getCurrentTask()) return;
+        if (el.id === 'crumb-file-name' && (typeof window.app?.getCurrentTask === 'function' ? window.app.getCurrentTask() : window.app?.currentTask)) return;
         if (el.id === 'topbar-session-name' && window.app?.currentSession?.name) return;
         if (el.id === 'topbar-mode-badge' && window.app?.pipelineMode) return;
+        if (el.id === 'progress-stats-text' || el.id === 'prog-text-ratio') return;
 
         const text = this.t(el.dataset.i18n);
         if (!text) return;

@@ -10,35 +10,13 @@ import copy
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from markushreco.chemistry.graph_utils import extract_bond_endpoints as _extract_bond_endpoints
+
 log = logging.getLogger(__name__)
 
 
-def _extract_bond_endpoints(b: Any) -> Optional[Tuple[int, int]]:
-    """从字典、对象或元组中安全提取化学键的端点 (u, v)"""
-    if isinstance(b, dict):
-        ep = b.get("endpoint_atoms")
-        if ep is not None and len(ep) >= 2:
-            u, v = ep[0], ep[1]
-        else:
-            u = b.get("source", b.get("u"))
-            v = b.get("target", b.get("v"))
-    elif hasattr(b, "u") and hasattr(b, "v"):
-        u, v = getattr(b, "u"), getattr(b, "v")
-    elif isinstance(b, (list, tuple)) and len(b) >= 2:
-        u, v = b[0], b[1]
-    else:
-        return None
-
-    if u is None or v is None:
-        return None
-    try:
-        return int(u), int(v)
-    except (ValueError, TypeError):
-        return None
-
-
 def _remap_index_list(indices: Optional[List[Any]], mapping: Dict[int, int]) -> List[int]:
-    """根据映射字典安全重映射原子索引列表"""
+    """Safely remap atom index list using mapping dictionary."""
     out: List[int] = []
     for x in indices or []:
         try:
@@ -59,22 +37,22 @@ def prune_position_variation_placeholders(
     attachment_points: Optional[List[Any]] = None,
 ) -> Any:
     """
-    剪除分子图中位于环内部的冗余占位碳原子，将虚线连接直接挂载到真实取代基根原子上。
+    Prune redundant in-ring placeholder carbon atoms, connecting floating bonds directly to real substituent roots.
 
-    :param atoms: 原子列表 (字典或 AtomNode)
-    :param bonds: 化学键列表 (字典、BondEdge 或元组)
-    :param position_variations: 位置异变列表 (字典或 PositionVariationData)
-    :param brackets: 可选的括号列表
-    :param repeat_units: 可选的重复单元列表
-    :param attachment_points: 可选的附着点列表
-    :return: 重新映射索引后的 (atoms, bonds, position_variations) 或包含可选组件的元组
+    :param atoms: List of atoms (dicts or AtomNodes)
+    :param bonds: List of bonds (dicts, BondEdges, or tuples)
+    :param position_variations: Position variation records (dicts or PositionVariationData)
+    :param brackets: Optional bracket records
+    :param repeat_units: Optional repeat unit records
+    :param attachment_points: Optional attachment point records
+    :return: Remapped (atoms, bonds, position_variations) or tuple containing optional records
     """
     if not atoms or not position_variations:
         if brackets is None and repeat_units is None and attachment_points is None:
             return atoms, bonds, position_variations
         return atoms, bonds, position_variations, brackets, repeat_units
 
-    # 1. 构建邻接表以便查找与 anchor 相连的真实取代基根原子
+    # 1. Build adjacency list to locate substituent root atom connected to anchor
     adj_bonds: Dict[int, List[Tuple[int, Any]]] = {i: [] for i in range(len(atoms))}
     for b in bonds:
         ep = _extract_bond_endpoints(b)
@@ -106,26 +84,26 @@ def prune_position_variation_placeholders(
 
         branch_set = set(branch_nodes)
 
-        # 寻找与 anchor 相连的真实取代基根原子 subst_root (在 branch_nodes 中且非环原子)
+        # Locate real substituent root atom subst_root connected to anchor (in branch_nodes and exocyclic)
         candidates: List[int] = []
         for neighbor, _ in adj_bonds.get(anchor, []):
             if neighbor != anchor and neighbor in branch_set and neighbor not in ring_atoms:
                 candidates.append(neighbor)
 
-        # 兜底：若 branch_set 未包含该邻居，但邻居非环原子且在分子内
+        # Fallback: if neighbor not in branch_set but is exocyclic and valid
         if not candidates:
             for neighbor, _ in adj_bonds.get(anchor, []):
                 if neighbor != anchor and neighbor not in ring_atoms:
                     candidates.append(neighbor)
 
         if not candidates:
-            # 该 anchor 没有向外的连接键 (可能本身已是孤立原子或已被剪除)，不予剪除
+            # Anchor has no outgoing bonds (isolated atom or already pruned); skip pruning
             continue
 
         subst_root = candidates[0]
         dead_anchors.add(anchor)
 
-        # 更新当前 PV
+        # Update current PV record
         if isinstance(pv, dict):
             pv["anchor_idx"] = subst_root
             pv["branch_nodes"] = [x for x in branch_nodes if x != anchor]
@@ -140,7 +118,7 @@ def prune_position_variation_placeholders(
             return atoms, bonds, position_variations
         return atoms, bonds, position_variations, brackets, repeat_units
 
-    # 2. 构建旧索引到新索引的紧凑映射表
+    # 2. Build compact old_to_new index mapping
     old_to_new: Dict[int, int] = {}
     new_atoms: List[Any] = []
     for i, a in enumerate(atoms):
@@ -160,7 +138,7 @@ def prune_position_variation_placeholders(
         else:
             new_atoms.append(a)
 
-    # 3. 过滤并重映射化学键
+    # 3. Filter and remap chemical bonds
     new_bonds: List[Any] = []
     for b in bonds:
         ep = _extract_bond_endpoints(b)
@@ -197,7 +175,7 @@ def prune_position_variation_placeholders(
             new_b[1] = nv
             new_bonds.append(tuple(new_b) if isinstance(b, tuple) else new_b)
 
-    # 4. 重映射 position_variations
+    # 4. Remap position_variations
     new_pvs: List[Any] = []
     for pv in position_variations:
         if isinstance(pv, dict):
@@ -219,7 +197,7 @@ def prune_position_variation_placeholders(
             setattr(pv_copy, "candidate_atoms", _remap_index_list(getattr(pv_copy, "candidate_atoms", []), old_to_new))
             new_pvs.append(pv_copy)
 
-    # 5. 重映射 repeat_units
+    # 5. Remap repeat_units
     new_rus: Optional[List[Any]] = None
     if repeat_units is not None:
         new_rus = []
@@ -246,12 +224,12 @@ def prune_position_variation_placeholders(
                 setattr(ru_copy, "crossing_bonds", new_cbs)
                 new_rus.append(ru_copy)
 
-    # 6. 重映射 brackets (若有)
+    # 6. Remap brackets (if present)
     new_brackets: Optional[List[Any]] = None
     if brackets is not None:
         new_brackets = [copy.copy(br) for br in brackets]
 
-    # 7. 重映射 attachment_points (若有)
+    # 7. Remap attachment_points (if present)
     if attachment_points is not None:
         for ap in attachment_points:
             a_idx = ap.get("atom_idx") if isinstance(ap, dict) else getattr(ap, "atom_idx", None)
@@ -264,3 +242,13 @@ def prune_position_variation_placeholders(
     if brackets is None and repeat_units is None and attachment_points is None:
         return new_atoms, new_bonds, new_pvs
     return new_atoms, new_bonds, new_pvs, new_brackets, new_rus
+
+
+# Backward-compatible and domain-facing alias
+prune_placeholders = prune_position_variation_placeholders
+
+__all__ = [
+    "prune_position_variation_placeholders",
+    "prune_placeholders",
+]
+

@@ -2,11 +2,13 @@
 
 import logging
 import os
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from markushreco.api import detect_layout_boxes, recognize_table
 from markushreco.api.layout import parse_pdf_page_layout
+from markushreco.api.pdf_text import extract_pdf_table_from_rect
 from markushreco.vision.document.ocr_corrector import ChemOcrCorrector
 from .common import _DOC_INFERENCE_LOCK, _parse_html_table, _rows_to_html, _rows_to_markdown
 from .doc_utils import dedup_text_regions, is_box_duplicate, is_ignorable_bbox, is_table_mostly_molecules
@@ -76,6 +78,26 @@ def is_mol_covered(mb: List[int], container_bboxes: List[List[int]]) -> bool:
     return False
 
 
+_CHEMICAL_ATOM_OR_NOISE_RE = re.compile(
+    r"^(?:[A-Z][a-z]?\d*|OH|NH2?|NO2?|OMe|OEt|OBn|OAc|CF3|CCl3|CH3|CO2[A-Za-z0-9]*|COOH|SO3H|CN|SH|SMe|SEt|NMe2|NEt2|Boc|Cbz|Me|Et|Pr|iPr|Bu|tBu|Ph|Bn|R\d*|X\d*|Ar\d*|\[\d*\*\]|[=~\|\-\–\\/_\.\:\*\+]+)$",
+    re.IGNORECASE,
+)
+
+
+def _is_atom_or_bond_noise_in_mol(bbox: List[int], text: str, mol_bboxes: List[List[int]]) -> bool:
+    """Filter out atomic labels, terminal groups, and bond fragments detected inside molecular bboxes."""
+    if not text or not mol_bboxes or len(bbox) != 4:
+        return False
+    s = text.strip()
+    if not _CHEMICAL_ATOM_OR_NOISE_RE.match(s):
+        return False
+    cx, cy = (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
+    for mx1, my1, mx2, my2 in mol_bboxes:
+        if (mx1 - 2) <= cx <= (mx2 + 2) and (my1 - 2) <= cy <= (my2 + 2):
+            return True
+    return False
+
+
 def _is_strictly_inside_mol_core(bbox: List[int], mol_bboxes: List[List[int]]) -> bool:
     cx, cy = (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
     bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
@@ -137,6 +159,8 @@ def _extract_pdf_figure_texts(
                         raw_t = "".join(s.get("text", "") for s in ln.get("spans", [])).strip()
                         clean_t = corrector.correct_text(raw_t) if (raw_t and corrector) else raw_t
                         if clean_t:
+                            if _is_atom_or_bond_noise_in_mol(bx, clean_t, mol_bboxes):
+                                continue
                             out.append({"category": "text", "bbox": bx, "polygon": [[bx[0], bx[1]], [bx[2], bx[1]], [bx[2], bx[3]], [bx[0], bx[3]]], "text": clean_t, "table_html": "", "table_md": "", "score": 0.99, "linked_mol_id": None})
         finally:
             doc.close()
@@ -193,6 +217,8 @@ def _detect_and_recognize_figure_texts(
                 score = float(rec_info[1]) if isinstance(rec_info, (list, tuple)) and len(rec_info) > 1 else 1.0
                 clean_txt = corrector.correct_text(raw_txt) if (raw_txt and corrector) else raw_txt
                 if clean_txt:
+                    if _is_atom_or_bond_noise_in_mol(abs_bx, clean_txt, mol_bboxes):
+                        continue
                     text_regions.append({"category": "text", "bbox": abs_bx, "polygon": [[abs_bx[0], abs_bx[1]], [abs_bx[2], abs_bx[1]], [abs_bx[2], abs_bx[3]], [abs_bx[0], abs_bx[3]]], "text": clean_txt, "table_html": "", "table_md": "", "score": score, "linked_mol_id": None})
         return text_regions
 
@@ -222,6 +248,8 @@ def _detect_and_recognize_figure_texts(
     for bx, txt in zip(candidate_bboxes, recognize_crops_batch(crops_to_rec, text_rec_getter, corrector=corrector)):
         clean_txt = (txt or "").strip()
         if clean_txt:
+            if _is_atom_or_bond_noise_in_mol(bx, clean_txt, mol_bboxes):
+                continue
             text_regions.append({"category": "text", "bbox": bx, "polygon": [[bx[0], bx[1]], [bx[2], bx[1]], [bx[2], bx[3]], [bx[0], bx[3]]], "text": clean_txt, "table_html": "", "table_md": "", "score": 1.0, "linked_mol_id": None})
     return text_regions
 
@@ -273,12 +301,21 @@ def extract_pruned_doc_regions(
         t_md = (tbl.get("markdown", "") if isinstance(tbl, dict) else getattr(tbl, "markdown", "")) or ""
         t_score = float((tbl.get("score", 1.0) if isinstance(tbl, dict) else getattr(tbl, "score", 1.0)) or 1.0)
         if not t_html and not t_md:
-            try:
-                with _DOC_INFERENCE_LOCK:
-                    t_res = recognize_table(img, bbox=[x1, y1, x2, y2], corrector=corrector)
-                t_html, t_md = t_res.get("html", ""), t_res.get("markdown", "")
-            except Exception as e_tbl:
-                log.debug(f"Table crop OCR warning: {e_tbl}")
+            if pdf_path and os.path.exists(str(pdf_path)):
+                try:
+                    pdf_tbl = extract_pdf_table_from_rect(pdf_path, page_index or 1, [x1, y1, x2, y2], page_size=(w, h))
+                    if pdf_tbl and pdf_tbl.get("rows"):
+                        cleaned_rows = corrector.correct_table(pdf_tbl["rows"]) if corrector else pdf_tbl["rows"]
+                        t_html, t_md = _rows_to_html(cleaned_rows), _rows_to_markdown(cleaned_rows)
+                except Exception as e_pt:
+                    log.debug("PDF rect table extraction fallback in pruning: %s", e_pt)
+            if not t_html and not t_md:
+                try:
+                    with _DOC_INFERENCE_LOCK:
+                        t_res = recognize_table(img, bbox=[x1, y1, x2, y2], corrector=corrector)
+                    t_html, t_md = t_res.get("html", ""), t_res.get("markdown", "")
+                except Exception as e_tbl:
+                    log.debug(f"Table crop OCR warning: {e_tbl}")
         elif t_html and corrector is not None:
             try:
                 parsed_rows = _parse_html_table(t_html)

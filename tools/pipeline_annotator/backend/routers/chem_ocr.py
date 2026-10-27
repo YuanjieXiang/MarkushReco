@@ -31,7 +31,7 @@ class ReocrAtomPatchRequest(BaseModel):
 
 @router.post("/api/chem/reocr-atom-patch")
 def reocr_atom_patch_api(req: ReocrAtomPatchRequest) -> Dict[str, Any]:
-    """局部原子拉框重识别接口：裁剪指定 ROI 区域图像，调用文本识别模型并归一化为标准原子结构"""
+    """Local atom ROI re-recognition API: crops target ROI, executes OCR, and normalizes into standard atom structure"""
     img = None
     if req.image_base64:
         try:

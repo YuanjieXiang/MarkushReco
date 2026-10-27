@@ -8,6 +8,10 @@
   const STORAGE_KEY = 'mr_custom_shortcuts';
 
   const DEFAULT_SHORTCUTS = {
+    // Global Navigation (Q / E)
+    'global.prev': { key: 'q', ctrl: false, alt: false, shift: false, labelKey: 'shortcuts.cfg.prevItem', label: '上一页/上一分子 (同类快速切换)', labelEn: 'Previous Page / Molecule', group: 'global' },
+    'global.next': { key: 'e', ctrl: false, alt: false, shift: false, labelKey: 'shortcuts.cfg.nextItem', label: '下一页/下一分子 (同类快速切换)', labelEn: 'Next Page / Molecule', group: 'global' },
+
     // Box Annotation Workbench (doc / separator)
     'stage1.draw': { key: 'r', ctrl: false, alt: false, shift: false, labelKey: 'shortcuts.cfg.draw', label: '拉框添加选区', labelEn: 'Draw Box Region', group: 'stage1' },
     'stage_doc.catMol': { key: '1', ctrl: false, alt: false, shift: false, labelKey: 'shortcuts.cfg.catMol', label: '分类：分子框', labelEn: 'Category: Molecule', group: 'stage1' },
@@ -26,6 +30,7 @@
   };
 
   const GROUP_NAMES = {
+    global: { key: 'shortcuts.cfg.groupGlobal', zh: '全局快速流转 (同类页面/分子切换)', en: 'Global Navigation' },
     stage1: { key: 'shortcuts.cfg.groupBox', zh: '标注工作台 (拉框与分类)', en: 'Annotation Workbench (Draw & Category)' },
     stage2: { key: 'shortcuts.cfg.groupMol', zh: '分子拓扑精修 (OCSR 编辑)', en: '2D Molecule Editor (OCSR)' },
   };
@@ -208,16 +213,30 @@
     saveFromUI(container) {
       if (!container) return;
       const updated = { ...(this._shortcuts || DEFAULT_SHORTCUTS) };
+      const seen = {};
+      let hasConflict = false;
       container.querySelectorAll('.shortcut-input').forEach(inp => {
+        inp.style.borderColor = '';
         const id = inp.dataset.scId;
         const val = inp.value.trim();
         if (id && val && updated[id]) {
           const parsed = this.parseShortcut(val);
           if (parsed && parsed.key) {
+            const combo = `${updated[id].group || 'global'}:${parsed.ctrl ? 'c+' : ''}${parsed.alt ? 'a+' : ''}${parsed.shift ? 's+' : ''}${parsed.key.toLowerCase()}`;
+            if (seen[combo]) {
+              inp.style.borderColor = 'var(--text-danger, #ef4444)';
+              hasConflict = true;
+            } else {
+              seen[combo] = id;
+            }
             updated[id] = { ...updated[id], ...parsed };
           }
         }
       });
+      if (hasConflict) {
+        const app = window.app || window.PipelineAnnotatorApp;
+        app?.showToast?.(tr('shortcuts.cfg.conflictWarn', '检测到同组内存在重复快捷键，请修改冲突标红项', 'Duplicate shortcut detected in the same group; please adjust highlighted keys'), 'warning', 2500);
+      }
       this.save(updated);
     }
   };

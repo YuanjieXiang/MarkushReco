@@ -1,6 +1,6 @@
 /**
  * Stage 2 Molecule SMILES Bar Handlers
- * 包含 SMILES 栏渲染、剪贴板复制/粘贴、实时重算与超原子基团一键展开
+ * SMILES bar rendering, clipboard copy/paste, real-time recalculation, and superatom expansion.
  */
 (function (window) {
   'use strict';

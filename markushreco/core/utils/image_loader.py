@@ -1,4 +1,4 @@
-"""用于加载图像"""
+"""Image loading and color conversion utilities."""
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Union
@@ -9,6 +9,37 @@ from PIL import Image, UnidentifiedImageError
 
 # root_dir = Path(__file__).resolve().parent
 InputType = Union[str, np.ndarray, bytes, Path, Image.Image]
+
+
+def ensure_bgr_image(
+    img: Union[str, Path, np.ndarray, Image.Image],
+    contiguous: bool = False,
+) -> np.ndarray:
+    """Standardize input image (path, PIL Image, or numpy array) to 3-channel uint8 BGR array."""
+    if isinstance(img, (str, Path)):
+        p = str(Path(img).resolve())
+        mat = cv2.imread(p)
+        if mat is None:
+            raise ValueError(f"Failed to read image from path: {p}")
+    elif isinstance(img, Image.Image):
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        mat = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+    elif isinstance(img, np.ndarray):
+        mat = img
+        if mat.ndim == 2:
+            mat = cv2.cvtColor(mat, cv2.COLOR_GRAY2BGR)
+        elif mat.ndim == 3:
+            if mat.shape[2] == 1:
+                mat = cv2.cvtColor(mat[:, :, 0], cv2.COLOR_GRAY2BGR)
+            elif mat.shape[2] == 4:
+                mat = cv2.cvtColor(mat, cv2.COLOR_BGRA2BGR)
+    else:
+        raise TypeError(f"Unsupported image type: {type(img)}")
+
+    if contiguous:
+        mat = np.ascontiguousarray(mat)
+    return mat
 
 
 class ImageLoader:
@@ -117,21 +148,21 @@ class ImageLoader:
     @staticmethod
     def cvt_four_to_three(img: np.ndarray) -> np.ndarray:
         """RGBA → RGB with white background"""
-        # 分离通道
+        # Split channels
         r, g, b, a = cv2.split(img)
 
-        # 将 Alpha 通道归一化到 [0, 1] 范围
+        # Normalize alpha channel to [0, 1]
         a = a.astype(np.float32) / 255.0
 
-        # 计算白色背景的 RGB 值
-        white_bg = np.ones_like(r) * 255  # 白色背景 (255, 255, 255)
+        # Compute white background RGB values
+        white_bg = np.ones_like(r) * 255  # White background (255, 255, 255)
 
-        # 将图像与白色背景混合
+        # Blend foreground image with white background
         r = (r * a + white_bg * (1 - a)).astype(np.uint8)
         g = (g * a + white_bg * (1 - a)).astype(np.uint8)
         b = (b * a + white_bg * (1 - a)).astype(np.uint8)
 
-        # 合并通道
+        # Merge channels
         new_img = cv2.merge((b, g, r))
         return new_img
 

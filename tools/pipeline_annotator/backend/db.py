@@ -9,7 +9,7 @@ log = logging.getLogger(__name__)
 
 
 class DatabaseManager:
-    """负责 SQLite 连接池管理、WAL 并发模式配置与数据库 Schema 初始化及迁移"""
+    """SQLite connection management, WAL concurrency configuration, and schema migration"""
 
     def __init__(self, db_path: Path):
         self.db_path = db_path

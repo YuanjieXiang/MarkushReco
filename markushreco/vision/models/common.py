@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""模型抽象基类与公共契约定义模块。
+"""Model abstract base classes and common contract definitions.
 
-只保留核心模型抽象接口 (BaseModel, BaseDetectionModel, BaseRecognitionModel 等)，
-可视化与数据结构分别代理至 markushreco.core.utils.visualize 与 .obb_utils。
+Preserves core model abstract interfaces (BaseModel, BaseDetectionModel, BaseRecognitionModel, etc.),
+visualizations and data structures delegated to core.utils.visualize and .obb_utils.
 """
 
 import gc
@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Type, TypeVar, Union
 
 import numpy as np
+import logging
+logger = logging.getLogger(__name__)
 import torch
 from PIL import Image
 
@@ -32,7 +34,7 @@ T = TypeVar("T", bound="BaseModel")
 
 @dataclass(frozen=True)
 class ModelConfig:
-    """统一模型配置类，使用 frozen=True 确保配置在加载后不可篡改。"""
+    """Unified model configuration class, frozen=True ensures immutability."""
     model_path: str
     device: str = "cpu"
     model_name: Optional[str] = None
@@ -41,7 +43,7 @@ class ModelConfig:
 
 
 class BaseModel(ABC):
-    """模型抽象基类，支持上下文管理协议与显存/内存释放。"""
+    """Model abstract base class, supporting context management protocol and resource release."""
 
     def __init__(self, config: ModelConfig):
         self.config = config
@@ -49,24 +51,24 @@ class BaseModel(ABC):
 
     @abstractmethod
     def predict(self, images: List[Union[Image.Image, np.ndarray]], **kwargs) -> List[Any]:
-        """图像预测接口。"""
+        """Image prediction interface."""
         if not self.is_ready:
             raise RuntimeError(f"Model {self.config.model_name} is not loaded. Call load_model() first.")
 
     @classmethod
     @abstractmethod
     def load_model(cls: Type[T], config: ModelConfig) -> T:
-        """加载模型的工厂方法。"""
+        """Model loading factory method."""
         pass
 
     @staticmethod
     @abstractmethod
     def visualize(image: Union[Image.Image, np.ndarray], prediction: Any, **kwargs) -> np.ndarray:
-        """模型输出可视化接口。"""
+        """Model output visualization interface."""
         pass
 
     def release(self):
-        """统一释放模型资源及 CUDA 显存。"""
+        """Unified release of model resources and CUDA VRAM."""
         if hasattr(self, 'model') and self.model is not None:
             del self.model
             self.model = None
@@ -76,8 +78,8 @@ class BaseModel(ABC):
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
                 torch.cuda.ipc_collect()
-        except Exception:
-            pass
+        except (ImportError, RuntimeError, OSError) as e:
+            logger.debug("PyTorch CUDA cleanup skipped: %s", e)
 
     def __enter__(self):
         return self
@@ -90,7 +92,7 @@ class BaseModel(ABC):
 
 
 class BaseDetectionModel(BaseModel):
-    """目标检测与区域提取抽象基类。几何裁剪委托至 utils.geometry，绘制委托至 utils.visualize。"""
+    """Target detection and region extraction abstract base class. Cropping delegated to geometry, rendering to visualize."""
 
     @abstractmethod
     def predict(self, images: List[Union[Image.Image, np.ndarray]], **kwargs) -> List[Dict[str, Any]]:
@@ -106,7 +108,7 @@ class BaseDetectionModel(BaseModel):
 
 
 class BaseRecognitionModel(BaseModel):
-    """化学结构与拓扑图识别抽象基类 (OCSR)。"""
+    """Chemical structure and topology recognition abstract base class (OCSR)."""
 
     @abstractmethod
     def predict(self, images: List[Union[Image.Image, np.ndarray]], **kwargs) -> List[Dict[str, Any]]:
@@ -114,7 +116,7 @@ class BaseRecognitionModel(BaseModel):
 
     @staticmethod
     def clean_isolated_fragments(output: Dict[str, Any]) -> Dict[str, Any]:
-        """清洗误识别的孤立括号碎片原子 ('(' 或 ')') 并重排键索引。"""
+        """Clean misidentified orphan bracket fragment atoms ('(' or ')') and reindex bonds."""
         atoms, bonds = output.get('atoms', []), output.get('bonds', [])
         if not atoms:
             return output
@@ -123,8 +125,8 @@ class BaseRecognitionModel(BaseModel):
             u, v = b.get('endpoint_atoms', (b.get('source'), b.get('target')))
             try:
                 bonded.update([int(u), int(v)])
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as e:
+                logger.debug("Bond endpoint parsing skipped for (%s, %s): %s", u, v, e)
         skip = {
             i for i, a in enumerate(atoms) if i not in bonded
             and str(a.get('atom_symbol', 'C')).strip('[]') in ('(', ')')
@@ -153,7 +155,7 @@ class BaseRecognitionModel(BaseModel):
 
 
 class BaseTextRecognitionModel(BaseModel):
-    """文本行与字符识别抽象基类。"""
+    """Text line and character recognition abstract base class."""
 
     @abstractmethod
     def predict(self, images: List[Union[Image.Image, np.ndarray]], **kwargs) -> List[Dict[str, Any]]:
@@ -165,7 +167,7 @@ class BaseTextRecognitionModel(BaseModel):
 
 
 class BaseDocParsingModel(BaseModel):
-    """整页文档与版面分析抽象基类。"""
+    """Full-page document and layout analysis abstract base class."""
 
     @abstractmethod
     def predict(self, images: List[Union[Image.Image, np.ndarray]], **kwargs) -> List[Dict[str, Any]]:

@@ -140,6 +140,12 @@ class DocumentPipelineResult:
     def has_scaffold(self) -> bool:
         return bool(self.scaffold_cxsmiles)
 
+    def to_patent_document(self, doc_id: str = "", source_path: Optional[str] = None) -> Any:
+        """Convert this pipeline result into a typed PatentDocument domain aggregate."""
+        from markushreco.domain.document import PatentDocument
+
+        return PatentDocument.from_pipeline_result(self, doc_id=doc_id, source_path=source_path)
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert result to JSON-serializable dictionary."""
         return {

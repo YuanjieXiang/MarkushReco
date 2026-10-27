@@ -10,14 +10,14 @@ log = logging.getLogger(__name__)
 
 
 def pick_directory_native(initialdir: Optional[str] = None, title: str = "Select Workspace Directory with Images") -> Dict[str, Any]:
-    """通过隔离子进程调起 Windows 原生文件夹选择窗口，彻底杜绝主进程 COM 冲突与线程假死"""
+    """Invokes Windows native folder browser via isolated subprocess, eliminating COM conflicts and thread deadlocks"""
     if "MARKUSH_PICKER_OVERRIDE_DIR" in os.environ:
         p = os.environ["MARKUSH_PICKER_OVERRIDE_DIR"]
         return {"path": str(Path(p).resolve()), "cancelled": False} if p else {"path": "", "cancelled": True}
 
     init_dir = str(Path(initialdir).resolve()) if initialdir and Path(initialdir).exists() else ""
 
-    # 方案 1: 独立 Python 子进程 (具有独立干净的 STA COM 套间与窗口句柄)
+    # Option 1: Isolated Python subprocess with dedicated STA COM apartment
     script = f"""
 import sys
 import json
@@ -58,7 +58,7 @@ except Exception as e:
     except Exception as e:
         log.warning(f"Python native picker failed: {e}")
 
-    # 方案 2: Windows 原生 PowerShell STA FolderBrowserDialog 兜底
+    # Option 2: Windows native PowerShell STA FolderBrowserDialog fallback
     ps_cmd = f"""
 Add-Type -AssemblyName System.Windows.Forms
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog

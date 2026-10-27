@@ -1,4 +1,4 @@
-"""取代基文本检测与原子坐标几何空间投影、命中与匹配启发式模块。"""
+"""Substituent Text Detection, Geometric Coordinate Projection, Hit Testing, and Matching Module."""
 
 import logging
 from typing import Any, Dict, List, Tuple, Optional
@@ -13,7 +13,7 @@ def extract_text_boxes_and_crops(
     image: np.ndarray,
     det: Any,
 ) -> Tuple[List[Tuple[float, float, float, float]], List[np.ndarray]]:
-    """从检测结果 det 中提取合法文本边界框 (xmin, ymin, xmax, ymax) 及图像切片 crops。"""
+    """Extract valid text bounding boxes (xmin, ymin, xmax, ymax) and image crops from detections."""
     if image is None or det is None:
         return [], []
     obb = getattr(det, 'obb', None)
@@ -29,6 +29,8 @@ def extract_text_boxes_and_crops(
     boxes: List[Tuple[float, float, float, float]] = []
     crops: List[np.ndarray] = []
 
+    from markushreco.core.utils.geometry import expand_bbox_for_crop
+
     for corners in corners_arr:
         xs = corners[:, 0]
         ys = corners[:, 1]
@@ -38,7 +40,8 @@ def extract_text_boxes_and_crops(
         ymax = int(min(h, np.ceil(ys.max())))
         if xmax <= xmin or ymax <= ymin:
             continue
-        crop = image[ymin:ymax, xmin:xmax]
+        c_xmin, c_ymin, c_xmax, c_ymax = expand_bbox_for_crop((xmin, ymin, xmax, ymax), (h, w), ratio=0.05, min_pad_px=2)
+        crop = image[c_ymin:c_ymax, c_xmin:c_xmax]
         if crop.size == 0:
             continue
         boxes.append((float(xmin), float(ymin), float(xmax), float(ymax)))
@@ -52,7 +55,7 @@ def _run_ocr(
     text_recognizer,
     return_det: bool = False,
 ) -> Any:
-    """运行两阶段 OCR 检测与识别。"""
+    """Execute two-stage OCR detection and recognition pipeline."""
     if image is None:
         return ([], None) if return_det else []
     try:
@@ -92,8 +95,14 @@ def _run_ocr(
 def _atoms_inside_box(
     atom_pixels: List[Tuple[float, float]],
     bbox: Tuple[float, float, float, float],
+    margin_px: float = 0.0,
 ) -> List[int]:
     xmin, ymin, xmax, ymax = bbox
+    if margin_px > 0.0:
+        xmin -= margin_px
+        ymin -= margin_px
+        xmax += margin_px
+        ymax += margin_px
     return [i for i, (px, py) in enumerate(atom_pixels) if xmin <= px <= xmax and ymin <= py <= ymax]
 
 
@@ -132,7 +141,7 @@ def _compute_atom_degrees(
 
 
 def _in_same_component(adj_list: Dict[int, List[int]], u: int, v: int) -> bool:
-    """BFS 判断图中的两个节点是否处于同一个连通分支。"""
+    """BFS check if two nodes in molecular graph belong to the same connected component."""
     if u == v:
         return True
     visited, q = {u}, [u]
@@ -156,7 +165,7 @@ def _find_endpoint_candidate(
     img_w: int,
     img_h: int,
 ) -> Optional[int]:
-    """无原子在框内时，扩张短边 100% 就近查找候选端点原子 (连通量=1)。"""
+    """Expand short edge by 100% to locate nearest candidate terminal atom (degree=1) when no atoms lie inside box."""
     expanded_bbox = _expand_box(bbox, 1.0, img_w, img_h)
     nearby_indices = _atoms_inside_box(atom_pixels, expanded_bbox)
     candidate_indices = [

@@ -7,15 +7,8 @@
 (function (window) {
   'use strict';
 
-  function t(key, zhFb, enFb) {
-    const isEn = window.MRI18n && typeof window.MRI18n.getLang === 'function' && window.MRI18n.getLang() === 'en-US';
-    const fb = isEn ? (enFb || zhFb) : zhFb;
-    return window.MRI18n ? window.MRI18n.t(key, fb) : fb;
-  }
-
-  function escAttr(str) {
-    return String(str ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  }
+  const t = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, (window.MRI18n.getLang?.() === 'en-US' ? (en || zh) : zh)) : (en || zh));
+  const escAttr = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const StageDocMarkush = {
     getLinkedMolIds(box) {
@@ -103,6 +96,19 @@
           table_md: box.table_md || '', table_html: box.table_html || '',
           rows: box.rows || null, scaffold_cxsmiles: cxsmiles, r_symbols: rSymbols, use_llm: Boolean(useLlm),
         });
+        if (!res || res.success === false) {
+          if (useLlm) {
+            app?.showErrorDialog?.({
+              title: t('stage.doc.markushLlmFailed', '大模型提取取代基失败', 'LLM Substituent Extraction Failed'),
+              code: res?.error_code || 'LLM_ERROR',
+              message: res?.error || '模型调用失败，未返回有效数据',
+              suggestion: res?.suggestion || '请检查服务器外网网络连通性或配置有效的 API 密钥。',
+              details: res?.details,
+              showSettingsBtn: res?.error_code === 'MISSING_API_KEY',
+            });
+          }
+          return;
+        }
         if (res && Array.isArray(res.entries)) {
           box.markush_entries = res.entries.map((e) => ({
             compound_id: String(e.compound_id || ''), scaffold_id: String(e.scaffold_id || ''),
@@ -112,14 +118,14 @@
           box.markush_properties = Array.isArray(res.properties) && res.properties.length ? [...res.properties] : [];
           this._collectColumns(box);
           box.markush_manual_override = Boolean(useLlm);
+          const hasRCols = (box.markush_r_groups && box.markush_r_groups.length > 0) ||
+            (box.markush_entries && box.markush_entries.some(e => e.r_groups && Object.keys(e.r_groups).length > 0));
           if (!isTable && box.markush_entries.length > 0 && !box.user_text_type_override && (!box.text_type || box.text_type === 'other_text')) {
-            box.text_type = box.role = 'substituent_text';
+            box.text_type = box.role = hasRCols ? 'substituent_text' : 'label_text';
             box.is_label = true; box.is_caption = false;
-            if (!this.getLinkedMolIds(box).length && app?.docBoxEditor?.boxes) {
-              const scafIds = app.docBoxEditor.boxes
-                .filter((b) => b && (b.category === 'molecule' || b.category === 'mol') && (b.role === 'scaffold' || b.is_scaffold))
-                .map((b) => b.mol_id || b.label).filter(Boolean);
-              if (scafIds.length) this.setLinkedMolIds(box, [scafIds[0]]);
+            if (hasRCols && !this.getLinkedMolIds(box).length && app?.docBoxEditor?.boxes) {
+              const scaf = app.docBoxEditor.boxes.find(b => b && (b.category === 'molecule' || b.category === 'mol') && (b.role === 'scaffold' || b.is_scaffold));
+              if (scaf) this.setLinkedMolIds(box, [scaf.mol_id || scaf.label].filter(Boolean));
             }
           }
           this._persistIfEnabled(app);
@@ -130,7 +136,15 @@
           app?.showToast?.(msg, cnt > 0 ? 'success' : 'info', 2000);
         }
       } catch (err) {
-        if (useLlm) app?.showToast?.(`${t('stage.doc.markushLlmFailed', '大模型提取失败', 'LLM extraction failed')}: ${err.message}`, 'error', 2500);
+        if (useLlm) {
+          app?.showErrorDialog?.({
+            title: t('stage.doc.markushLlmFailed', '大模型提取取代基失败', 'LLM Substituent Extraction Failed'),
+            code: 'REQUEST_FAILED',
+            message: err.message,
+            suggestion: '请检查网络连接及后台服务是否正常运行。',
+            details: err.stack,
+          });
+        }
       }
       const targetEl = container || document.getElementById('region-markush-structured-section');
       if (targetEl) this.renderMarkushSection(targetEl, app, box);
@@ -142,7 +156,9 @@
       const entries = Array.isArray(box.markush_entries) ? box.markush_entries : [];
       const { rCols, propCols } = this._collectColumns(box);
       const cols = [...rCols, ...propCols], linkedIds = this.getLinkedMolIds(box), multiScaf = linkedIds.length > 1;
-      const linkedLabel = linkedIds.length ? linkedIds.join(', ') : t('stage.doc.unpairedShort', '未关联骨架', 'Unpaired');
+      const defaultUnpaired = rCols.length === 0 ? t('stage.doc.unpairedMolShort', '未关联分子', 'Unpaired') : t('stage.doc.unpairedShort', '未关联骨架', 'Unpaired');
+      const linkedLabel = linkedIds.length ? linkedIds.join(', ') : defaultUnpaired;
+      const titleText = (rCols.length === 0 && propCols.length > 0) ? t('stage.doc.compoundTitle', '结构化化合物信息', 'Structured Compound Info') : ((rCols.length > 0 && propCols.length > 0) ? t('stage.doc.markushCompoundTitle', '结构化 Markush / 化合物信息', 'Structured Markush / Compound Info') : t('stage.doc.markushTitle', '结构化 Markush 信息', 'Structured Markush Info'));
 
       const headerCells = cols.map((col, cIdx) => {
         const isProp = propCols.includes(col), colColor = isProp ? '#10b981' : 'var(--accent-blue)', tag = isProp ? 'P' : 'R';
@@ -173,7 +189,7 @@
         <div class="accordion-header" style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; padding:8px 10px; cursor:pointer;">
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <span class="accordion-arrow">▼</span>
-            <span style="font-size:12px; font-weight:700; color:var(--text-main);">${t('stage.doc.markushTitle', '结构化 Markush 信息', 'Structured Markush Info')} (${entries.length})</span>
+            <span style="font-size:12px; font-weight:700; color:var(--text-main);">${titleText} (${entries.length})</span>
             <span class="font-mono" style="font-size:11px; color:var(--accent-blue); background:var(--bg-input); padding:1px 6px; border-radius:4px;">${escAttr(linkedLabel)}</span>
           </div>
           <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
@@ -202,39 +218,29 @@
       sectionEl.querySelector('#btn-mk-add-row')?.addEventListener('click', () => {
         if (!Array.isArray(box.markush_entries)) box.markush_entries = [];
         const { rCols, propCols } = this._collectColumns(box);
-        const rMap = {}, pMap = {};
-        rCols.forEach((c) => { rMap[c] = ''; });
-        propCols.forEach((p) => { pMap[p] = ''; });
-        box.markush_entries.push({ compound_id: `${box.markush_entries.length + 1}`, scaffold_id: '', r_groups: rMap, properties: pMap });
-        box.markush_manual_override = true;
-        this.renderMarkushSection(sectionEl, app, box);
-        this._persistIfEnabled(app);
+        box.markush_entries.push({ compound_id: `${box.markush_entries.length + 1}`, scaffold_id: '', r_groups: Object.fromEntries(rCols.map(c => [c, ''])), properties: Object.fromEntries(propCols.map(p => [p, ''])) });
+        box.markush_manual_override = true; this.renderMarkushSection(sectionEl, app, box); this._persistIfEnabled(app);
       });
       sectionEl.querySelector('#btn-mk-add-col')?.addEventListener('click', () => {
         const { rCols } = this._collectColumns(box);
         let idx = rCols.length + 1;
         while (rCols.includes(`R${idx}`)) idx++;
         const newCol = `R${idx}`;
-        rCols.push(newCol);
-        box.markush_r_groups = rCols;
-        (box.markush_entries || []).forEach((ent) => { if (!ent.r_groups) ent.r_groups = {}; if (!(newCol in ent.r_groups)) ent.r_groups[newCol] = ''; });
-        box.markush_manual_override = true;
-        this.renderMarkushSection(sectionEl, app, box);
-        this._persistIfEnabled(app);
+        rCols.push(newCol); box.markush_r_groups = rCols;
+        (box.markush_entries || []).forEach(ent => { ent.r_groups = ent.r_groups || {}; if (!(newCol in ent.r_groups)) ent.r_groups[newCol] = ''; });
+        box.markush_manual_override = true; this.renderMarkushSection(sectionEl, app, box); this._persistIfEnabled(app);
       });
       sectionEl.querySelector('#btn-mk-add-prop')?.addEventListener('click', () => {
         const { propCols } = this._collectColumns(box);
         const defaults = ['IC50 (nM)', 'Yield (%)', 'EC50 (μM)', 'Ki (nM)', 'mp (°C)'];
-        const cand = defaults.find((p) => !propCols.includes(p)) || `Prop_${propCols.length + 1}`;
+        const cand = defaults.find(p => !propCols.includes(p)) || `Prop_${propCols.length + 1}`;
         const val = prompt(t('stage.doc.markushAddPropPrompt', '请输入属性列名 (如 IC50, Yield (%)):', 'Enter property/assay column name (e.g. IC50, Yield (%)):'), cand);
         if (!val || !val.trim()) return;
         const clean = val.trim();
         if (!propCols.includes(clean)) propCols.push(clean);
         box.markush_properties = propCols;
-        (box.markush_entries || []).forEach((ent) => { if (!ent.properties) ent.properties = {}; if (!(clean in ent.properties)) ent.properties[clean] = ''; });
-        box.markush_manual_override = true;
-        this.renderMarkushSection(sectionEl, app, box);
-        this._persistIfEnabled(app);
+        (box.markush_entries || []).forEach(ent => { ent.properties = ent.properties || {}; if (!(clean in ent.properties)) ent.properties[clean] = ''; });
+        box.markush_manual_override = true; this.renderMarkushSection(sectionEl, app, box); this._persistIfEnabled(app);
       });
       sectionEl.querySelector('#btn-mk-rule-recalc')?.addEventListener('click', () => {
         box.markush_manual_override = false;
@@ -258,32 +264,26 @@
         const rIdx = parseInt(inp.getAttribute('data-row-idx'), 10), colKey = inp.getAttribute('data-col-key'), cType = inp.getAttribute('data-col-type');
         if (box.markush_entries?.[rIdx] && colKey) {
           const ent = box.markush_entries[rIdx], target = (cType === 'prop') ? (ent.properties = ent.properties || {}) : (ent.r_groups = ent.r_groups || {});
-          target[colKey] = e.target.value.trim();
-          box.markush_manual_override = true; this._persistIfEnabled(app);
+          target[colKey] = e.target.value.trim(); box.markush_manual_override = true; this._persistIfEnabled(app);
         }
       }));
       sectionEl.querySelectorAll('.mk-col-input').forEach((inp) => inp.addEventListener('change', (e) => {
         const cIdx = parseInt(inp.getAttribute('data-col-idx'), 10), newKey = e.target.value.trim(), isProp = inp.getAttribute('data-col-type') === 'prop';
         const { rCols, propCols } = this._collectColumns(box), cols = isProp ? propCols : rCols, oldKey = isProp ? propCols[cIdx - rCols.length] : rCols[cIdx];
         if (!newKey || !oldKey || newKey === oldKey) return;
-        const subIdx = cols.indexOf(oldKey);
-        if (subIdx >= 0) cols[subIdx] = newKey;
+        const subIdx = cols.indexOf(oldKey); if (subIdx >= 0) cols[subIdx] = newKey;
         if (isProp) box.markush_properties = cols; else box.markush_r_groups = cols;
-        (box.markush_entries || []).forEach((ent) => {
-          const map = isProp ? ent?.properties : ent?.r_groups;
-          if (map && oldKey in map) { map[newKey] = map[oldKey]; delete map[oldKey]; }
-        });
+        (box.markush_entries || []).forEach(ent => { const m = isProp ? ent?.properties : ent?.r_groups; if (m && oldKey in m) { m[newKey] = m[oldKey]; delete m[oldKey]; } });
         box.markush_manual_override = true; this.renderMarkushSection(sectionEl, app, box); this._persistIfEnabled(app);
       }));
       sectionEl.querySelectorAll('.mk-del-col-btn').forEach((btn) => btn.addEventListener('click', () => {
-        const isProp = btn.getAttribute('data-col-type') === 'prop', cIdx = parseInt(btn.getAttribute('data-col-idx'), 10);
-        const { rCols, propCols } = this._collectColumns(box);
+        const isProp = btn.getAttribute('data-col-type') === 'prop', cIdx = parseInt(btn.getAttribute('data-col-idx'), 10), { rCols, propCols } = this._collectColumns(box);
         if (rCols.length + propCols.length <= 1) return;
         const cols = isProp ? propCols : rCols, subIdx = isProp ? (cIdx - rCols.length) : cIdx, delKey = cols[subIdx];
         if (delKey) {
           cols.splice(subIdx, 1);
           if (isProp) box.markush_properties = cols; else box.markush_r_groups = cols;
-          (box.markush_entries || []).forEach((ent) => { const map = isProp ? ent?.properties : ent?.r_groups; if (map) delete map[delKey]; });
+          (box.markush_entries || []).forEach(ent => { const m = isProp ? ent?.properties : ent?.r_groups; if (m) delete m[delKey]; });
         }
         box.markush_manual_override = true; this.renderMarkushSection(sectionEl, app, box); this._persistIfEnabled(app);
       }));

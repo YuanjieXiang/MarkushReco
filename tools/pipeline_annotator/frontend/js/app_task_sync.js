@@ -1,11 +1,48 @@
 /**
  * MarkushReco Pipeline Annotator - App: Task Tree & Progress Synchronization
- * 管理左侧任务目录树、扁平单分子模式、删除任务、任务选定、切换与进度汇总统计
+ * Manages task tree, delete/select/switch task, debounced updates, and progress aggregation.
  */
 (function (window) {
   'use strict';
 
   const AppTaskSync = {
+    _treeRenderTimer: null,
+    _taskListRefreshTimer: null,
+    _progSummaryTimer: null,
+    _lastUserTreeInteractTime: 0,
+    _userHoveringTree: false,
+
+    scheduleRenderTaskTree(delay = 350) {
+      if (this._treeRenderTimer) clearTimeout(this._treeRenderTimer);
+      const checkAndRun = () => {
+        const now = Date.now();
+        if (this._userHoveringTree || (now - (this._lastUserTreeInteractTime || 0) < 1200)) {
+          this._treeRenderTimer = setTimeout(checkAndRun, 500);
+          return;
+        }
+        this._treeRenderTimer = null;
+        this.renderTaskTree();
+        this.scheduleUpdateProgressSummary(200);
+      };
+      this._treeRenderTimer = setTimeout(checkAndRun, Math.max(delay, 250));
+    },
+
+    scheduleRefreshTaskList(delay = 500) {
+      if (this._taskListRefreshTimer) clearTimeout(this._taskListRefreshTimer);
+      this._taskListRefreshTimer = setTimeout(() => {
+        this._taskListRefreshTimer = null;
+        this.refreshTaskList();
+      }, delay);
+    },
+
+    scheduleUpdateProgressSummary(delay = 300) {
+      if (this._progSummaryTimer) clearTimeout(this._progSummaryTimer);
+      this._progSummaryTimer = setTimeout(() => {
+        this._progSummaryTimer = null;
+        this.updateProgressSummary();
+      }, delay);
+    },
+
     async refreshTaskList() {
       if (!this.currentSession) return;
       try {
@@ -25,6 +62,19 @@
     renderTaskTree() {
       const container = document.getElementById('task-tree-container');
       if (!container) return;
+      const prevScrollTop = container.scrollTop;
+
+      if (!container._interactBound) {
+        container._interactBound = true;
+        const markInteract = () => { this._lastUserTreeInteractTime = Date.now(); };
+        container.addEventListener('mouseenter', () => { this._userHoveringTree = true; }, { passive: true });
+        container.addEventListener('mouseleave', () => {
+          this._userHoveringTree = false;
+          this._lastUserTreeInteractTime = Date.now();
+        }, { passive: true });
+        container.addEventListener('mousedown', markInteract, { passive: true });
+        container.addEventListener('click', markInteract, { passive: true });
+      }
 
       if (this.el?.taskCountBadge) this.el.taskCountBadge.textContent = this.tasks.length;
       const filterVal = (document.getElementById('task-filter-input')?.value || '').trim().toLowerCase();
@@ -32,15 +82,14 @@
       if (window.TreeHierarchy && typeof window.TreeHierarchy.render === 'function') {
         window.TreeHierarchy.render(this, container, filterVal);
       }
+      container.scrollTop = prevScrollTop;
     },
 
     async archiveTask(taskId, isArchived) {
       try {
         await API.archiveTask(taskId, isArchived);
         const task = this.tasks.find(t => t.id === taskId);
-        if (task) {
-          task.is_archived = isArchived;
-        }
+        if (task) task.is_archived = isArchived;
         this.renderTaskTree();
         const curTask = this.getCurrentTask();
         if (curTask && curTask.id === taskId && this.currentStage === 'separator') {
@@ -74,13 +123,43 @@
 
     updateTaskPill(taskId, stageName, status) {
       const task = this.tasks.find((t) => t.id === taskId);
-      if (task) {
-        if (!task.stage_statuses) task.stage_statuses = {};
-        task.stage_statuses[stageName] = status;
-        this.renderTaskTree();
-        this.updateStepTabs();
-        this.updateProgressSummary();
+      if (!task) return;
+      if (!task.stage_statuses) task.stage_statuses = {};
+      task.stage_statuses[stageName] = status;
+      const isDone = (s) => s === 'awaiting_review' || s === 'confirmed' || s === 'skipped';
+      const mode = (this.pipelineMode || this.currentSession?.mode) || 'full';
+      let coreStages;
+      if (mode === 'mol_only') {
+        coreStages = ['mol'];
+      } else if (mode === 'mol_extract') {
+        coreStages = ['separator', 'mol'];
+      } else {
+        const sessActive = this.currentSession?.active_stages || ['separator', 'mol', 'doc'];
+        coreStages = sessActive.filter(s => s !== 'compound');
+        if (coreStages.length === 0) coreStages = ['separator', 'mol', 'doc'];
       }
+      if (coreStages.every(s => isDone(task.stage_statuses[s]))) {
+        task.status = 'awaiting_review';
+      } else if (status === 'running') {
+        task.status = 'processing';
+      }
+
+      // 原位更新现有 DOM 节点状态小圆点，避免频繁销毁整个树结构
+      try {
+        const node = document.querySelector(`[data-task-id="${taskId}"]`);
+        if (node && window.TreeHierarchy?.getStatusDotInfo) {
+          const dot = node.querySelector('.tree-status-dot');
+          if (dot) {
+            const dotInfo = window.TreeHierarchy.getStatusDotInfo(task, this);
+            dot.className = `tree-status-dot ${dotInfo.cls}`;
+            dot.title = dotInfo.label;
+          }
+        }
+      } catch (_) {}
+
+      this.scheduleRenderTaskTree(500);
+      this.updateStepTabs();
+      this.scheduleUpdateProgressSummary(300);
     },
 
     updateProgressSummary() {
@@ -88,126 +167,154 @@
       const activeTasks = allTasks.filter(t => !t?.is_archived);
       const archivedTasks = allTasks.filter(t => t?.is_archived);
       const total = activeTasks.length;
-
-      const fillApproved = document.getElementById('prog-seg-approved');
-      const fillPredicted = document.getElementById('prog-seg-predicted');
-      const fillRunning = document.getElementById('prog-seg-running');
-      const fillAwaiting = document.getElementById('prog-seg-awaiting');
-      const fillRejected = document.getElementById('prog-seg-rejected');
-      const fillPending = document.getElementById('prog-seg-pending');
-      const textEl = document.getElementById('progress-stats-text');
-      const archivedEl = document.getElementById('progress-archived-text');
-      const pctBadge = document.getElementById('progress-pct-badge');
-
-      if (total === 0) {
-        [fillApproved, fillPredicted, fillRunning, fillAwaiting, fillRejected, fillPending].forEach(el => {
-          if (el) el.style.width = '0%';
-        });
-        if (textEl) textEl.textContent = '0 / 0';
-        if (pctBadge) pctBadge.textContent = '0%';
-        if (archivedEl) archivedEl.style.display = 'none';
-        return;
-      }
-
       const counts = { confirmed: 0, predicted: 0, running: 0, awaiting: 0, rejected: 0, pending: 0 };
-      activeTasks.forEach(task => {
-        const dotCls = window.TreeHierarchy?.getStatusDotClass
-          ? window.TreeHierarchy.getStatusDotClass(task, this)
-          : 'dot-pending';
-        if (dotCls === 'dot-confirmed') counts.confirmed++;
-        else if (dotCls === 'dot-predicted') counts.predicted++;
-        else if (dotCls === 'dot-running') counts.running++;
-        else if (dotCls === 'dot-awaiting') counts.awaiting++;
-        else if (dotCls === 'dot-rejected' || dotCls === 'dot-failed') counts.rejected++;
+      activeTasks.forEach((t) => {
+        const dot = window.TreeHierarchy?.getStatusDotInfo ? window.TreeHierarchy.getStatusDotInfo(t, this) : null;
+        const cls = dot?.cls || '';
+        if (cls.includes('confirmed') || cls.includes('approved')) counts.confirmed++;
+        else if (cls.includes('predicted')) counts.predicted++;
+        else if (cls.includes('running')) counts.running++;
+        else if (cls.includes('awaiting')) counts.awaiting++;
+        else if (cls.includes('rejected') || cls.includes('failed')) counts.rejected++;
         else counts.pending++;
       });
+      const calcPct = (cnt) => (total === 0 ? 0 : Math.round((cnt / total) * 100));
+      const tr = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, zh, en) : (en || zh));
+      const textEl = document.getElementById('progress-stats-text') || document.getElementById('prog-text-ratio');
+      const pctBadge = document.getElementById('progress-pct-badge') || document.getElementById('prog-badge-pct');
+      const archivedEl = document.getElementById('progress-archived-text') || document.getElementById('prog-archived-count');
 
-      const calcPct = (cnt) => ((cnt / total) * 100).toFixed(1);
-      const isEn = Boolean(window.MRI18n && window.MRI18n.getLang && window.MRI18n.getLang() === 'en-US');
-      const tr = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, isEn ? en : zh) : (isEn ? en : zh));
+      const segKeys = [
+        ['approved', counts.confirmed, 'prog.approved', '已复核', 'Approved'],
+        ['predicted', counts.predicted, 'prog.predicted', '预测完毕', 'Predicted'],
+        ['running', counts.running, 'prog.running', '正在推理', 'Running'],
+        ['awaiting', counts.awaiting, 'prog.awaiting', '待审查', 'Awaiting Review'],
+        ['rejected', counts.rejected, 'prog.rejected', '需修正/失败', 'Rejected/Failed'],
+        ['pending', counts.pending, 'prog.pending', '待处理', 'Pending'],
+      ];
+      segKeys.forEach(([name, cnt, k, zh, en]) => {
+        const el = document.getElementById(`prog-seg-${name}`);
+        if (el) {
+          el.style.width = total === 0 ? '0%' : `${calcPct(cnt)}%`;
+          el.title = `${tr(k, zh, en)}: ${cnt}`;
+        }
+      });
 
-      if (fillApproved) {
-        fillApproved.style.width = `${calcPct(counts.confirmed)}%`;
-        fillApproved.title = `${tr('status.dotApproved', '审核通过', 'Approved')}: ${counts.confirmed}`;
+      const confirmedCount = counts.confirmed;
+      const predictedCount = counts.predicted;
+      if (textEl) {
+        if (predictedCount > 0 && confirmedCount < total) {
+          textEl.textContent = tr(
+            'progress.statsWithPredicted',
+            `${confirmedCount} / ${total} 已复核 (已预测 ${confirmedCount + predictedCount})`,
+            `${confirmedCount} / ${total} Approved (${confirmedCount + predictedCount} Predicted)`
+          );
+        } else {
+          textEl.textContent = tr(
+            'progress.statsCompleted',
+            `${confirmedCount} / ${total} 已复核`,
+            `${confirmedCount} / ${total} Completed`
+          );
+        }
       }
-      if (fillPredicted) {
-        fillPredicted.style.width = `${calcPct(counts.predicted)}%`;
-        fillPredicted.title = `${tr('status.dotPredicted', '所有预测完成 (待审核)', 'Awaiting Review')}: ${counts.predicted}`;
+      if (pctBadge) {
+        const reviewPct = total === 0 ? 0 : Math.round((confirmedCount / total) * 100);
+        if (reviewPct === 0 && predictedCount > 0) {
+          const predPct = Math.round(((confirmedCount + predictedCount) / total) * 100);
+          pctBadge.textContent = `${predPct}%`;
+          pctBadge.title = tr('prog.predictedRatio', `预测完成度: ${predPct}%`, `Prediction: ${predPct}%`);
+          pctBadge.classList.add('badge-predicted');
+        } else {
+          pctBadge.textContent = `${reviewPct}%`;
+          pctBadge.title = tr('prog.reviewRatio', `复核完成度: ${reviewPct}%`, `Review: ${reviewPct}%`);
+          pctBadge.classList.remove('badge-predicted');
+        }
       }
-      if (fillRunning) {
-        fillRunning.style.width = `${calcPct(counts.running)}%`;
-        fillRunning.title = `${tr('status.dotRunning', '正在预测', 'Predicting')}: ${counts.running}`;
-      }
-      if (fillAwaiting) {
-        fillAwaiting.style.width = `${calcPct(counts.awaiting)}%`;
-        fillAwaiting.title = `${tr('status.dotAwaiting', '分子检测已预测 (待后续/待审核)', 'Molecule Detected (Awaiting)')}: ${counts.awaiting}`;
-      }
-      if (fillRejected) {
-        fillRejected.style.width = `${calcPct(counts.rejected)}%`;
-        fillRejected.title = `${tr('status.dotRejected', '废弃 / 不通过', 'Rejected / Discarded')}: ${counts.rejected}`;
-      }
-      if (fillPending) {
-        fillPending.style.width = `${calcPct(counts.pending)}%`;
-        fillPending.title = `${tr('status.dotPending', '未预测', 'Pending')}: ${counts.pending}`;
-      }
-
-      const overallPct = Math.round((counts.confirmed / total) * 100);
-      if (pctBadge) pctBadge.textContent = `${overallPct}%`;
-
-      const completedText = tr('common.completed', '已完成', 'Completed');
-      if (textEl) textEl.textContent = `${counts.confirmed} / ${total} ${completedText}`;
 
       if (archivedEl) {
         if (archivedTasks.length > 0) {
-          archivedEl.style.display = 'inline-block';
-          archivedEl.textContent = `📦 ${archivedTasks.length} ${tr('status.archivedSummary', '已收纳', 'Archived')}`;
+          archivedEl.textContent = `(+${archivedTasks.length} ${tr('prog.archived', '收纳页', 'archived')})`;
+          archivedEl.style.display = 'inline';
         } else {
           archivedEl.style.display = 'none';
         }
       }
     },
 
-    getCurrentTask() {
-      return (this.currentTaskIndex >= 0 && this.currentTaskIndex < this.tasks.length) ? this.tasks[this.currentTaskIndex] : null;
+    getTaskReviewStatus(task) {
+      const curTask = task || this.getCurrentTask();
+      if (!curTask) return 'pending_review';
+      if (window.TreeHierarchy && typeof window.TreeHierarchy.getTaskReviewStatus === 'function') {
+        return window.TreeHierarchy.getTaskReviewStatus(curTask);
+      }
+      return curTask.review_status || 'pending_review';
     },
 
-    selectTask(index, options = {}) {
-      const prevTask = this.getCurrentTask();
-      const nextTask = (index >= 0 && index < this.tasks.length) ? this.tasks[index] : null;
-      if (prevTask && nextTask && prevTask.id !== nextTask.id) {
-        if (this._compoundDirtyTasks?.has(prevTask.id)) {
-          this._compoundDirtyTasks.delete(prevTask.id);
-          window.API?.precalcCompound?.(prevTask.id).catch(() => {});
+    async updateTaskReviewStatus(reviewStatus, taskId = null) {
+      const task = taskId ? (this.tasks || []).find(t => t.id === taskId) : this.getCurrentTask();
+      if (!task || !reviewStatus) return;
+
+      const normStatus = (reviewStatus === 'pending' || reviewStatus === 'pending_review') ? 'pending_review' : reviewStatus;
+      task.review_status = normStatus;
+
+      if (window.TreeHierarchy && typeof window.TreeHierarchy.setTaskReviewStatus === 'function') {
+        window.TreeHierarchy.setTaskReviewStatus(this, task, normStatus);
+      } else if (task.id && window.API && window.API.setTaskReviewStatus) {
+        window.API.setTaskReviewStatus(task.id, normStatus).catch(() => {});
+      }
+
+      if (typeof this.updateTaskTreeStatusDot === 'function') {
+        this.updateTaskTreeStatusDot(task.id);
+      }
+
+      this.updateProgressSummary();
+
+      if (normStatus === 'approved') {
+        const curStage = this.currentStage;
+        if (curStage === 'mol' && this.molEditor && window.API && window.API.saveStageData) {
+          const mols = this.molEditor.getMolecules ? this.molEditor.getMolecules() : (this.taskMolecules[task.id] || []);
+          window.API.saveStageData(task.id, 'mol', { molecules: mols }).catch(() => {});
+        } else if (curStage === 'doc' && this.docBoxEditor && window.API && window.API.saveStageData) {
+          window.API.saveStageData(task.id, 'doc', { regions: this.docBoxEditor.getBoxes() }).catch(() => {});
         }
       }
-      if (this.currentTaskIndex !== index) {
-        this.destroyMolEditor();
-        this.destroyBoxEditor();
-        this.destroyDocBoxEditor();
-        this.stageData = {};
-        this.currentStageData = null;
-        this.selectedMolIndex = 0;
-      }
-      this.currentTaskIndex = index;
-      const task = this.getCurrentTask();
-      if (!task) return;
 
-      this.expandedTasks.add(task.id);
+      const isEn = window.MRI18n && typeof window.MRI18n.getLang === 'function' && window.MRI18n.getLang() === 'en-US';
+      const t = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, zh, en) : (isEn ? en : zh));
+      const msgMap = {
+        pending_review: t('toast.revSetPending', '已设为「待审核」', 'Marked as Pending Review'),
+        approved: t('toast.revSetApproved', '已设为「审核通过」', 'Marked as Approved'),
+        rejected: t('toast.revSetRejected', '已设为「不通过 / 废弃」', 'Marked as Rejected')
+      };
+      if (typeof this.showToast === 'function') {
+        this.showToast(msgMap[normStatus] || normStatus, normStatus === 'approved' ? 'success' : (normStatus === 'rejected' ? 'warning' : 'info'), 1500);
+      }
+    },
+
+    selectTask(taskIndex, options = {}) {
+      if (taskIndex < 0 || taskIndex >= this.tasks.length) return;
+      const prevTaskId = this.currentTaskId;
+      if (prevTaskId && prevTaskId !== this.tasks[taskIndex]?.id && window.API?.saveStageData) {
+        if (this.currentStage === 'doc' && this.docBoxEditor?.getBoxes) {
+          const boxes = this.docBoxEditor.getBoxes();
+          if (boxes && boxes.length > 0) window.API.saveStageData(prevTaskId, 'doc', { regions: boxes }, false).catch(() => {});
+        } else if (this.currentStage === 'separator' && this.sepBoxEditor?.getBoxes) {
+          const boxes = this.sepBoxEditor.getBoxes();
+          if (boxes && boxes.length > 0) window.API.saveStageData(prevTaskId, 'separator', { boxes }, false).catch(() => {});
+        }
+      }
+      this.currentTaskIndex = taskIndex;
+      const task = this.tasks[taskIndex];
+      this.currentTaskId = task.id;
+      this.currentTask = task;
+
+      if (this.canvasEngine && typeof this.canvasEngine.clear === 'function') {
+        this.canvasEngine.clear();
+      }
+
       this.renderTaskTree();
+      if (typeof this.updateTaskCounter === 'function') this.updateTaskCounter();
       this.updateBreadcrumbs();
-      if (this.currentSession?.name && typeof this.updateSessionNameUI === 'function') {
-        this.updateSessionNameUI(this.currentSession.name);
-      }
-      if (this.pipelineMode && typeof this.updateModeBadge === 'function') {
-        this.updateModeBadge(this.pipelineMode);
-      }
-
-      this._isLoadingStageData = true;
-      const metaEl = document.getElementById('footer-meta-text');
-      if (metaEl) {
-        const imgLabel = window.MRI18n ? window.MRI18n.t('common.image', '图像') : '图像';
-        metaEl.textContent = `${imgLabel}: ${task.image_name} (${index + 1}/${this.tasks.length})`;
-      }
       this.updateFooterStatus(task, this.currentStage);
 
       if (this.pipelineMode === 'mol_only') {
@@ -234,9 +341,7 @@
               mol_id: b.label || `MOL_${String(i).padStart(2, '0')}`,
               crop_path: b.crop_path || '',
               bbox: b.bbox || b.box,
-              smiles: '',
-              cxsmiles: '',
-              atoms: [],
+              smiles: '', cxsmiles: '', atoms: [],
             }));
             this.renderTaskTree();
           }
@@ -253,7 +358,6 @@
         this.switchStage('compound');
         return;
       }
-
       this.switchStage('doc');
     },
 

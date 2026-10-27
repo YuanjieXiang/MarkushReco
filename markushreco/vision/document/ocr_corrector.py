@@ -113,7 +113,7 @@ class ChemOcrCorrector:
         """Strip stray OCR hallucination characters (e.g., CJK noise)."""
         if not text:
             return ""
-        # Remove stray CJK glyphs (e.g. 口, 丨, 日, 〇, 丁) hallucinated on chemical lines
+        # Remove stray CJK glyphs hallucinated on chemical lines
         cleaned = self.re_cjk_noise.sub('', text)
         # Normalize redundant spaces while preserving tabs
         cleaned = re.sub(r' {2,}', ' ', cleaned)

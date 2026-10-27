@@ -1,6 +1,6 @@
 /**
  * MarkushReco Pipeline Annotator - App: Session Manager & Lifecycle Sync
- * 处理会话选择、初始化加载、模式标识徽章更新、后台自动运行 (autoAdvance) 以及流水线阶段导航 Tab 栏
+ * Handles session selection, initialization, mode badge updates, autoAdvance background worker, and stage tabs.
  */
 (function (window) {
   'use strict';
@@ -30,7 +30,7 @@
                 this.showToast(isEn ? `Task ${curTask.image_name} stage [${data.stage}] inference complete!` : `任务 ${curTask.image_name} 阶段 [${data.stage}] 推理完成！`, 'success');
               }
               const isDocWorkbench = this.currentStage === 'doc' && ['separator', 'mol', 'doc'].includes(data.stage);
-              if (!this._isConfirmingStage && (data.stage === this.currentStage || isDocWorkbench)) {
+              if (!this._isConfirmingStage && !this._isInPlaceReRecognizing && (data.stage === this.currentStage || isDocWorkbench)) {
                 this.loadStageData(data.task_id, this.currentStage);
               } else if (!this.currentStage && this.currentSession?.active_stages?.includes(data.stage)) {
                 this.switchStage(this.pipelineMode === 'mol_only' ? 'mol' : 'doc');
@@ -45,7 +45,7 @@
           if (task) {
             const prevArchived = Boolean(task.is_archived);
             task.is_archived = Boolean(data.is_archived);
-            this.renderTaskTree();
+            this.scheduleRenderTaskTree ? this.scheduleRenderTaskTree(300) : this.renderTaskTree();
             const curTask = this.getCurrentTask();
             if (prevArchived !== task.is_archived && !this._isConfirmingStage && curTask && curTask.id === data.task_id && (this.currentStage === 'separator' || this.currentStage === 'doc')) {
               this.loadStageData(data.task_id, this.currentStage);
@@ -55,8 +55,8 @@
           const task = this.tasks?.find(t => t.id === data.task_id);
           if (task && data.review_status) {
             task.review_status = data.review_status;
-            this.renderTaskTree();
-            this.updateProgressSummary();
+            this.scheduleRenderTaskTree ? this.scheduleRenderTaskTree(300) : this.renderTaskTree();
+            this.scheduleUpdateProgressSummary ? this.scheduleUpdateProgressSummary(300) : this.updateProgressSummary();
           }
         } else if (eventType === 'session_status') {
           if (this.currentSession && data.session_id === this.currentSession.id) {
@@ -83,12 +83,11 @@
           }
         } else if (eventType === 'tasks_discovered' || eventType === 'tree_updated') {
           if (this.currentSession && data.session_id === this.currentSession.id) {
-            this.refreshTaskList().then(() => {
-              if ((!this.currentTaskId || !this.getCurrentTask()) && this.tasks && this.tasks.length > 0) {
-                const awaitingIdx = this.tasks.findIndex((t) => t.status === 'awaiting_review');
-                this.selectTask(awaitingIdx >= 0 ? awaitingIdx : 0);
-              }
-            });
+            if (typeof this.scheduleRefreshTaskList === 'function') {
+              this.scheduleRefreshTaskList(500);
+            } else {
+              this.refreshTaskList();
+            }
           }
         }
       });

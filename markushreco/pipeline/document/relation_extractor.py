@@ -23,8 +23,10 @@ try:
     import sklearn
     import sklearn.ensemble
     import sklearn.preprocessing
-except Exception:
-    pass
+except ImportError as e:
+    log.debug("sklearn not available for relation extraction: %s", e)
+except Exception as e:
+    log.debug("Unexpected error loading sklearn: %s", e)
 
 _RESOURCE_DIR = Path(__file__).resolve().parents[2] / "resources" / "weights"
 MODEL_PATH = _RESOURCE_DIR / "best_relation_model.pkl"

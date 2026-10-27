@@ -180,8 +180,8 @@ def _parse_json_response(raw: str) -> Dict[str, Any]:
         if m:
             try:
                 return json.loads(m.group(1))
-            except Exception:
-                pass
+            except (json.JSONDecodeError, ValueError) as json_err:
+                log.debug("Candidate JSON block decode failed: %s", json_err)
         raise LLMError(f"Failed to parse LLM response as JSON: {raw[:300]}") from e
 
 

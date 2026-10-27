@@ -1,4 +1,4 @@
-"""掩膜/边框处理工具，从 RGReco 迁移并精简。"""
+"""Mask and bounding box processing utilities."""
 from typing import List, Optional, Tuple
 
 import cv2
@@ -6,7 +6,7 @@ import numpy as np
 
 
 def convert_mask_to_polygon(mask: np.ndarray) -> List[List[int]]:
-    """从二值掩膜抽取最大轮廓的简化多边形。"""
+    """Extract simplified polygon of the largest contour from binary mask."""
     mask_uint8 = (mask.astype(np.uint8) * 255)
     contours, _ = cv2.findContours(mask_uint8, mode=cv2.RETR_EXTERNAL, method=cv2.CHAIN_APPROX_SIMPLE)
     polygon: List[List[int]] = []
@@ -19,7 +19,7 @@ def convert_mask_to_polygon(mask: np.ndarray) -> List[List[int]]:
 
 
 def convert_mask_to_box(mask: np.ndarray) -> Optional[Tuple[int, int, int, int]]:
-    """二值掩膜 → 外接矩形 (xmin, ymin, xmax, ymax)，无前景时返回 None。"""
+    """Binary mask to bounding box (xmin, ymin, xmax, ymax); returns None if no foreground."""
     coords = np.argwhere(mask)
     if coords.size == 0:
         return None

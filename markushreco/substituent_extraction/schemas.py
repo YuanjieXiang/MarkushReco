@@ -10,6 +10,7 @@ import re
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from markushreco.substituent_extraction.rules.patterns import SUBSCRIPT_TRANS
 from markushreco.vision.document.schema import Compound, RGroupAbbr
 
 
@@ -69,16 +70,7 @@ class SubstituentTableEntry(BaseModel):
         for k, v in self.r_groups.items():
             clean_k = str(k).strip()
             # Standardize unicode subscripts and superscripts
-            clean_k = (
-                clean_k.replace('¹', '1').replace('₁', '1')
-                .replace('²', '2').replace('₂', '2')
-                .replace('³', '3').replace('₃', '3')
-                .replace('⁴', '4').replace('₄', '4')
-                .replace('⁵', '5').replace('₅', '5')
-                .replace('⁶', '6').replace('₆', '6')
-                .replace('⁷', '7').replace('₇', '7')
-                .replace('⁸', '8').replace('₈', '8')
-            )
+            clean_k = clean_k.translate(SUBSCRIPT_TRANS)
             # Standardize lowercase r1 -> R1, x -> X
             if len(clean_k) >= 2 and clean_k[0].lower() in ('r', 'x', 'y') and clean_k[1:].isdigit():
                 clean_k = f"{clean_k[0].upper()}{clean_k[1:]}"
@@ -190,11 +182,15 @@ class SubstituentExtractionResult(BaseModel):
         return compounds
 
 
+_RE_ID_LETTER_RANGE = re.compile(r"^(\d+)([a-zA-Z])-(\d+)?([a-zA-Z])$")
+_RE_ID_NUM_RANGE = re.compile(r"^(\d+)-(\d+)$")
+
+
 def _expand_id_range(cid: str) -> List[str]:
     """Expand ID ranges like '12a-c' -> ['12a', '12b', '12c'] or '1-3' -> ['1', '2', '3']."""
     cid = cid.strip()
     # Check letter suffix range e.g. 12a-c or 12a-12c
-    m_let = re.match(r"^(\d+)([a-zA-Z])-(\d+)?([a-zA-Z])$", cid)
+    m_let = _RE_ID_LETTER_RANGE.match(cid)
     if m_let:
         prefix1, let1, prefix2, let2 = m_let.groups()
         prefix = prefix1
@@ -206,7 +202,7 @@ def _expand_id_range(cid: str) -> List[str]:
             return [f"{prefix}{chr(c)}" for c in range(start_code, end_code + 1)]
 
     # Check numeric range e.g. 65-68
-    m_num = re.match(r"^(\d+)-(\d+)$", cid)
+    m_num = _RE_ID_NUM_RANGE.match(cid)
     if m_num:
         n1, n2 = int(m_num.group(1)), int(m_num.group(2))
         if 0 < (n2 - n1) <= 20:

@@ -1,0 +1,214 @@
+/* ==========================================================================
+   Flat Task List (mol_only Single-Molecule Mode)
+   ========================================================================== */
+.task-flat-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-main);
+  gap: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  transition: background 0.15s ease;
+}
+
+.task-flat-item:hover {
+  background: var(--bg-hover);
+}
+
+.task-flat-item.active {
+  background: rgba(0, 122, 204, 0.18);
+  border-left: 3px solid var(--accent-blue);
+  color: #fff;
+  font-weight: 600;
+}
+
+body.theme-light .task-flat-item.active {
+  background: #e0f2fe;
+  color: #0284c7;
+  border-left: 3px solid #0284c7;
+}
+
+.task-flat-item .task-flat-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-flat-item .btn-task-del {
+  display: none;
+  background: none;
+  border: none;
+  color: var(--accent-red);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 1px 4px;
+}
+
+.task-flat-item:hover .btn-task-del {
+  display: inline-block;
+}
+
+/* ==========================================================================
+   VS Code Style Quick Palette (Recent Sessions)
+   ========================================================================== */
+.modal-quick-palette {
+  align-items: flex-start;
+  padding-top: 50px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.modal-palette-content {
+  border-radius: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-palette-header {
+  display: flex;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-color);
+  gap: 10px;
+  background: var(--bg-card);
+}
+
+.palette-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  color: var(--text-main);
+  font-family: inherit;
+}
+
+.recent-sessions-palette-list {
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.recent-palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  transition: background 0.15s ease;
+}
+
+.recent-palette-item:hover {
+  background: var(--bg-hover);
+}
+
+.recent-palette-item.active {
+  background: rgba(0, 122, 204, 0.15);
+  border-left: 3px solid var(--accent-blue);
+}
+
+body.theme-light .recent-palette-item.active {
+  background: #e0f2fe;
+}
+
+.recent-palette-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.recent-palette-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 440px;
+}
+
+.modal-palette-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: var(--bg-dark);
+  border-top: 1px solid var(--border-color);
+}
+
+/* ==========================================================================
+   Manage Sessions Toolbar & Batch Selection
+   ========================================================================== */
+.manage-sessions-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+
+.manage-selected-count {
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--bg-card);
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+}
+
+/* ==========================================================================
+   Export Modal Options Box
+   ========================================================================== */
+.export-options-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.export-chk-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-dark);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.export-chk-item:hover {
+  border-color: var(--accent-blue);
+  background: var(--bg-card);
+}
+
+.export-chk-item input {
+  margin-top: 3px;
+}
+
+.export-opt-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.export-opt-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 3px;
+  line-height: 1.4;
+}
+

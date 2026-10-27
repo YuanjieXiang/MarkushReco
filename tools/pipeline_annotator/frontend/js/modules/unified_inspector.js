@@ -14,15 +14,9 @@
 
   function computeIoU(b1, b2) {
     if (!Array.isArray(b1) || !Array.isArray(b2) || b1.length < 4 || b2.length < 4) return 0;
-    const xA = Math.max(b1[0], b2[0]);
-    const yA = Math.max(b1[1], b2[1]);
-    const xB = Math.min(b1[2], b2[2]);
-    const yB = Math.min(b1[3], b2[3]);
-    const inter = Math.max(0, xB - xA) * Math.max(0, yB - yA);
+    const inter = Math.max(0, Math.min(b1[2], b2[2]) - Math.max(b1[0], b2[0])) * Math.max(0, Math.min(b1[3], b2[3]) - Math.max(b1[1], b2[1]));
     if (inter <= 0) return 0;
-    const area1 = Math.max(1, (b1[2] - b1[0]) * (b1[3] - b1[1]));
-    const area2 = Math.max(1, (b2[2] - b2[0]) * (b2[3] - b2[1]));
-    return inter / (area1 + area2 - inter);
+    return inter / (Math.max(1, (b1[2] - b1[0]) * (b1[3] - b1[1])) + Math.max(1, (b2[2] - b2[0]) * (b2[3] - b2[1])) - inter);
   }
 
   const UnifiedInspector = {
@@ -32,17 +26,21 @@
       const mols = app.stageData?.mol?.molecules || app.taskMolecules?.[task?.id] || (app.currentStage === 'mol' ? app.currentStageData?.molecules : null) || [];
       if (!Array.isArray(mols) || mols.length === 0) return { mol: null, molIndex: -1, molecules: [] };
 
-      let idx = mols.findIndex(m => m && m.mol_id && (m.mol_id === box.mol_id || m.mol_id === box.label));
+      let idx = box.crop_path ? mols.findIndex(m => m?.crop_path === box.crop_path) : -1;
       if (idx < 0 && Array.isArray(box.bbox)) {
-        let bestIoU = 0.5;
-        mols.forEach((m, i) => {
-          const iou = computeIoU(box.bbox, m?.crop_box || m?.bbox);
-          if (iou > bestIoU) { bestIoU = iou; idx = i; }
-        });
+        let bestIoU = 0.4;
+        mols.forEach((m, i) => { const iou = computeIoU(box.bbox, m?.crop_box || m?.bbox); if (iou > bestIoU) { bestIoU = iou; idx = i; } });
       }
-      if (idx < 0 && typeof box.id === 'number' && box.id >= 0 && box.id < mols.length) {
-        idx = box.id;
+      if (idx < 0 && (box.mol_id || box.label)) {
+        const tid = box.mol_id || box.label;
+        const cands = mols.map((m, i) => (m && (m.mol_id === tid || m.label === tid)) ? i : -1).filter(i => i >= 0);
+        if (cands.length === 1) idx = cands[0];
+        else if (cands.length > 1) {
+          let maxIou = -1;
+          cands.forEach(ci => { const iou = computeIoU(box.bbox, mols[ci]?.crop_box || mols[ci]?.bbox); if (iou > maxIou) { maxIou = iou; idx = ci; } });
+        }
       }
+      if (idx < 0 && typeof box.id === 'number' && box.id >= 0 && box.id < mols.length) idx = box.id;
       return { mol: idx >= 0 ? mols[idx] : null, molIndex: idx, molecules: mols };
     },
 
@@ -50,18 +48,7 @@
       const selDirty = (selectedBoxes || []).filter(b => b && b.is_dirty);
       const allDirty = editor && typeof editor.getDirtyBoxes === 'function' ? editor.getDirtyBoxes() : [];
       if (selDirty.length === 0 && allDirty.length === 0) return '';
-      return `
-        <div class="inspector-dirty-banner" id="inspector-dirty-banner">
-          <div>
-            <span data-i18n="inspector.dirtyWarning">${t('inspector.dirtyWarning', '当前检测框已移动或调整，识别结果可能已过期', 'Box modified; recognition results may be outdated')}</span>
-          </div>
-          <div class="inspector-dirty-banner-actions">
-            <button type="button" class="btn-dirty-rerecognize" id="btn-inspector-rerecognize-dirty" data-i18n="inspector.reRecognizeNow">
-              ${t('inspector.reRecognizeNow', '立即重新识别', 'Re-recognize Now')}
-            </button>
-          </div>
-        </div>
-      `;
+      return `<div class="inspector-dirty-banner" id="inspector-dirty-banner"><div><span data-i18n="inspector.dirtyWarning">${t('inspector.dirtyWarning', '当前检测框已移动或调整，识别结果可能已过期', 'Box modified; recognition results may be outdated')}</span></div><div class="inspector-dirty-banner-actions"><button type="button" class="btn-dirty-rerecognize" id="btn-inspector-rerecognize-dirty" data-i18n="inspector.reRecognizeNow">${t('inspector.reRecognizeNow', '立即重新识别', 'Re-recognize Now')}</button></div></div>`;
     },
 
     bindDirtyBanner(container, editor, selectedBoxes, onReRecognize) {
@@ -241,12 +228,13 @@
               </div>
               <div style="display:flex; align-items:center; gap:6px;">
                 <span class="font-mono preview-zoom-badge" id="inspector-crop-zoom-badge" style="font-size:11px; color:var(--text-dim); cursor:pointer;" title="${t('common.doubleClickReset', '双击复位', 'Double-click to reset')}">100%</span>
+                <button type="button" class="btn-icon-xs btn-crop-action" id="btn-crop-fit-mode" title="${t('inspector.fitModeTip', '切换铺满/适应', 'Toggle Cover / Contain')}" style="padding:1px 4px; font-size:11px; line-height:1; color:var(--text-muted); cursor:pointer;">⤢</button>
                 <button type="button" class="btn-icon-xs btn-crop-action" id="btn-crop-peek-bg" title="${t('inspector.peekBgTip', '透视原图 (查看无标注原图 / 快捷键 Alt)', 'Peek Original Image (Alt)')}" style="padding:1px 4px; font-size:11px; line-height:1; color:var(--text-muted); cursor:pointer;">👁</button>
                 <button type="button" class="btn-icon-xs btn-crop-action" id="btn-crop-jump-topology" title="${t('inspector.enterTopologyTip', '进入分子拓扑精修', 'Edit Graph Topology')}" style="padding:1px 4px; font-size:11px; line-height:1; color:var(--text-muted); cursor:pointer;">✎</button>
               </div>
             </div>
-            <div class="accordion-body mol-crop-preview-body">
-              <canvas id="inspector-mol-crop-canvas"></canvas>
+            <div class="accordion-body mol-crop-preview-body" style="padding:0 !important; margin:0 !important; border:0; overflow:hidden;">
+              <canvas id="inspector-mol-crop-canvas" style="display:block; width:100%; height:100%; margin:0; padding:0; border:none; border-radius:0; box-shadow:none;"></canvas>
             </div>
           </div>
         </div>
@@ -260,96 +248,123 @@
       if (window.InspectorDockManager) window.InspectorDockManager.bindSubAccordions(container);
     },
 
-    renderMoleculeCropPreview(canvas, box, editor, mol, zoomBadgeEl, peekBtnEl) {
-      if (!canvas || !box || !editor) return;
-      const img = editor.image;
-      const bbox = box.bbox;
-      if (!img || !Array.isArray(bbox) || bbox.length < 4) {
-        canvas.style.display = 'none';
-        return;
-      }
-      const x1 = Math.max(0, Math.round(bbox[0]));
-      const y1 = Math.max(0, Math.round(bbox[1]));
-      const x2 = Math.min(img.naturalWidth || img.width || bbox[2], Math.round(bbox[2]));
-      const y2 = Math.min(img.naturalHeight || img.height || bbox[3], Math.round(bbox[3]));
-      const bw = Math.max(1, x2 - x1);
-      const bh = Math.max(1, y2 - y1);
+    renderMoleculeCropPreview(canvas, box, editor, mol, zoomBadgeEl, peekBtnEl, fitBtnEl) {
+      if (!canvas || !box) return;
+      const molBox = mol?.crop_box || mol?.bbox || box.bbox;
+      if (!Array.isArray(molBox) || molBox.length < 4) { canvas.style.display = 'none'; return; }
+      canvas.style.display = 'block';
 
-      if (!canvas._cropState) {
-        canvas._cropState = { zoom: 1.0, panX: 0, panY: 0, isPeeking: false };
-      }
+      const bx1 = Math.max(0, Math.round(molBox[0])), by1 = Math.max(0, Math.round(molBox[1]));
+      const bx2 = Math.max(bx1 + 1, Math.round(molBox[2])), by2 = Math.max(by1 + 1, Math.round(molBox[3]));
+      const molW = Math.max(1, bx2 - bx1), molH = Math.max(1, by2 - by1);
+
+      if (!canvas._cropState) canvas._cropState = { zoom: 1.0, panX: 0, panY: 0, isPeeking: false, fitMode: 'contain' };
       const st = canvas._cropState;
 
       const updateBadge = () => {
         if (zoomBadgeEl) zoomBadgeEl.textContent = `${Math.round(st.zoom * 100)}%`;
         if (peekBtnEl) peekBtnEl.classList.toggle('active', !!st.isPeeking);
+        if (fitBtnEl) {
+          fitBtnEl.textContent = st.fitMode === 'cover' ? '⊡' : '⤢';
+          fitBtnEl.classList.toggle('active', st.fitMode === 'cover');
+        }
       };
 
-      const clampPan = () => {
-        const maxPanX = (bw * st.zoom - bw) / 2;
-        const maxPanY = (bh * st.zoom - bh) / 2;
-        st.panX = Math.max(-maxPanX, Math.min(maxPanX, st.panX));
-        st.panY = Math.max(-maxPanY, Math.min(maxPanY, st.panY));
-      };
-
-      const draw = () => {
-        canvas.width = bw;
-        canvas.height = bh;
+      const drawWithImage = (loadedImg, isCropOnly) => {
+        const cw = canvas.parentElement?.clientWidth || canvas.clientWidth || 280;
+        const ch = canvas.parentElement?.clientHeight || canvas.clientHeight || 180;
+        canvas.width = cw; canvas.height = ch;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.clearRect(0, 0, bw, bh);
+
+        const isLight = document.body.classList.contains('theme-light');
+        ctx.fillStyle = isLight ? '#e6ebf2' : '#181b22';
+        ctx.fillRect(0, 0, cw, ch);
+
+        const nw = isCropOnly ? (loadedImg.naturalWidth || molW) : molW;
+        const nh = isCropOnly ? (loadedImg.naturalHeight || molH) : molH;
+        const sx = isCropOnly ? 0 : bx1, sy = isCropOnly ? 0 : by1;
+        const isCover = st.fitMode === 'cover';
+        const baseScale = isCover ? Math.max(cw / nw, ch / nh) : Math.min(cw / nw, ch / nh);
+        const dw = nw * baseScale, dh = nh * baseScale;
+        const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
+
+        const maxPanX = Math.max(0, (dw * st.zoom - cw) / 2) + cw * 0.45;
+        const maxPanY = Math.max(0, (dh * st.zoom - ch) / 2) + ch * 0.45;
+        st.panX = Math.max(-maxPanX, Math.min(maxPanX, st.panX));
+        st.panY = Math.max(-maxPanY, Math.min(maxPanY, st.panY));
 
         ctx.save();
-        ctx.translate(bw / 2, bh / 2);
+        ctx.translate(cw / 2, ch / 2);
         ctx.scale(st.zoom, st.zoom);
-        ctx.translate(-bw / 2 + st.panX, -bh / 2 + st.panY);
+        ctx.translate(-cw / 2 + st.panX, -ch / 2 + st.panY);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
 
         try {
-          ctx.drawImage(img, x1, y1, bw, bh, 0, 0, bw, bh);
-        } catch (e) {
-          console.warn('Crop drawImage error:', e);
-        }
+          ctx.drawImage(loadedImg, sx, sy, nw, nh, ox, oy, dw, dh);
+        } catch (_) {}
 
         if (!st.isPeeking && mol && Array.isArray(mol.atoms) && mol.atoms.length > 0 && window.MolRenderer) {
-          const needsOffset = mol.atoms.some(a => a && a.x > bw * 1.5);
-          const ox = needsOffset ? x1 : 0;
-          const oy = needsOffset ? y1 : 0;
-          const localAtoms = mol.atoms.map(a => ({ ...a, x: (a?.x ?? 0) - ox, y: (a?.y ?? 0) - oy }));
+          const atomScaleX = (molW > 0) ? (nw / molW) : 1.0;
+          const atomScaleY = (molH > 0) ? (nh / molH) : 1.0;
+
+          ctx.save();
+          ctx.translate(ox, oy);
+          ctx.scale(baseScale * atomScaleX, baseScale * atomScaleY);
+
+          const effScale = baseScale * Math.min(atomScaleX, atomScaleY) * st.zoom;
+          const fontBoost = Math.max(1.0, Math.pow(st.zoom, 0.45));
+          const renderScale = effScale / (1.4 * fontBoost);
+
+          const fakeAtoms = (mol.atoms || []).map(a => {
+            const ax = (a.x <= 1.0 && molW > 1.0) ? (a.x * molW) : a.x;
+            const ay = (a.y <= 1.0 && molH > 1.0) ? (a.y * molH) : a.y;
+            return { ...a, x: ax, y: ay };
+          });
+          const normalizedBonds = (mol.bonds || []).map(b => Array.isArray(b) ? b : [parseInt(b.u ?? b.atom1 ?? 0) || 0, parseInt(b.v ?? b.atom2 ?? 1) || 0, parseInt(b.type ?? b.order ?? 1) || 1, !!b.is_human]);
           const fakeEd = {
-            atoms: localAtoms,
-            bonds: mol.bonds || [],
-            brackets: mol.brackets || [],
-            selectedAtoms: new Set(),
-            selectedBonds: new Set(),
-            hoverAtomIdx: null,
-            hoverBondIdx: null,
-            selectedBracket: null,
-            hoverBracketIdx: null,
-            diffHighlightEnabled: false,
-            invalidAtomIndices: new Set()
+            atoms: fakeAtoms, bonds: normalizedBonds, brackets: mol.brackets || [], position_variations: mol.position_variations || [],
+            selectedAtoms: new Set(), selectedBonds: new Set(), hoverAtomIdx: null, hoverBondIdx: null, selectedBracket: null, hoverBracketIdx: null, diffHighlightEnabled: false, invalidAtomIndices: new Set()
           };
-          if (window.MolRenderer.drawBonds) window.MolRenderer.drawBonds(ctx, 1.8, fakeEd);
-          if (window.MolRenderer.drawAtoms) window.MolRenderer.drawAtoms(ctx, 2.5, fakeEd);
-          if (window.MolBrackets?.drawBrackets && Array.isArray(mol.brackets) && mol.brackets.length > 0) {
-            window.MolBrackets.drawBrackets(ctx, 1.8, fakeEd);
-          }
+          if (window.MolBrackets?.drawBrackets && mol.brackets?.length > 0) window.MolBrackets.drawBrackets(ctx, renderScale, fakeEd);
+          if (window.MolRenderer?.drawBonds) window.MolRenderer.drawBonds(ctx, renderScale, fakeEd);
+          if (window.MolRenderer?.drawPositionVariations) window.MolRenderer.drawPositionVariations(ctx, renderScale, fakeEd);
+          if (window.MolRenderer?.drawAtoms) window.MolRenderer.drawAtoms(ctx, renderScale, fakeEd);
+          ctx.restore();
         }
         ctx.restore();
         updateBadge();
       };
 
+      const loadImageAndDraw = () => {
+        const taskImg = (window.app && typeof window.app.getCurrentTask === 'function') ? window.app.getCurrentTask()?.image_path : null;
+        const cropPath = box.crop_path || mol?.crop_path;
+        const hasDedicatedCrop = Boolean(cropPath && cropPath !== taskImg);
+
+        const tryFullFallback = () => {
+          const fullImg = editor?.image;
+          if (fullImg?.complete && fullImg.naturalWidth > 0) drawWithImage(fullImg, false);
+          else if (fullImg) fullImg.addEventListener('load', () => drawWithImage(fullImg, false), { once: true });
+        };
+
+        if (hasDedicatedCrop && window.API?.getImageUrl) {
+          const cropImg = new Image();
+          cropImg.onload = () => drawWithImage(cropImg, true);
+          cropImg.onerror = () => tryFullFallback();
+          cropImg.src = window.API.getImageUrl(cropPath);
+          return;
+        }
+        tryFullFallback();
+      };
+
       if (!canvas._listenersBound) {
         canvas._listenersBound = true;
         canvas.addEventListener('wheel', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
+          e.preventDefault(); e.stopPropagation();
           const factor = e.deltaY < 0 ? 1.2 : (1 / 1.2);
-          st.zoom = Math.min(8.0, Math.max(1.0, st.zoom * factor));
+          st.zoom = Math.min(10.0, Math.max(1.0, st.zoom * factor));
           if (st.zoom <= 1.02) { st.zoom = 1.0; st.panX = 0; st.panY = 0; }
-          clampPan();
-          draw();
+          loadImageAndDraw();
         }, { passive: false });
 
         let isDragging = false, dragStart = { x: 0, y: 0, origX: 0, origY: 0 };
@@ -359,17 +374,14 @@
           dragStart = { x: e.clientX, y: e.clientY, origX: st.panX, origY: st.panY };
           canvas.style.cursor = 'grabbing';
           const onMove = (mv) => {
-            if (!isDragging || st.zoom <= 1.0) return;
-            const dx = (mv.clientX - dragStart.x) / st.zoom;
-            const dy = (mv.clientY - dragStart.y) / st.zoom;
-            st.panX = dragStart.origX + dx;
-            st.panY = dragStart.origY + dy;
-            clampPan();
-            draw();
+            if (!isDragging || (st.zoom <= 1.0 && st.fitMode !== 'cover')) return;
+            st.panX = dragStart.origX + (mv.clientX - dragStart.x) / st.zoom;
+            st.panY = dragStart.origY + (mv.clientY - dragStart.y) / st.zoom;
+            loadImageAndDraw();
           };
           const onUp = () => {
             isDragging = false;
-            canvas.style.cursor = st.zoom > 1.0 ? 'grab' : 'default';
+            canvas.style.cursor = (st.zoom > 1.0 || st.fitMode === 'cover') ? 'grab' : 'default';
             window.removeEventListener('mousemove', onMove);
             window.removeEventListener('mouseup', onUp);
           };
@@ -379,13 +391,11 @@
 
         canvas.addEventListener('dblclick', () => {
           st.zoom = 1.0; st.panX = 0; st.panY = 0;
-          clampPan();
-          draw();
+          loadImageAndDraw();
         });
       }
 
-      if (img.complete) draw();
-      else img.addEventListener('load', draw, { once: true });
+      loadImageAndDraw();
     },
 
     _bindMoleculeInspectorEvents(container, box, mol, molIndex, app, editor, cbs) {
@@ -393,29 +403,31 @@
       const persistMolData = async () => {
         const taskId = app?.getCurrentTask?.()?.id || app?.state?.currentTaskId;
         const molList = app?.stageData?.mol?.molecules || app?.taskMolecules?.[taskId];
-        if (taskId && Array.isArray(molList)) {
-          await app?.autoSaveStageIfEnabled?.(taskId, 'mol', { molecules: molList });
-        }
+        if (taskId && Array.isArray(molList)) await app?.autoSaveStageIfEnabled?.(taskId, 'mol', { molecules: molList });
         if (taskId && editor?.getBoxes) {
           const st = app?.currentStage === 'separator' ? 'separator' : 'doc';
-          const payload = st === 'separator' ? { boxes: editor.getBoxes() } : { regions: editor.getBoxes() };
-          await app?.autoSaveStageIfEnabled?.(taskId, st, payload);
+          await app?.autoSaveStageIfEnabled?.(taskId, st, st === 'separator' ? { boxes: editor.getBoxes() } : { regions: editor.getBoxes() });
         }
       };
 
       const canvas = container.querySelector('#inspector-mol-crop-canvas');
       const zoomBadge = container.querySelector('#inspector-crop-zoom-badge');
       const peekBtn = container.querySelector('#btn-crop-peek-bg');
+      const fitBtn = container.querySelector('#btn-crop-fit-mode');
+      const refreshCrop = () => this.renderMoleculeCropPreview(canvas, box, editor, mol, zoomBadge, peekBtn, fitBtn);
 
-      this.renderMoleculeCropPreview(canvas, box, editor, mol, zoomBadge, peekBtn);
+      refreshCrop();
 
       zoomBadge?.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (canvas?._cropState) { canvas._cropState.zoom = 1.0; canvas._cropState.panX = 0; canvas._cropState.panY = 0; refreshCrop(); }
+      });
+      fitBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
         if (canvas?._cropState) {
-          canvas._cropState.zoom = 1.0;
-          canvas._cropState.panX = 0;
-          canvas._cropState.panY = 0;
-          this.renderMoleculeCropPreview(canvas, box, editor, mol, zoomBadge, peekBtn);
+          canvas._cropState.fitMode = canvas._cropState.fitMode === 'cover' ? 'contain' : 'cover';
+          canvas._cropState.zoom = 1.0; canvas._cropState.panX = 0; canvas._cropState.panY = 0;
+          refreshCrop();
         }
       });
 
@@ -423,7 +435,7 @@
         const togglePeek = (forced) => {
           if (!canvas?._cropState) return;
           canvas._cropState.isPeeking = (typeof forced === 'boolean') ? forced : !canvas._cropState.isPeeking;
-          this.renderMoleculeCropPreview(canvas, box, editor, mol, zoomBadge, peekBtn);
+          this.renderMoleculeCropPreview(canvas, box, editor, mol, zoomBadge, peekBtn, fitBtn);
         };
         peekBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePeek(); });
         peekBtn.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); togglePeek(true); });
@@ -465,17 +477,12 @@
         window.UnifiedWorkbench?.setEntityLock?.(app, box);
         this.renderMoleculeInspector(container, box, app, editor, cbs);
       });
-
-      container.querySelector('#btn-mol-box-rerecognize')?.addEventListener('click', () => {
-        if (isLocked) return;
-        cbs.onReRecognize?.([box]);
-      });
+      container.querySelector('#btn-mol-box-rerecognize')?.addEventListener('click', () => { if (!isLocked) cbs.onReRecognize?.([box]); });
       container.querySelector('#btn-mol-box-delete')?.addEventListener('click', () => {
         if (isLocked) return;
         const deleted = editor?.deleteSelectedBoxes ? editor.deleteSelectedBoxes() : (editor?.deleteSelectedBox ? editor.deleteSelectedBox() : 0);
         if (deleted > 0) cbs.onDelete?.([box]);
       });
-
       container.querySelector('#btn-enter-mol-topology')?.addEventListener('click', () => {
         window.UnifiedWorkbench?.openMolTopologyEditor(app, box, molIndex);
       });

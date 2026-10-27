@@ -311,7 +311,8 @@
         const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
         canvas._baseScale = { baseScale, ox, oy, dw, dh, nw, nh };
 
-        ctx.fillStyle = '#06080d';
+        const isLight = document.body.classList.contains('theme-light');
+        ctx.fillStyle = isLight ? '#e6ebf2' : '#181b22';
         ctx.fillRect(0, 0, cw, ch);
         ctx.save();
         ctx.translate(this._pan.x, this._pan.y);

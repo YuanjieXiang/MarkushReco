@@ -66,7 +66,7 @@ class PreprocessStage(BasePipelineStage):
 
     def run(self, ctx: DocumentPipelineContext) -> None:
         log.info("[PreprocessStage] Starting document adaptive layout parsing...")
-        # 显存安全巡检
+        # GPU VRAM health check
         model_loader.check_and_manage_vram()
 
         # 1. Normalize image
@@ -87,7 +87,7 @@ class PreprocessStage(BasePipelineStage):
         tables: List[TableRegion] = []
         raw_text_boxes: List[Dict[str, Any]] = []
 
-        # 2. 快轨分支 (Fast Path): 针对简单分子图/反应式绕过全量文档排版
+        # 2. Fast Path: bypass full document layout for isolated molecular images
         if self.fast_path and self.use_mol_det:
             try:
                 log.info("[PreprocessStage] Fast Path: Attempting rapid MolDet scan...")
@@ -114,13 +114,13 @@ class PreprocessStage(BasePipelineStage):
                             "score": float(s.get("score", 0.95)),
                         })
 
-                    # 轻量文本检测并过滤分子内部文本 (避免原子/取代基标签干扰)
+                    # Lightweight text detection filtering internal molecular labels
                     try:
                         text_det_model = model_loader.get_text_det()
                         text_regions = text_det_model.predict([img])
                         for t in (text_regions[0] if text_regions else []):
                             t_box = t.get("bbox", [0, 0, 0, 0])
-                            # 判定文本框是否完全嵌在任何分子框内
+                            # Determine if text box is fully contained within molecular box
                             inside_mol = False
                             for p in placeholders:
                                 if _compute_box_iou(t_box, p["bbox"]) > 0.15:
@@ -148,7 +148,7 @@ class PreprocessStage(BasePipelineStage):
             except Exception as e_fast:
                 log.warning("[PreprocessStage] Fast Path failed (%s), falling back to standard pipeline.", e_fast)
 
-        # 3. 标准多模态文档解析 (MinerU 4.0 ONNX-GPU)
+        # 3. Standard multimodal document parsing (MinerU 4.0 ONNX-GPU)
         if self.use_doc_parsing:
             try:
                 doc_parser = model_loader.get_doc_parsing()

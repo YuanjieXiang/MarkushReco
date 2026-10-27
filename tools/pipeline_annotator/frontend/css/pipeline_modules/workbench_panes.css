@@ -1,0 +1,310 @@
+/* ==========================================================================
+   Stage 2 Mol Multi-Pane Workbench (Palette + Canvas + Inspector)
+   ========================================================================== */
+
+.mol-workbench {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+.mol-palette-left {
+  width: 220px;
+  min-width: 220px;
+  max-width: 220px;
+  background-color: var(--bg-card);
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.mol-center-viewport {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+  background-color: var(--bg-dark);
+}
+
+.mol-inspector-right {
+  width: 280px;
+  min-width: 280px;
+  max-width: 280px;
+  background-color: var(--bg-card);
+  border-left: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+/* Palette Tool Sections */
+.tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  letter-spacing: 0.05em;
+  margin-bottom: 2px;
+}
+
+.elem-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.elem-btn {
+  padding: 6px 2px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.elem-btn:hover {
+  background: var(--accent-blue);
+  color: #fff;
+  border-color: var(--accent-blue);
+}
+
+.elem-btn.active {
+  background: var(--accent-blue);
+  color: #fff;
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 6px rgba(37, 99, 235, 0.4);
+}
+
+.elem-btn.special {
+  background: rgba(139, 92, 246, 0.15);
+  border-color: rgba(139, 92, 246, 0.35);
+  color: #c084fc;
+}
+
+.elem-btn.special:hover {
+  background: #8b5cf6;
+  color: #fff;
+  border-color: #8b5cf6;
+}
+
+.elem-btn.special.active {
+  background: #8b5cf6;
+  color: #fff;
+  border-color: #8b5cf6;
+  box-shadow: 0 0 6px rgba(139, 92, 246, 0.5);
+}
+
+/* Bond Type List */
+.bond-type-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bond-type-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.bond-type-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.bond-type-btn.active {
+  background: rgba(37, 99, 235, 0.18);
+  border-color: var(--accent-blue);
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.custom-input-group {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* Right Inspector Cards */
+.inspector-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.card-header {
+  padding: 8px 12px;
+  background: var(--bg-hover);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.card-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.info-label {
+  color: var(--text-muted);
+}
+
+.info-val {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+/* Light Theme Component Overrides */
+body.theme-light .brand {
+  color: #0f172a;
+}
+
+body.theme-light .stage-stepper {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+body.theme-light .step-item:hover {
+  color: #0f172a;
+  background-color: #e2e8f0;
+}
+
+body.theme-light .canvas-container {
+  background-color: #f1f5f9;
+}
+
+body.theme-light .shortcuts-banner {
+  background-color: rgba(255, 255, 255, 0.85);
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+body.theme-light .shortcuts-banner kbd {
+  background-color: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+body.theme-light .tool-btn-group {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+body.theme-light .tool-btn {
+  background-color: transparent;
+  color: #475569;
+}
+
+body.theme-light .tool-btn:hover {
+  background-color: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+body.theme-light .tool-btn.active {
+  background-color: #007acc;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 122, 204, 0.35);
+}
+
+body.theme-light .tool-btn kbd {
+  background: rgba(100, 116, 139, 0.15);
+  color: #475569;
+}
+
+body.theme-light .tool-btn.active kbd {
+  background: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+body.theme-light .smiles-badge-box {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+body.theme-light .smiles-label {
+  color: #64748b;
+}
+
+body.theme-light .smiles-code {
+  color: #059669;
+}
+
+body.theme-light .bond-type-btn.active {
+  background: rgba(0, 122, 204, 0.12);
+  border-color: var(--accent-blue);
+  color: #007acc;
+}
+
+body.theme-light .modal-content {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+body.theme-light .form-input,
+body.theme-light .form-select,
+body.theme-light .form-textarea {
+  background-color: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+body.theme-light .table-grid th {
+  background-color: #f1f5f9;
+  color: #334155;
+}
+
+body.theme-light .table-grid td {
+  border-color: #e2e8f0;
+  color: #0f172a;
+}
+

@@ -179,6 +179,8 @@ class SubstituentExtractor:
                     return result
             except Exception as e:
                 log.warning("[SubstituentExtractor] LLM fallback failed: %s", e)
+                if self.strategy == "llm_only":
+                    raise e
 
         # Fallback to rule result if LLM unavailable or errored
         rule_res, _, _ = self.rule_extractor.extract_from_text(text, r_symbols, scaffold_cxsmiles)
@@ -258,6 +260,8 @@ class SubstituentExtractor:
                     return result
             except Exception as e:
                 log.warning("[SubstituentExtractor] Table LLM fallback failed: %s", e)
+                if self.strategy == "llm_only":
+                    raise e
 
         # Fallback to rule result
         rule_res, _, _ = self.rule_extractor.extract_from_table(rows, r_symbols, scaffold_cxsmiles)

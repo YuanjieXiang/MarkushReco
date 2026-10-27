@@ -144,6 +144,101 @@ const ChemUtils = {
       const ringSet = new Set(ring);
       return atomIndices.every(idx => ringSet.has(idx));
     });
+  },
+
+  getFusedRingSystems(rings) {
+    if (!rings || !Array.isArray(rings) || rings.length === 0) return [];
+    const n = rings.length;
+    const ringSets = rings.map(r => new Set(r));
+    const adj = Array.from({ length: n }, () => []);
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        let shared = 0;
+        for (const a of rings[i]) {
+          if (ringSets[j].has(a)) {
+            shared++;
+            if (shared >= 2) break;
+          }
+        }
+        if (shared >= 2) {
+          adj[i].push(j);
+          adj[j].push(i);
+        }
+      }
+    }
+
+    const visited = new Array(n).fill(false);
+    const systems = [];
+
+    for (let i = 0; i < n; i++) {
+      if (visited[i]) continue;
+      visited[i] = true;
+      const queue = [i];
+      const memberRings = [];
+      const atomSet = new Set();
+
+      while (queue.length > 0) {
+        const curr = queue.shift();
+        memberRings.push(rings[curr]);
+        for (const a of rings[curr]) {
+          atomSet.add(a);
+        }
+        for (const nbr of adj[curr]) {
+          if (!visited[nbr]) {
+            visited[nbr] = true;
+            queue.push(nbr);
+          }
+        }
+      }
+
+      systems.push({
+        rings: memberRings,
+        atoms: Array.from(atomSet).sort((a, b) => a - b),
+        atomSet,
+        isFused: memberRings.length > 1,
+      });
+    }
+
+    return systems;
+  },
+
+  getCommonRingOrFusedSystem(atomIndices, rings, preferredRingAtoms = null) {
+    if (!atomIndices || atomIndices.length === 0 || !rings || rings.length === 0) return null;
+    const systems = this.getFusedRingSystems(rings);
+
+    const matchedSystem = systems.find(sys => atomIndices.every(idx => sys.atomSet.has(idx)));
+    if (!matchedSystem) return null;
+
+    const commonRings = matchedSystem.rings.filter(ring => {
+      const rSet = new Set(ring);
+      return atomIndices.every(idx => rSet.has(idx));
+    });
+
+    if (preferredRingAtoms && preferredRingAtoms.length > 0) {
+      const prefSet = new Set(preferredRingAtoms);
+      if (atomIndices.every(idx => prefSet.has(idx)) && preferredRingAtoms.every(idx => matchedSystem.atomSet.has(idx))) {
+        return {
+          system: matchedSystem,
+          isFused: matchedSystem.isFused,
+          ringAtoms: [...preferredRingAtoms].sort((a, b) => a - b),
+        };
+      }
+    }
+
+    if (commonRings.length > 0) {
+      return {
+        system: matchedSystem,
+        isFused: false,
+        ringAtoms: [...commonRings[0]].sort((a, b) => a - b),
+      };
+    }
+
+    return {
+      system: matchedSystem,
+      isFused: matchedSystem.isFused,
+      ringAtoms: matchedSystem.atoms,
+    };
   }
 };
 

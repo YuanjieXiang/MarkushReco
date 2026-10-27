@@ -70,13 +70,14 @@ class PipelineConfig(BaseModel):
     # Atom deduplication & normalization
     dedup_coincident_atoms: bool = True
     dedup_thr_px: float = 2.0
-    normalize_explicit_hydrogen: bool = False
+    normalize_explicit_hydrogen: bool = True
 
     # Markush chemical variations
     expand_superatoms: bool = True
     expand_position_variations: bool = True
-    connect_position_variations: bool = False
-    prune_placeholders: bool = False
+    connect_position_variations: bool = True
+    prune_placeholders: bool = True
+    include_occupied_ring_atoms: bool = False
     filter_noise_fragments: bool = True
     b_as_element: bool = False
 

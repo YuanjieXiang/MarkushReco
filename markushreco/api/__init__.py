@@ -27,7 +27,14 @@ from .schema import (
     get_atom_coords,
     get_bond_endpoints,
 )
-from .detection import detect_molecules, detect_molecules_batch
+from .detection import (
+    detect_molecules,
+    detect_molecules_batch,
+    detect_obbs,
+    detect_obbs_batch,
+    detect_brackets,
+    detect_brackets_batch,
+)
 from .recognition import recognize_molecule, recognize_molecule_batch
 from .converters import (
     molgraph_to_carbon_graph,
@@ -45,6 +52,7 @@ from .layout import (
 from .pdf_text import (
     extract_pdf_digital_text,
     extract_pdf_digital_text_batch,
+    extract_pdf_table_from_rect,
     extract_raster_regions_for_ocr,
     filter_text_blocks_by_mol_boxes,
 )
@@ -64,10 +72,15 @@ from .compound import (
 )
 from .lifecycle import (
     check_and_manage_vram,
+    clamp_image_resolution,
+    clean_gpu_memory,
     cleanup_memory,
+    get_dynamic_batch_size,
+    get_free_vram_bytes,
     get_vram_status,
     managed_resources,
     release_all_models,
+    smart_clean_gpu_memory,
 )
 
 __all__ = [
@@ -99,6 +112,10 @@ __all__ = [
     # Detection
     "detect_molecules",
     "detect_molecules_batch",
+    "detect_obbs",
+    "detect_obbs_batch",
+    "detect_brackets",
+    "detect_brackets_batch",
     # Recognition
     "recognize_molecule",
     "recognize_molecule_batch",
@@ -116,6 +133,7 @@ __all__ = [
     # PDF Digital Text
     "extract_pdf_digital_text",
     "extract_pdf_digital_text_batch",
+    "extract_pdf_table_from_rect",
     "filter_text_blocks_by_mol_boxes",
     "extract_raster_regions_for_ocr",
     # OCR & Table
@@ -133,6 +151,11 @@ __all__ = [
     "assemble_compound_smiles",
     # Lifecycle
     "cleanup_memory",
+    "clean_gpu_memory",
+    "smart_clean_gpu_memory",
+    "get_free_vram_bytes",
+    "get_dynamic_batch_size",
+    "clamp_image_resolution",
     "check_and_manage_vram",
     "release_all_models",
     "managed_resources",

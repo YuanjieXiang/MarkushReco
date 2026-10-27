@@ -24,11 +24,11 @@ def run_batch_aggregated_ocr(
     text_det_results: List[Any],
     text_recognizer: Any,
 ) -> Tuple[List[Dict[str, str]], List[List[Tuple[Any, str]]]]:
-    """跨批次图像聚合所有括号下标切片及取代基文本切片，执行单次批量推理并回填。"""
+    """Aggregate bracket subscript and substituent text crops across batches for single forward inference."""
     all_crops = []
     crop_targets = []
 
-    # 1. 收集全批次取代基文本切片
+    # 1. Collect substituent text crops across batch
     for img_idx, (orig_img, text_det) in enumerate(zip(batch_imgs, text_det_results)):
         if orig_img is None or text_det is None:
             continue
@@ -37,7 +37,9 @@ def run_batch_aggregated_ocr(
             all_crops.append(crop)
             crop_targets.append(("substituent", img_idx, bbox))
 
-    # 2. 收集全批次括号下标文本切片
+    from markushreco.core.utils.geometry import expand_bbox_for_crop
+
+    # 2. Collect bracket subscript crops across batch
     for img_idx, (orig_img, pair_info) in enumerate(zip(batch_imgs, bracket_pair_infos)):
         if orig_img is None or not pair_info:
             continue
@@ -46,10 +48,9 @@ def run_batch_aggregated_ocr(
             bbox = _normalize_box(p_info.get("subscript_box"))
             if bbox is not None:
                 xmin, ymin, xmax, ymax = [int(v) for v in bbox]
-                xmin, ymin = max(0, xmin), max(0, ymin)
-                xmax, ymax = min(img_w, xmax), min(img_h, ymax)
                 if xmax > xmin and ymax > ymin:
-                    crop = orig_img[ymin:ymax, xmin:xmax]
+                    c_xmin, c_ymin, c_xmax, c_ymax = expand_bbox_for_crop((xmin, ymin, xmax, ymax), (img_h, img_w), ratio=0.05, min_pad_px=2)
+                    crop = orig_img[c_ymin:c_ymax, c_xmin:c_xmax]
                     if crop.size > 0:
                         all_crops.append(crop)
                         crop_targets.append(("subscript", img_idx, pair_id))

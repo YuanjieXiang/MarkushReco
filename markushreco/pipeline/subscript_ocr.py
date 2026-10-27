@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Markush 下标 OCR 提取与锚点对齐辅助模块 (Subscript OCR & Anchors)."""
+"""Markush Subscript OCR Extraction and Anchor Alignment Module (Subscript OCR & Anchors)."""
 
 from typing import Any, Dict, List, Optional
 import numpy as np
 
-from markushreco.core.utils.geometry import normalize_bbox
+from markushreco.core.utils.geometry import normalize_bbox, expand_bbox_for_crop
 from markushreco.pipeline.schemas import RepeatUnitDict
 
 
 def _normalize_subscript_case(text: str) -> str:
-    """将下标 OCR 结果中的字母转为小写。"""
+    """Convert letters in subscript OCR output to lowercase."""
     return text.strip().lower() if text else text
 
 
@@ -17,7 +17,7 @@ _normalize_box = normalize_bbox
 
 
 def _trim_subscript_by_position(text: str, p_info: Dict[str, Any]) -> str:
-    """根据下标相对于括号的位置修剪 OCR 多识别出的噪点字符。"""
+    """Trim spurious OCR noise characters based on subscript spatial position relative to brackets."""
     if not text or len(text) <= 1:
         return text
     sub_box = _normalize_box(p_info.get("subscript_box"))
@@ -40,19 +40,19 @@ def _run_early_subscript_ocr(
     pair_info: Dict[str, Any],
     text_recognizer: Any,
 ) -> Dict[str, str]:
-    """在括号抹除前运行下标 OCR，返回 {pair_id: subscript_text} 映射。"""
+    """Run subscript OCR before bracket erasing; returns {pair_id: subscript_text} mapping."""
     img_height, img_width = orig_img.shape[:2]
     subscript_image_crops, subscript_identifiers = [], []
-
     for pair_id, p_info in pair_info.items():
         bbox = _normalize_box(p_info.get("subscript_box"))
         if bbox is not None:
             xmin, ymin, xmax, ymax = [int(v) for v in bbox]
-            xmin, ymin = max(0, xmin), max(0, ymin)
-            xmax, ymax = min(img_width, xmax), min(img_height, ymax)
             if xmax > xmin and ymax > ymin:
-                subscript_image_crops.append(orig_img[ymin:ymax, xmin:xmax])
-                subscript_identifiers.append(pair_id)
+                c_xmin, c_ymin, c_xmax, c_ymax = expand_bbox_for_crop((xmin, ymin, xmax, ymax), (img_height, img_width), ratio=0.05, min_pad_px=2)
+                crop = orig_img[c_ymin:c_ymax, c_xmin:c_xmax]
+                if crop.size > 0:
+                    subscript_image_crops.append(crop)
+                    subscript_identifiers.append(pair_id)
 
     ocr_map: Dict[str, str] = {}
     if subscript_image_crops:
@@ -73,7 +73,7 @@ def _process_subscript_ocr(
     text_recognizer: Any,
     early_ocr_map: Optional[Dict[str, str]] = None,
 ) -> List[RepeatUnitDict]:
-    """提取并识别括号下标文本。若提供 early_ocr_map 则直接复用。"""
+    """Extract and recognize bracket subscript text; reuses early_ocr_map if provided."""
     if early_ocr_map is not None:
         for unit in repeat_units:
             p_id = unit.get("pair_name")
@@ -88,11 +88,12 @@ def _process_subscript_ocr(
         bbox = _normalize_box(p_info.get("subscript_box"))
         if bbox is not None:
             xmin, ymin, xmax, ymax = [int(v) for v in bbox]
-            xmin, ymin = max(0, xmin), max(0, ymin)
-            xmax, ymax = min(img_width, xmax), min(img_height, ymax)
             if xmax > xmin and ymax > ymin:
-                subscript_image_crops.append(orig_img[ymin:ymax, xmin:xmax])
-                subscript_identifiers.append(pair_id)
+                c_xmin, c_ymin, c_xmax, c_ymax = expand_bbox_for_crop((xmin, ymin, xmax, ymax), (img_height, img_width), ratio=0.05, min_pad_px=2)
+                crop = orig_img[c_ymin:c_ymax, c_xmin:c_xmax]
+                if crop.size > 0:
+                    subscript_image_crops.append(crop)
+                    subscript_identifiers.append(pair_id)
 
     if subscript_image_crops:
         subscript_text_mapping = {}
@@ -114,7 +115,7 @@ def _extract_atom_text_anchors(
     image: Optional[np.ndarray],
     text_detector: Any,
 ) -> List[Dict[str, float]]:
-    """提取文本检测边框作为原子对齐锚点。"""
+    """Extract text detection bounding boxes as atomic alignment anchors."""
     if image is None:
         return []
     try:

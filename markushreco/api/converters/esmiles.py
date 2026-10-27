@@ -13,11 +13,13 @@ from .smiles import molgraph_to_smiles
 log = logging.getLogger(__name__)
 
 
-def molgraph_to_esmiles(graph: MolGraph) -> str:
+def molgraph_to_esmiles(graph: Any) -> str:
     """
-    将标准 MolGraph 转换为 E-SMILES (Enhanced SMILES) 表示。
-    若含有聚合括号或位置可变结构，附带扩展属性标签；否则退化为规范 SMILES。
+    Convert standard MolGraph or MarkushMolecule to E-SMILES (Enhanced SMILES) representation.
+    Includes extension tags if polymer brackets or position variations exist; otherwise canonical SMILES.
     """
+    if hasattr(graph, "to_molgraph"):
+        graph = graph.to_molgraph()
     if not graph.atoms:
         return ""
 

@@ -28,17 +28,10 @@ DEFAULT_ALLOWED_SUBNETS = os.environ.get("ANNOTATOR_ALLOWED_SUBNETS", "")
 
 
 def _idle_timeout_seconds() -> float:
-    """操作者租约的空闲上限(秒)。
-
-    超过该时长没有任何心跳(即操作者本人已停止操作/关闭页面), 租约才会被自动释放,
-    他人才能接管编辑权。默认 480s(8 分钟): 前端在"无输入 2 分钟"后停止心跳,
-    因此实际表现为"约 10 分钟不操作即自动掉线"。
-    可通过环境变量 ANNOTATOR_IDLE_TIMEOUT_SECONDS 调整。
-    """
-    raw = os.environ.get("ANNOTATOR_IDLE_TIMEOUT_SECONDS", "480")
+    """Operator lease inactivity timeout in seconds (default: 480s / 8 min)."""
     try:
-        value = float(raw)
-        return value if value > 0 else 480.0
+        val = float(os.environ.get("ANNOTATOR_IDLE_TIMEOUT_SECONDS", "480"))
+        return val if val > 0 else 480.0
     except ValueError:
         return 480.0
 
@@ -69,25 +62,17 @@ class AuthManager:
 
         # Support wildcard notation such as 10.32.20.* or 10.32.*
         if "*" in clean:
-            parts = clean.split(".")
+            parts = [p.strip() for p in clean.split(".") if p.strip()]
             if len(parts) <= 4:
-                fixed_parts = []
-                wildcard_count = 0
-                for p in parts:
-                    item = p.strip()
-                    if item == "*":
-                        wildcard_count += 1
-                        fixed_parts.append("0")
-                    else:
-                        fixed_parts.append(item)
+                wildcard_count = sum(1 for p in parts if p == "*")
+                fixed_parts = ["0" if p == "*" else p for p in parts]
                 while len(fixed_parts) < 4:
                     fixed_parts.append("0")
                     wildcard_count += 1
                 if len(fixed_parts) == 4 and 1 <= wildcard_count <= 3:
                     cidr_bits = 32 - (wildcard_count * 8)
-                    cidr_str = f"{'.'.join(fixed_parts)}/{cidr_bits}"
                     try:
-                        return ipaddress.ip_network(cidr_str, strict=False)
+                        return ipaddress.ip_network(f"{'.'.join(fixed_parts)}/{cidr_bits}", strict=False)
                     except ValueError:
                         pass
 
@@ -173,9 +158,9 @@ class AuthManager:
         Attempt to authenticate as the active operator.
         Returns: (success, message, token_or_none)
 
-        单操作者互斥规则:
-        * 已有人持有未过期的租约时, **任何人**(包括同一 IP 的第二个浏览器)都不能顶替;
-        * 例外: 请求方本身就是当前租约持有者(携带同一 token, 例如刷新页面后重新登录),
+        Single-operator exclusivity rules:
+        * When lease is held and active, no other client can take over;
+        * Exception: Current leaseholder re-authenticating with same token (e.g. page refresh),
           此时幂等返回原 token 并续期;
         * 只有当持有者超过空闲上限(默认 8 分钟无心跳 ≈ 10 分钟无操作)未活动,
           租约被自动回收后, 其他人才可以登录。
@@ -191,6 +176,14 @@ class AuthManager:
                 if token and token == self._active_token:
                     self._last_heartbeat = time.time()
                     return True, "Login successful (existing session renewed)", self._active_token
+
+                # 同 IP 主动输入正确口令重新登录: 视为同一用户刷新/重开，允许安全接管并换发 token
+                if self._active_ip and client_ip and self._active_ip == client_ip:
+                    new_token = f"op_{uuid.uuid4().hex}"
+                    self._active_token = new_token
+                    self._last_heartbeat = time.time()
+                    log.info("Client %s re-authenticated and reclaimed operator lease.", self._active_ip)
+                    return True, "Login successful (session reclaimed)", new_token
 
                 idle = max(0, int(time.time() - self._last_heartbeat))
                 remaining = max(0, int(HEARTBEAT_TIMEOUT_SECONDS - idle))
@@ -266,16 +259,7 @@ def _trust_forwarded_for() -> bool:
 
 
 def extract_client_ip(request: Request) -> str:
-    """取真实客户端 IP。
-
-    默认只使用 TCP 对端地址 (``request.client.host``)。``X-Forwarded-For`` 是客户端
-    可任意伪造的请求头: 在 ``--host 0.0.0.0`` 直连场景下若采信它, 任何人加一行
-    ``X-Forwarded-For: 127.0.0.1`` 就会被判定为 localhost, 从而**绕过实验室网段白名单
-    并直接获得 operator 写权限**。
-
-    只有部署在可信反向代理 (nginx 等会重写该头) 之后时, 才通过环境变量
-    ``ANNOTATOR_TRUST_PROXY=1`` 显式开启采信。
-    """
+    """Extract real client IP; only trust X-Forwarded-For if ANNOTATOR_TRUST_PROXY is enabled."""
     if _trust_forwarded_for():
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:

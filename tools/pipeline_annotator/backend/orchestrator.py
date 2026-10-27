@@ -1,12 +1,6 @@
-"""
-Unified Task Orchestrator (TaskOrchestrator)
-Coordinates Prerequisite Gate, Layer 1 separator sweep, Layer 2 mode-aware progression
-(Manual confirmation vs. 3-page Speculative Window), Diamond DAG (mol || doc), and <5ms relation join.
-"""
-
+"""Unified Task Orchestrator (TaskOrchestrator): Prerequisite Gate, Speculative Window, Diamond DAG, Relation Join."""
 import logging
 from typing import Any, List, Optional
-
 from tools.pipeline_annotator.backend.scheduler import PRIORITY_NORMAL
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
 
@@ -18,13 +12,11 @@ _CONFIRMED_STATUSES = (StageStatus.CONFIRMED.value, StageStatus.SKIPPED.value)
 
 
 class TaskOrchestrator:
-    """统一任务调度中心：管理前置条件门控、阶段 2/3 菱形并行、快速关系合流与 3 页受控预取窗口"""
+    """Unified orchestrator: manages precondition gating, stages 2/3 diamond parallelism, fast relation merge, and 3-page prefetch window"""
 
     @staticmethod
-    def resolve_executable_stage(
-        engine: Any, task_id: str, requested_stage: str, active_stages: List[str]
-    ) -> Optional[str]:
-        """前置条件门控：若请求下游阶段但 separator 未完成则重定向至 separator；若无分子框则自动归档并拦截。"""
+    def resolve_executable_stage(engine: Any, task_id: str, requested_stage: str, active_stages: List[str]) -> Optional[str]:
+        """Precondition gating: redirects to separator if incomplete; auto-archives if no molecule boxes detected."""
         if requested_stage != StageName.SEPARATOR.value and StageName.SEPARATOR.value in active_stages:
             sep_rec = engine.storage.get_stage_record(task_id, StageName.SEPARATOR.value)
             sep_status = sep_rec.get("status") if sep_rec else StageStatus.PENDING.value
@@ -38,6 +30,13 @@ class TaskOrchestrator:
                     engine.storage.set_task_archived(task_id, True)
                 return None
 
+        if requested_stage in (StageName.DOC.value, StageName.DOC_LAYOUT.value, StageName.DOC_OCR.value) and StageName.MOL.value in active_stages:
+            mol_rec = engine.storage.get_stage_record(task_id, StageName.MOL.value)
+            mol_status = mol_rec.get("status") if mol_rec else StageStatus.PENDING.value
+            if mol_status not in _READY_STATUSES:
+                log.info(f"Orchestrator: Gating {task_id}:{requested_stage} -> wait for mol first")
+                return StageName.MOL.value
+
         if requested_stage == StageName.DOC_OCR.value and StageName.DOC_LAYOUT.value in active_stages:
             lay_rec = engine.storage.get_stage_record(task_id, StageName.DOC_LAYOUT.value)
             lay_status = lay_rec.get("status") if lay_rec else StageStatus.PENDING.value
@@ -47,7 +46,7 @@ class TaskOrchestrator:
 
     @staticmethod
     def sync_mol_doc_relations(engine: Any, task_id: str, active_stages: List[str]) -> bool:
-        """菱形 DAG 内存级合流 (< 5ms)：当 mol 与 doc 均已有结果时，同步分子选区、表格排他与骨架/标号绑定。"""
+        """Diamond DAG in-memory merge (< 5ms): synchronizes molecule selections, table exclusions, and scaffold bindings."""
         from tools.pipeline_annotator.backend.adapters_impl.doc_table import apply_table_molecule_exclusion
         from tools.pipeline_annotator.backend.adapters_impl.doc_utils import bind_relations, extract_mol_regions
 
@@ -142,19 +141,23 @@ class TaskOrchestrator:
         engine: Any, task_id: str, active_stages: List[str],
         priority: int = PRIORITY_NORMAL, force: bool = False,
     ):
-        """Stage 1 (separator) 完成后的菱形并行扇出：同时解锁并调度 Stage 2 (mol) 与 Stage 3 (doc_layout / doc)。"""
+        """Stage 1 (separator) 完成后的调度：OCSR 优先，先调度 Stage 2 (mol)，待完成并提供原子掩码后再流转至 doc。"""
         scheduled_any = False
+        doc_target = (
+            StageName.DOC_LAYOUT.value if StageName.DOC_LAYOUT.value in active_stages
+            else (StageName.DOC.value if StageName.DOC.value in active_stages else None)
+        )
         if StageName.MOL.value in active_stages:
             rec = engine.storage.get_stage_record(task_id, StageName.MOL.value)
             if not rec or rec.get("status") not in _READY_STATUSES:
                 engine.schedule_stage(task_id, StageName.MOL.value, priority=priority, force=force)
                 scheduled_any = True
-
-        doc_target = (
-            StageName.DOC_LAYOUT.value if StageName.DOC_LAYOUT.value in active_stages
-            else (StageName.DOC.value if StageName.DOC.value in active_stages else None)
-        )
-        if doc_target:
+            elif doc_target:
+                rec_doc = engine.storage.get_stage_record(task_id, doc_target)
+                if not rec_doc or rec_doc.get("status") not in _READY_STATUSES:
+                    engine.schedule_stage(task_id, doc_target, priority=priority, force=force)
+                    scheduled_any = True
+        elif doc_target:
             rec = engine.storage.get_stage_record(task_id, doc_target)
             if not rec or rec.get("status") not in _READY_STATUSES:
                 engine.schedule_stage(task_id, doc_target, priority=priority, force=force)
@@ -210,12 +213,12 @@ class TaskOrchestrator:
                 continue
             if getattr(t, "review_status", "pending_review") in ("approved", "rejected"):
                 continue
-            if all(t.stage_statuses.get(s) in (StageStatus.CONFIRMED, StageStatus.SKIPPED) for s in active_stages):
+            if all((st.value if hasattr(st, "value") else st) in _CONFIRMED_STATUSES for st in (t.stage_statuses.get(s) for s in active_stages)):
                 continue
             if StageName.SEPARATOR.value in active_stages:
-                if t.stage_statuses.get(StageName.SEPARATOR.value) not in (
-                    StageStatus.AWAITING_REVIEW, StageStatus.CONFIRMED, StageStatus.SKIPPED
-                ):
+                sep_st = t.stage_statuses.get(StageName.SEPARATOR.value)
+                sep_val = sep_st.value if hasattr(sep_st, "value") else sep_st
+                if sep_val not in _READY_STATUSES:
                     continue
             unconfirmed_active.append(t.id)
 
@@ -231,7 +234,7 @@ class TaskOrchestrator:
     def refill_speculative_window(
         engine: Any, session_id: str, window_size: Optional[int] = None
     ):
-        """补充会话的受控预取窗口：Layer 1 必须先完成全量 separator 扫描与无分子页归档，之后才启动 Layer 2 (mol||doc)。"""
+        """受控推进流水线：下游分支严格受控于窗口大小 (默认 3 页)，上行分子检测后台平滑扫描全量页面。"""
         if window_size is None:
             window_size = getattr(engine, "max_prefetch_pages", SPECULATIVE_WINDOW_SIZE)
         session = engine.storage.get_session(session_id)
@@ -241,13 +244,26 @@ class TaskOrchestrator:
             return
         active_stages = session.active_stages or []
         tasks = engine.storage.list_tasks(session_id)
+
+        # 1. 持续在后台流式为剩余页面进行分子检测 (separator)，直至整个文档全部页面检测完成
         if StageName.SEPARATOR.value in active_stages:
+            max_sep_in_flight = 10
+            active_sep_in_flight = sum(
+                1 for t in tasks if not t.is_archived and t.status != TaskStatus.PAUSED
+                and engine.priority_queue.is_active(t.id, StageName.SEPARATOR.value)
+            )
             for t in tasks:
-                if not t.is_archived and t.status != TaskStatus.PAUSED and t.stage_statuses.get(StageName.SEPARATOR.value) in (StageStatus.PENDING, StageStatus.INVALIDATED):
+                if active_sep_in_flight >= max_sep_in_flight:
+                    break
+                if t.is_archived or t.status == TaskStatus.PAUSED:
+                    continue
+                sep_st = t.stage_statuses.get(StageName.SEPARATOR.value)
+                sep_val = sep_st.value if hasattr(sep_st, "value") else sep_st
+                if sep_val in (StageStatus.PENDING.value, StageStatus.INVALIDATED.value, None):
                     if not engine.priority_queue.is_active(t.id, StageName.SEPARATOR.value):
                         engine.schedule_stage(t.id, StageName.SEPARATOR.value)
-            if not TaskOrchestrator.is_separator_sweep_complete(engine, session_id, tasks=tasks):
-                return
+                        active_sep_in_flight += 1
+
         window_ids = set(TaskOrchestrator.get_speculative_window_task_ids(engine, session_id, window_size=window_size, tasks=tasks))
         if window_size is not None and window_size > 0 and hasattr(engine.priority_queue, "prune_to_window"):
             for tid in {tid for tid, _ in engine.priority_queue.prune_to_window(session_id, window_ids, keep_stage=StageName.SEPARATOR.value)}:
@@ -262,11 +278,6 @@ class TaskOrchestrator:
     @staticmethod
     def _schedule_ready_branches_for_task(engine: Any, task_id: str, active_stages: List[str], sweep_checked: bool = False):
         if StageName.SEPARATOR.value in active_stages:
-            if not sweep_checked:
-                task = engine.storage.get_task(task_id)
-                session_id = task.get("session_id", "") if isinstance(task, dict) else getattr(task, "session_id", "")
-                if session_id and not TaskOrchestrator.is_separator_sweep_complete(engine, session_id):
-                    return
             sep_data = engine.storage.load_stage_data(task_id, StageName.SEPARATOR.value, prefer_confirmed=True)
             if not sep_data or not sep_data.get("boxes"):
                 return
@@ -277,17 +288,25 @@ class TaskOrchestrator:
             if st in (StageStatus.PENDING.value, StageStatus.INVALIDATED.value) and not engine.priority_queue.is_active(task_id, stg):
                 engine.schedule_stage(task_id, stg)
 
+        mol_is_ready = True
         if StageName.MOL.value in active_stages:
-            _try_sched(StageName.MOL.value)
-        if StageName.DOC_LAYOUT.value in active_stages:
-            lay_rec = engine.storage.get_stage_record(task_id, StageName.DOC_LAYOUT.value)
-            lay_st = lay_rec.get("status") if lay_rec else StageStatus.PENDING.value
-            if lay_st in (StageStatus.PENDING.value, StageStatus.INVALIDATED.value):
-                _try_sched(StageName.DOC_LAYOUT.value)
-            elif lay_st in _READY_STATUSES and StageName.DOC_OCR.value in active_stages:
-                _try_sched(StageName.DOC_OCR.value)
-        elif StageName.DOC.value in active_stages:
-            _try_sched(StageName.DOC.value)
+            rec_m = engine.storage.get_stage_record(task_id, StageName.MOL.value)
+            st_m = rec_m.get("status") if rec_m else StageStatus.PENDING.value
+            if st_m not in _READY_STATUSES:
+                mol_is_ready = False
+                _try_sched(StageName.MOL.value)
+
+        # doc 阶段严格等待 mol 就绪后才调度，确保原子坐标与骨架掩码完备
+        if mol_is_ready:
+            if StageName.DOC_LAYOUT.value in active_stages:
+                lay_rec = engine.storage.get_stage_record(task_id, StageName.DOC_LAYOUT.value)
+                lay_st = lay_rec.get("status") if lay_rec else StageStatus.PENDING.value
+                if lay_st in (StageStatus.PENDING.value, StageStatus.INVALIDATED.value):
+                    _try_sched(StageName.DOC_LAYOUT.value)
+                elif lay_st in _READY_STATUSES and StageName.DOC_OCR.value in active_stages:
+                    _try_sched(StageName.DOC_OCR.value)
+            elif StageName.DOC.value in active_stages:
+                _try_sched(StageName.DOC.value)
 
         if StageName.COMPOUND.value in active_stages and TaskOrchestrator.is_compound_ready(engine, task_id, active_stages, require_confirmed=False):
             cmpd_rec = engine.storage.get_stage_record(task_id, StageName.COMPOUND.value)

@@ -354,7 +354,7 @@ class CompoundAdapter:
                                     extra_props[str(rk)] = str(rv)
                             else:
                                 clean_rg[rk] = rv
-                        if clean_rg or extra_props:
+                        if clean_rg:
                             cleaned_entries.append(SubstituentTableEntry(
                                 compound_id=ent.compound_id, r_groups=clean_rg, properties=extra_props
                             ))
@@ -368,7 +368,7 @@ class CompoundAdapter:
                                 if has_r_var and kl in ("r", "r1", "group", "substituent", "ar"):
                                     return True
                             return False
-                        matching_ents = [e for e in cleaned_entries if _row_overlaps_vars(e.r_groups) or e.properties]
+                        matching_ents = [e for e in cleaned_entries if _row_overlaps_vars(e.r_groups)]
                         if matching_ents:
                             cleaned_entries = matching_ents
 
@@ -420,17 +420,18 @@ class CompoundAdapter:
                                 disp_rg = display_r_groups_list[a_idx] if a_idx < len(display_r_groups_list) else item.get("r_groups", {})
                                 sub_pv = sub_has_pos_var_list[a_idx] if a_idx < len(sub_has_pos_var_list) else False
                                 undet_pos = (bool(pos_vars) and not any(has_explicit_locant(v) for v in disp_rg.values())) or sub_pv
+                                deriv_pvs = item.get("position_variations") or []
                                 d_svg = render_clean_svg(
                                     exp_smi, width=320, height=220, highlight_atoms=hl_atoms, highlight_bonds=hl_bonds,
-                                    core_mol=core_mol, undetermined_pos_vars=pos_vars if undet_pos else None,
+                                    core_mol=core_mol, undetermined_pos_vars=deriv_pvs if undet_pos else None,
                                 )
                                 row_props = entry_props_list[a_idx] if a_idx < len(entry_props_list) else item.get("properties", {})
                                 deriv_item = {
                                     "id": cid, "name": f"Derivative {cid}", "scaffold_id": m_id, "r_groups": disp_rg,
                                     "properties": row_props, "expanded_smiles": exp_smi, "formula": props["formula"], "mw": props["mw"],
-                                    "valid": is_val and props["valid"] and ("*" not in exp_smi) and ("." not in exp_smi),
+                                    "valid": is_val and props["valid"] and ("*" not in exp_smi) and ("." not in exp_smi or undet_pos),
                                     "svg_2d": d_svg, "highlight_atoms": hl_atoms, "highlight_bonds": hl_bonds,
-                                    "undetermined_position": undet_pos, "assays": assays, "supplementary_texts": supp_texts,
+                                    "undetermined_position": undet_pos, "position_variations": deriv_pvs, "assays": assays, "supplementary_texts": supp_texts,
                                 }
                                 derivatives.append(deriv_item)
                                 all_flat_compounds.append(deriv_item)
@@ -456,6 +457,11 @@ class CompoundAdapter:
                     disc_mol = build_mol_with_predicted_coords(mol)
                     d_svg = render_clean_svg(disc_mol if disc_mol is not None else raw_smi, width=320, height=220)
                     disc_props: Dict[str, str] = dict(mol.get("properties") or {})
+                    for tr in (r for r in regions if r.get("category") == "text" and m_id in _region_linked_ids(r)):
+                        for ent in (tr.get("markush_entries") or []):
+                            for pk, pv in (ent.get("properties") or {}).items():
+                                if pv and pk not in disc_props:
+                                    disc_props[pk] = str(pv)
                     for txt in supp_texts + assays:
                         for m_p in re.finditer(r"([A-Za-z0-9_/%-]+)\s*[:=]\s*([<>~±\d\.\s]+(?:nM|μM|uM|mM|%|mg/kg|g|mg)?)", txt):
                             kp, vp = m_p.group(1).strip(), m_p.group(2).strip()

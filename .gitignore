@@ -20,6 +20,8 @@ scripts/
 tests/
 **/tests/
 pytest.ini
+conftest.py
+train_yolo_obb.py
 
 # ===== 环境 / 密钥 =====
 .env
@@ -31,6 +33,7 @@ pytest.ini
 # ===== 大数据 / 产物（可重新生成或下载，不入库）=====
 data/
 experiments/
+runs/
 
 # ===== 数据库与运行时缓存 =====
 *.db

@@ -33,38 +33,10 @@ from typing import Any
 DEFAULT_MAX_NEW_TOKENS = 1024
 
 
-class _FlashLinearAttentionNoiseFilter(logging.Filter):
-    """Drop the ``flash-linear-attention`` availability chatter from any logger."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage().lower()
-        return "flash-linear-attention" not in message and "flash_linear_attention" not in message
-
-
-def silence_dependency_logging() -> None:
-    """Quiet third-party log/warning noise that never changes eval output.
-
-    Loading the Qwen base can emit a ``flash-linear-attention`` availability
-    warning, and Hugging Face downloads emit a per-request ``httpx`` INFO line.
-    Neither affects predictions, so keep the predictor's stderr focused on
-    evaluation progress. (The ``torch_dtype`` deprecation notice is avoided at
-    the model-loading call site by passing ``dtype=`` rather than
-    ``torch_dtype=``.)
-
-    Safe to call more than once: the httpx level bump is idempotent and the
-    log filter is attached to each root handler at most once.
-    """
-
-    warnings.filterwarnings("ignore", message=r".*flash.linear.attention.*")
-    for name in ("httpx", "httpcore"):
-        logging.getLogger(name).setLevel(logging.WARNING)
-    root = logging.getLogger()
-    noise_filter = _FlashLinearAttentionNoiseFilter()
-    for handler in root.handlers:
-        if not any(
-            isinstance(existing, _FlashLinearAttentionNoiseFilter) for existing in handler.filters
-        ):
-            handler.addFilter(noise_filter)
+from markushreco.eval.logging_utils import (
+    _FlashLinearAttentionNoiseFilter,
+    silence_dependency_logging,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -189,46 +161,12 @@ def extract_cxsmiles_and_stable(
     )
 
 
-def chat_message_content(row: dict[str, Any], role: str) -> str:
-    """Return the first non-empty chat message content for ``role``."""
-
-    messages = row.get("messages")
-    if isinstance(messages, list):
-        for message in messages:
-            if not isinstance(message, dict) or message.get("role") != role:
-                continue
-            content = message.get("content")
-            if isinstance(content, str) and content.strip():
-                return content.strip()
-    return ""
-
-
-def sft_user_prompt(row: dict[str, Any]) -> str:
-    """Return the SFT user prompt text without image placeholders."""
-
-    user = chat_message_content(row, "user")
-    if not user:
-        return ""
-    return user.replace("<image>\n", "").replace("<image>", "").strip()
-
-
-def sft_assistant_target(row: dict[str, Any]) -> str:
-    """Return the SFT assistant target, if present."""
-
-    return chat_message_content(row, "assistant")
-
-
-def sft_image_path(row: dict[str, Any]) -> str:
-    """Return the first image path from an SFT ``images`` list."""
-
-    images = row.get("images")
-    if isinstance(images, list) and images:
-        value = images[0]
-        if isinstance(value, dict):
-            value = value.get("path")
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
+from markushreco.eval.sft_utils import (
+    chat_message_content,
+    sft_assistant_target,
+    sft_image_path,
+    sft_user_prompt,
+)
 
 
 def strip_r_tags(text: str | None) -> str:

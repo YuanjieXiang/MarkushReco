@@ -55,7 +55,15 @@ def main():
     parser.add_argument("--password", default=None, help="LAN operator passcode (default env ANNOTATOR_PASSWORD or markush2026)")
     parser.add_argument("--allowed-subnets", default=None, help="Comma-separated lab subnets, wildcards, or IPs (e.g. '10.32.20.*', '192.168.1.0/24')")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch default browser")
+    parser.add_argument("--clean-cache", action="store_true", help="Wipe all historical session caches and start with clean slate")
+    parser.add_argument("--reload", action="store_true", help="Enable uvicorn auto-reload for development")
     args = parser.parse_args()
+
+    if args.clean_cache:
+        from tools.pipeline_annotator.backend.cache_lifecycle import purge_all_cache
+        cache_dir = PROJECT_ROOT / "tools" / "pipeline_annotator" / "cache"
+        res = purge_all_cache(cache_dir)
+        print(f"🧹 已安全清空历史缓存 (释放 {res.get('freed_mb', 0)} MB)，以全新空白工作台启动。")
 
     port = int(os.environ.get("PORT", args.port))
     host = os.environ.get("ANNOTATOR_HOST", args.host)
@@ -99,7 +107,7 @@ def main():
 
         threading.Thread(target=_open_browser_when_ready, daemon=True).start()
 
-    uvicorn.run("tools.pipeline_annotator.backend.app:app", host=host, port=port, reload=False)
+    uvicorn.run("tools.pipeline_annotator.backend.app:app", host=host, port=port, reload=args.reload)
 
 
 if __name__ == "__main__":

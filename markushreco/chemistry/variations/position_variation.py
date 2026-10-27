@@ -1,3 +1,4 @@
+from collections import deque
 import logging
 import math
 import re
@@ -5,48 +6,35 @@ import cv2
 import numpy as np
 from rdkit import Chem
 from PIL import Image
+from typing import Any, Dict, List, Optional, Tuple
 
 log = logging.getLogger(__name__)
+
+_RE_ATOM_START = re.compile(r"^([A-Za-z][a-z]?)")
 
 from .position_variation_prune import prune_position_variation_placeholders
 from .position_variation_validator import (
     get_rings_for_graph,
+    get_fused_ring_systems,
     validate_all_position_variations,
     validate_position_variation_atom,
 )
+from markushreco.chemistry.graph_utils import (
+    extract_bond_endpoints,
+    normalize_bond_order as _normalize_bond_order,
+    get_connected_components as _get_connected_components,
+    get_rings_for_graph as _get_rings,
+)
 
-# 常见元素的标准价键上限（用于判断母环原子是否存在可被取代的氢原子空位）
+# Standard maximum valences for common elements (to assess vacant hydrogen substitution sites)
 _VALENCE_LIMITS = {
     "C": 4, "N": 3, "O": 2, "S": 2, "P": 3, "B": 3,
     "SI": 4, "SE": 2, "TE": 2, "F": 1, "CL": 1, "BR": 1, "I": 1, "H": 1,
 }
 
 
-def _normalize_bond_order(raw_type):
-    """键类型解析为数值键级 (1: 单键, 2: 双键, 3: 三键, 4: 芳香键 1.5, 5/6: 楔形单键 1.0)"""
-    if raw_type is None:
-        return 1.0
-    if isinstance(raw_type, (int, float)):
-        val = int(raw_type)
-        if val in (2, 14):
-            return 2.0
-        elif val == 3:
-            return 3.0
-        elif val == 4:
-            return 1.5
-        return 1.0
-    s = str(raw_type).strip().lower()
-    if s in ("2", "double"):
-        return 2.0
-    elif s in ("3", "triple"):
-        return 3.0
-    elif s in ("4", "aromatic"):
-        return 1.5
-    return 1.0
-
-
 def _get_atom_symbol_and_charge(atom):
-    """从 atom 字典或对象中提取大写元素符号与电荷"""
+    """Extract uppercase element symbol and formal charge from atom dictionary or object."""
     if isinstance(atom, dict):
         raw_sym = atom.get("atom_symbol", atom.get("symbol", "C"))
         charge = int(atom.get("charge", 0))
@@ -56,10 +44,10 @@ def _get_atom_symbol_and_charge(atom):
     s = str(raw_sym).strip()
     if s.startswith("[") and s.endswith("]"):
         s = s[1:-1].strip()
-    # 提取基本元素符号 (去掉 H 计数或电荷，如 CH, NH, N+, O-)
-    m = re.match(r"^([A-Za-z][a-z]?)", s)
+    # Extract base element symbol (stripping H count or charge, e.g. CH, NH, N+, O-)
+    m = _RE_ATOM_START.match(s)
     elem = m.group(1).upper() if m else "C"
-    # 若符号中含有 + 或 -，提取其电荷调整
+    # Extract formal charge adjustment if symbol contains + or -
     if "+" in s and charge == 0:
         charge = s.count("+")
     elif "-" in s and charge == 0:
@@ -69,17 +57,17 @@ def _get_atom_symbol_and_charge(atom):
 
 def calculate_ring_vacancies(atoms, bonds, ring_atoms, branch_nodes=None):
     """
-    计算母环上的每个原子的化合价空位数 (vacancy)。
-    只有 vacancy > 0 (即存在可被取代的氢原子) 的原子才能作为候选连接位点。
-    - 季碳 (如已连接其它取代基，价键已饱和) -> vacancy == 0，不可连接
-    - 环上杂原子 (如吡啶 =N- 或呋喃 -O-) -> 无多余价态连接氢，不可连接
-    - 剩余价键 (如芳环上带 H 的 CH、或者脂肪环上次甲基/亚甲基) -> vacancy > 0，可连接
+    Calculate valence vacancies for each atom on parent scaffold ring.
+    Only atoms with vacancy > 0 (possessing replaceable hydrogens) serve as candidate attachment sites.
+    - Quaternary carbon (saturated with substituents) -> vacancy == 0, cannot attach
+    - Ring heteroatoms (e.g. pyridine =N- or furan -O-) -> no remaining valence for H, cannot attach
+    - Remaining valence (e.g. CH on aromatic rings, or CH/CH2 on aliphatic rings) -> vacancy > 0, eligible
 
-    :param atoms: 原子列表
-    :param bonds: 化学键列表
-    :param ring_atoms: 母环原子索引列表
-    :param branch_nodes: 可变取代基分支原子集合 (其与环原子的连接键不计入母环已有占用)
-    :return: candidate_atoms (有空位的候选环原子索引列表，升序排序)
+    :param atoms: List of atom objects or dicts
+    :param bonds: List of bond edges
+    :param ring_atoms: Parent scaffold ring atom indices
+    :param branch_nodes: Variable substituent branch atom set (bonds to ring not counted as scaffold occupancy)
+    :return: candidate_atoms (ascending sorted list of candidate ring atom indices with vacancies)
     """
     if not ring_atoms:
         return []
@@ -106,7 +94,7 @@ def calculate_ring_vacancies(atoms, bonds, ring_atoms, branch_nodes=None):
         except (ValueError, TypeError):
             continue
 
-        # 如果连接的另一端在 branch_nodes 中，说明是可变取代基自身的连接键，不计入母核已占用化合价
+        # If bond connects to branch_nodes, it represents substituent's own bond; exclude from scaffold valence
         if u in ring_set and v not in branch_set:
             used_orders[u] += _normalize_bond_order(bt)
         if v in ring_set and u not in branch_set:
@@ -121,7 +109,7 @@ def calculate_ring_vacancies(atoms, bonds, ring_atoms, branch_nodes=None):
         if base_limit is None:
             base_limit = 4 if elem in ("*", "R") else 0
 
-        # 电荷化合价调整: N+ 是 4 价, O- 是 1 价, C+ 是 3 价
+        # Formal charge valence adjustment: N+ is 4, O- is 1, C+ is 3
         if elem in ("N", "P"):
             limit = base_limit + charge
         elif elem in ("O", "S", "SE"):
@@ -134,12 +122,12 @@ def calculate_ring_vacancies(atoms, bonds, ring_atoms, branch_nodes=None):
         used = used_orders.get(r, 0.0)
         vacancy = limit - used
 
-        # 浮点数容差判定: vacancy >= 0.5 (如芳香碳 4 - 3.0 = 1.0 >= 0.5; 季碳 4 - 4.0 = 0.0 < 0.5)
+        # Floating-point tolerance check: vacancy >= 0.5 (e.g. aromatic carbon 4 - 3.0 = 1.0 >= 0.5; quaternary 4 - 4.0 = 0.0 < 0.5)
         if vacancy >= 0.5:
             candidate_atoms.append(r)
 
-    # 关键防空兜底：若严格化学价判定因键级标注非标或芳香性判断导致 candidate_atoms 为空，
-    # 绝不能返回空列表导致前端虚线可视化丢失！兜底回退为母环中未饱和原子，若仍为空则全量母环原子。
+    # Critical fallback: if candidate_atoms is empty due to non-standard bond orders or aromaticity,
+    # fallback to unsaturated scaffold ring atoms or full ring atoms to prevent missing frontend visual cues.
     if not candidate_atoms:
         fallback = [r for r in ring_atoms if 0 <= r < len(atoms) and used_orders.get(r, 0.0) < 4.0]
         candidate_atoms = fallback if fallback else list(ring_atoms)
@@ -148,61 +136,91 @@ def calculate_ring_vacancies(atoms, bonds, ring_atoms, branch_nodes=None):
 
 
 
-def _get_rings(atoms, bonds):
-    """利用 RDKit 构建虚拟分子图以获取所有的环结构"""
-    mol = Chem.RWMol()
-    idx_map = {i: mol.AddAtom(Chem.Atom(6)) for i in range(len(atoms))}
+def _get_bond_endpoints(b: Any) -> Tuple[Optional[int], Optional[int]]:
+    ep = extract_bond_endpoints(b)
+    return ep if ep is not None else (None, None)
+
+
+_extract_connected_components = _get_connected_components
+
+
+def _segments_intersect(p1, p2, q1, q2):
+    """Test if 2D line segments p1-p2 and q1-q2 intersect (strict straddle check)."""
+    def ccw(A, B, C):
+        return (C[1] - A[1]) * (B[0] - A[0]) > (B[1] - A[1]) * (C[0] - A[0])
+    return ccw(p1, q1, q2) != ccw(p2, q1, q2) and ccw(p1, p2, q1) != ccw(p1, p2, q2)
+
+
+def _expand_traversed_fused_rings(
+    ring_idx: int,
+    idx: int,
+    branch_nodes: list,
+    atom_coords: list,
+    rings: list,
+    ring_bond_sets: list,
+    bonds: list,
+    adj: dict,
+    poly: np.ndarray,
+) -> list:
+    """Analyze traversed ring bonds for position variation bond. Merge fused ring systems if multi-bond traversal occurs."""
+    # Find exocyclic atoms connected to endocyclic anchor
+    ext_candidates = [n for n in adj.get(idx, []) if cv2.pointPolygonTest(poly, atom_coords[n], False) < 0]
+    if not ext_candidates:
+        ext_candidates = [n for n in branch_nodes if cv2.pointPolygonTest(poly, atom_coords[n], False) < 0]
+    if not ext_candidates:
+        return list(rings[ring_idx])
+
+    ext_idx = ext_candidates[0]
+    p_ext, p_anchor = atom_coords[ext_idx], atom_coords[idx]
+
+    # Count traversed ring bonds
+    crossed_ring_bonds = []
     for b in bonds:
-        u, v = b.get('endpoint_atoms', (b.get('source'), b.get('target')))
-        if u is not None and v is not None and u in idx_map and v in idx_map:
-            try:
-                mol.AddBond(idx_map[u], idx_map[v], Chem.BondType.SINGLE)
-            except (RuntimeError, ValueError, KeyError) as e:
-                log.debug("Failed to add bond between %s and %s in _get_rings: %s", u, v, e)
-    try:
-        Chem.GetSymmSSSR(mol)
-        return [list(r) for r in mol.GetRingInfo().AtomRings()]
-    except (RuntimeError, ValueError) as e:
-        log.debug("Failed to calculate SSSR rings in _get_rings: %s", e)
-        return []
+        ep = b.get('endpoint_atoms', (b.get('source'), b.get('target')))
+        if not ep or ep[0] is None or ep[1] is None:
+            continue
+        try:
+            u, v = int(ep[0]), int(ep[1])
+        except (ValueError, TypeError):
+            continue
+        pair = (min(u, v), max(u, v))
+        if any(pair in rbs for rbs in ring_bond_sets):
+            if _segments_intersect(p_ext, p_anchor, atom_coords[u], atom_coords[v]):
+                crossed_ring_bonds.append(pair)
 
+    # If traversing multiple bonds (>= 2) across fused systems sharing >= 2 atoms, merge ring closure
+    if len(crossed_ring_bonds) >= 2:
+        candidate_rings = set()
+        for cb in crossed_ring_bonds:
+            for r_i, rbs in enumerate(ring_bond_sets):
+                if cb in rbs:
+                    candidate_rings.add(r_i)
 
-def _get_connected_components(atoms, bonds):
-    """构建邻接表并计算连通分支"""
-    adj = {i: [] for i in range(len(atoms))}
-    for b in bonds:
-        u, v = b.get('endpoint_atoms', (b.get('source'), b.get('target')))
-        if u is not None and v is not None:
-            adj[int(u)].append(int(v))
-            adj[int(v)].append(int(u))
+        fused_cluster = {ring_idx}
+        added = True
+        while added:
+            added = False
+            for r_i in list(candidate_rings):
+                if r_i not in fused_cluster:
+                    if any(len(set(rings[r_i]) & set(rings[ex])) >= 2 for ex in fused_cluster):
+                        fused_cluster.add(r_i)
+                        added = True
 
-    visited = set()
-    components = []
-    comp_map = {}
-    for i in range(len(atoms)):
-        if i not in visited:
-            c_id = len(components)
-            comp = []
-            q = [i]
-            visited.add(i)
-            while q:
-                curr = q.pop(0)
-                comp.append(curr)
-                comp_map[curr] = c_id
-                for n in adj[curr]:
-                    if n not in visited:
-                        visited.add(n)
-                        q.append(n)
-            components.append(comp)
-    return components, comp_map, adj
+        if len(fused_cluster) > 1:
+            merged = set()
+            for r_i in fused_cluster:
+                merged.update(rings[r_i])
+            return sorted(list(merged))
+
+    return list(rings[ring_idx])
 
 
 def extract_position_variations(image, prediction, x_offset=0, y_offset=0, prune_placeholders=False):
     """
-    位置可变片段提取逻辑。
-    兼容传入 image 获取宽高，支持 normalized [0, 1] 与 pixel 坐标自适应。
-    保证稳定返回 candidate_atoms，确保前端虚线高亮可视化持久保留。
-    :param prune_placeholders: 若为 True，则就地剪除环内占位碳原子并重映射 prediction['atoms']/['bonds']
+    Extract position variation fragments.
+    Adapts to image width/height and normalized [0, 1] vs pixel coordinate systems.
+    Guarantees non-empty candidate_atoms for stable frontend visualization.
+    :param prune_placeholders: If True, prunes dummy ring carbons in-place and remaps prediction['atoms']/['bonds']
     """
     if isinstance(image, Image.Image):
         img_np = np.array(image)
@@ -217,7 +235,7 @@ def extract_position_variations(image, prediction, x_offset=0, y_offset=0, prune
     if not atoms:
         return []
 
-    # 1. 预计算所有原子的像素坐标与归一化坐标，自适应处理 [0, 1] 归一化与绝对像素
+    # 1. Precalculate pixel and normalized coordinates, adapting to [0, 1] and absolute coordinate spaces
     atom_coords = []
     norm_coords = []
     for a in atoms:
@@ -235,21 +253,36 @@ def extract_position_variations(image, prediction, x_offset=0, y_offset=0, prune
         atom_coords.append((px, py))
         norm_coords.append((nx, ny))
 
-    # 2. 探测环与连通分支
+    # 2. Detect ring systems and connected components
     rings = _get_rings(atoms, bonds)
     components, comp_map, adj = _get_connected_components(atoms, bonds)
+
+    ring_bond_sets = []
+    for r in rings:
+        r_set = set(r)
+        b_set = set()
+        for b in bonds:
+            ep = _get_bond_endpoints(b)
+            if ep and ep[0] is not None and ep[1] is not None:
+                try:
+                    u, v = int(ep[0]), int(ep[1])
+                    if u in r_set and v in r_set:
+                        b_set.add((min(u, v), max(u, v)))
+                except (ValueError, TypeError) as e:
+                    log.debug("Invalid ring bond endpoint in %r: %s", ep, e)
+        ring_bond_sets.append(b_set)
 
     isolated_nodes = {i for i in range(len(atoms)) if len(adj[i]) == 0}
     processed_anchors = set()
     position_variations = []
 
-    # 3. 寻找锚点
+    # 3. Locate anchor nodes
     for ring_idx, ring in enumerate(rings):
         if not ring:
             continue
         ring_comp_id = comp_map[ring[0]]
 
-        # 构建环的多边形
+        # Construct ring polygon
         poly = np.array([atom_coords[r_idx] for r_idx in ring], dtype=np.int32)
 
         for idx, atom in enumerate(atoms):
@@ -257,9 +290,13 @@ def extract_position_variations(image, prediction, x_offset=0, y_offset=0, prune
                 continue
 
             if cv2.pointPolygonTest(poly, atom_coords[idx], False) >= 0:
-                processed_anchors.add(idx)
-
                 branch_nodes = list(components[comp_map[idx]])
+                # Geometric ring-crossing check: substituent must originate outside the ring polygon.
+                # If all fragment atoms reside inside the ring interior, treat as artifact and reject.
+                if not any(cv2.pointPolygonTest(poly, atom_coords[n], False) < 0 for n in branch_nodes):
+                    continue
+
+                processed_anchors.add(idx)
                 branch_nodes_set = set(branch_nodes)
 
                 leaves = [n for n in branch_nodes if len(adj[n]) <= 1] or [idx]
@@ -281,16 +318,28 @@ def extract_position_variations(image, prediction, x_offset=0, y_offset=0, prune
                         branch_nodes.append(best_candidate)
                         branch_nodes_set.add(best_candidate)
 
+                ring_atoms = _expand_traversed_fused_rings(
+                    ring_idx=ring_idx,
+                    idx=idx,
+                    branch_nodes=branch_nodes,
+                    atom_coords=atom_coords,
+                    rings=rings,
+                    ring_bond_sets=ring_bond_sets,
+                    bonds=bonds,
+                    adj=adj,
+                    poly=poly,
+                )
+
                 candidate_atoms = calculate_ring_vacancies(
-                    atoms, bonds, ring, branch_nodes
+                    atoms, bonds, ring_atoms, branch_nodes
                 )
 
                 position_variations.append({
-                    'ring_id': ring_idx,  # 母环的id
-                    'anchor_idx': idx,  # 环内原子的id
-                    'branch_nodes': branch_nodes,  # 碎片分子的所有原子索引
-                    'ring_atoms': ring,  # 母环包含的原子列表
-                    'candidate_atoms': candidate_atoms,  # 有空位的候选环原子列表 (稳定非空)
+                    'ring_id': ring_idx,  # Parent ring ID
+                    'anchor_idx': idx,  # Endocyclic anchor atom index
+                    'branch_nodes': branch_nodes,  # All atom indices in substituent branch
+                    'ring_atoms': ring_atoms,  # Atoms comprising parent ring (or fused ring closure)
+                    'candidate_atoms': candidate_atoms,  # Vacant candidate attachment atom indices (stable non-empty)
                 })
 
     if prune_placeholders and position_variations:

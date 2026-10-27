@@ -18,6 +18,7 @@ from markushreco.eval.canonicalize import (
     rdkit_canonical_markush_equal,
     rdkit_canonical_markush_signature,
 )
+from markushreco.eval.data_loader import load_data
 from markushreco.eval.evaluator import MarkushEvaluator
 from markushreco.eval.markush_graph import (
     MarkushCanonicalResult,
@@ -34,10 +35,34 @@ from markushreco.eval.metrics import (
     grade_both,
     grade_rows,
 )
+from markushreco.eval.superatom_helper import (
+    expand_all_superatoms_in_cxsmiles,
+    markush_equal_with_superatom_fairness,
+)
+from markushreco.eval.entity_counter import (
+    count_single_sample_entities,
+    evaluate_dataset_entities,
+    format_entity_summary_table,
+)
+from markushreco.eval.human_edit_distance import (
+    compute_human_edit_distance,
+    evaluate_dataset_hed,
+    format_hed_summary_table,
+)
+
+
+def __getattr__(name: str):
+    if name in ("evaluate_models", "plot_metrics_comparison"):
+        from markushreco.eval import eval_plots
+
+        return getattr(eval_plots, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     # Graph equality & canonical signatures
     "markush_graph_equal",
+    "markush_equal_with_superatom_fairness",
+    "expand_all_superatoms_in_cxsmiles",
     "parse_markush_graph",
     "ParsedMarkushGraph",
     "MarkushEqualityResult",
@@ -54,6 +79,17 @@ __all__ = [
     "compute_markush_prediction_quality",
     "evaluate_markush_mcs",
     "evaluate_markush_both_protocols",
+    "plot_metrics_comparison",
+    "evaluate_models",
     # High-level evaluator
     "MarkushEvaluator",
+    "load_data",
+    # Dimension 1: Entity Diagnostic Counter (P/R/F1)
+    "count_single_sample_entities",
+    "evaluate_dataset_entities",
+    "format_entity_summary_table",
+    # Dimension 2: Human Edit Distance (HED)
+    "compute_human_edit_distance",
+    "evaluate_dataset_hed",
+    "format_hed_summary_table",
 ]

@@ -47,7 +47,7 @@ def undo_crop_white(atoms: List[Dict[str, Any]], img_rgb: np.ndarray, pad: int =
 def unpad_atoms(
     atoms: List[Dict[str, Any]], orig_w: int, orig_h: int, pad_x: int, pad_y: int, scale: float = 1.0
 ) -> List[Dict[str, Any]]:
-    """精确反算加垫/缩放图像中的归一化原子坐标回原图 [0, 1]。"""
+    """Inverse transform normalized atom coordinates from padded/scaled image back to original image [0, 1]."""
     cur_w, cur_h = orig_w * scale + 2 * pad_x, orig_h * scale + 2 * pad_y
     out = []
     for a in atoms:
@@ -62,7 +62,7 @@ def unpad_atoms(
 
 
 def fix_molscribe_nc_misrecognition(mol_pred: Dict[str, Any]) -> Dict[str, Any]:
-    """修复 MolScribe 将 CN 误识别为 N+C- 的错位结构。"""
+    """Fix MolScribe misidentification of CN as displaced N+C- structure."""
     atoms, bonds = mol_pred.get("atoms", []), mol_pred.get("bonds", [])
     if not atoms:
         return mol_pred
@@ -93,14 +93,14 @@ def fix_molscribe_nc_misrecognition(mol_pred: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def predict_scaffold_with_retries(mol_rec: Any, crop_img: np.ndarray) -> Tuple[Dict[str, Any], str]:
-    """多阶段自适应图像预处理与容错推理，避免因尺度或贴边导致骨架漏识。"""
+    """Multi-stage adaptive image preprocessing and fault-tolerant inference."""
     if crop_img is None or crop_img.size == 0:
         return {}, "invalid_empty_image"
 
     h, w = crop_img.shape[:2]
     crop_rgb = cv2.cvtColor(crop_img, cv2.COLOR_BGR2RGB) if crop_img.ndim == 3 else cv2.cvtColor(crop_img, cv2.COLOR_GRAY2RGB)
 
-    # 4 级重试策略: (name, img_feed, px, py, sc)
+    # 4-stage retry strategy: (name, img_feed, px, py, sc)
     attempts = [("attempt_1_padded_rgb", cv2.copyMakeBorder(crop_rgb, 25, 25, 25, 25, cv2.BORDER_CONSTANT, value=[255, 255, 255]), 25, 25, 1.0)]
     s = max(1.5, 384.0 / max(1, min(h, w))) if min(h, w) < 320 else (1024.0 / max(h, w) if max(h, w) > 1600 else 1.0)
     interp = cv2.INTER_CUBIC if s > 1.0 else cv2.INTER_AREA
@@ -130,7 +130,7 @@ def predict_scaffold_with_retries(mol_rec: Any, crop_img: np.ndarray) -> Tuple[D
 def parse_bracket_and_attach_annotations(
     bracket_dets: Any, attach_dets: Any
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], List[Any]]:
-    """解析括号与附着点检测结果为结构化列表与配对字典。"""
+    """Parse bracket and attachment detection results into structured lists and pairing dicts."""
     brackets, pair_info, attach_polys = [], {}, []
     try:
         if bracket_dets:
@@ -181,7 +181,7 @@ def adapt_molscribe_prediction(
     image_shape: Optional[Tuple[int, int]] = None,
     dedup_thr_px: float = 2.0,
 ) -> Dict[str, Any]:
-    """MolScribe 原生预测结果的统一专属适配与后处理管道。"""
+    """Unified adapter and postprocessing pipeline for native MolScribe predictions."""
     if not isinstance(mol_pred, dict):
         return mol_pred
     if img_rgb is not None and mol_pred.get("atoms"):
@@ -189,12 +189,14 @@ def adapt_molscribe_prediction(
     if dedup:
         shape = image_shape if image_shape is not None else (img_rgb.shape[:2] if img_rgb is not None else None)
         mol_pred, _ = dedup_coincident_atoms(mol_pred, image_shape=shape, thr_px=dedup_thr_px)
+        mol_pred["_dedup_sig"] = (len(mol_pred.get("atoms", [])), shape, dedup_thr_px)
     if fix_nc:
         mol_pred = fix_molscribe_nc_misrecognition(mol_pred)
+        mol_pred["_nc_fixed"] = True
     return mol_pred
 
 
-# 兼容既有命名
+# Backward-compatible aliases
 _cropwhite_box = cropwhite_box
 _undo_crop_white = undo_crop_white
 _fix_ocsr_nc_misrecognition = fix_molscribe_nc_misrecognition

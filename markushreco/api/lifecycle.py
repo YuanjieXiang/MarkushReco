@@ -11,7 +11,11 @@ from __future__ import annotations
 import contextlib
 import gc
 import logging
-from typing import Any, Dict, Generator, List, Optional
+import os
+from typing import Any, Dict, Generator, List, Optional, Tuple
+
+import cv2
+import numpy as np
 
 from markushreco.vision.models import ModelType, model_loader
 
@@ -25,12 +29,16 @@ def cleanup_memory() -> Dict[str, Any]:
     Does NOT evict loaded model weights from memory, preserving the warm cache state
     so subsequent inferences avoid costly disk re-loads.
     """
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        gc.collect()
+        return {"status": {}, "freed_torch": False, "freed_paddle": False}
+
     gc.collect()
 
     freed_torch = False
     try:
         import torch
-        if torch.cuda.is_available():
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
             torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
             freed_torch = True
@@ -46,13 +54,11 @@ def cleanup_memory() -> Dict[str, Any]:
     except Exception as e:
         log.debug("paddle cuda empty_cache failed: %s", e)
 
-    import sys
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            ctypes.windll.psapi.EmptyWorkingSet(ctypes.windll.kernel32.GetCurrentProcess())
-        except Exception:
-            pass
+    # NOTE: Windows EmptyWorkingSet (ctypes.windll.psapi.EmptyWorkingSet) is strictly
+    # prohibited here. Forcing the process working set out to the Windows pagefile creates
+    # an illusion of free RAM while triggering massive hard page fault storms and severe
+    # disk I/O thrashing during subsequent model inference. Process memory is managed
+    # exclusively via standard GC and CUDA/framework allocator APIs.
 
     status = get_vram_status()
     return {
@@ -60,6 +66,82 @@ def cleanup_memory() -> Dict[str, Any]:
         "freed_torch": freed_torch,
         "freed_paddle": freed_paddle,
     }
+
+
+def clean_gpu_memory() -> None:
+    """Clean GPU memory and run garbage collection (unified alias used by annotator and pipelines)."""
+    cleanup_memory()
+
+
+def get_free_vram_bytes() -> Tuple[int, int]:
+    """Return (free_bytes, total_bytes) of the primary CUDA device, or (0, 0) if unavailable."""
+    try:
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            return 0, 0
+        import torch
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
+            return torch.cuda.mem_get_info()
+    except Exception as e:
+        log.debug("Failed to read CUDA memory info: %s", e)
+    return 0, 0
+
+
+def smart_clean_gpu_memory(is_idle: bool = False, min_free_gb: float = 3.0) -> None:
+    """
+    Intelligent idle and watermarked memory cleanup strategy:
+    Only performs heavy memory cleanup when queue transitions to idle or free VRAM drops below threshold,
+    preventing spillover into Windows Shared GPU Memory while avoiding per-image allocator thrashing.
+    """
+    if is_idle:
+        clean_gpu_memory()
+        return
+    free_bytes, total_bytes = get_free_vram_bytes()
+    if total_bytes > 0 and (free_bytes / (1024 ** 3)) < min_free_gb:
+        check_and_manage_vram(threshold_gb=min_free_gb)
+
+
+def get_dynamic_batch_size(stage: str = "separator", min_batch: int = 1, max_batch: int = 6) -> int:
+    """
+    Dynamically calculate safe batch size from real-time physical free VRAM,
+    strictly preventing spillover into Windows Shared GPU Memory.
+    """
+    free_bytes, _ = get_free_vram_bytes()
+    if free_bytes <= 0:
+        return min_batch
+
+    free_gb = free_bytes / (1024 ** 3)
+    if free_gb < 2.5:
+        chosen = 1
+    elif free_gb < 4.5:
+        chosen = 2
+    elif free_gb < 7.0:
+        chosen = 4
+    elif free_gb < 10.0:
+        chosen = min(6, max_batch)
+    else:
+        chosen = max_batch
+
+    return max(min_batch, min(chosen, max_batch))
+
+
+def clamp_image_resolution(img: np.ndarray, max_dim: int = 2048) -> Tuple[np.ndarray, float]:
+    """
+    Proportionally clamp maximum image dimension to prevent single-image VRAM spikes on ultra-high-res scans.
+    Returns (clamped_img, scale_factor).
+    """
+    if img is None or img.size == 0:
+        return img, 1.0
+
+    h, w = img.shape[:2]
+    long_side = max(h, w)
+    if long_side <= max_dim:
+        return img, 1.0
+
+    scale = max_dim / float(long_side)
+    new_w = max(1, int(round(w * scale)))
+    new_h = max(1, int(round(h * scale)))
+    resized = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+    return resized, scale
 
 
 
@@ -169,6 +251,11 @@ def managed_resources(release_on_exit: bool = False) -> Generator[None, None, No
 
 __all__ = [
     "cleanup_memory",
+    "clean_gpu_memory",
+    "smart_clean_gpu_memory",
+    "get_free_vram_bytes",
+    "get_dynamic_batch_size",
+    "clamp_image_resolution",
     "get_vram_status",
     "check_and_manage_vram",
     "release_all_models",

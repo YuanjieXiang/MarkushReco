@@ -6,59 +6,24 @@ Validates structural integrity and chemical constraints for variable position su
 
 from __future__ import annotations
 import logging
+import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 from rdkit import Chem
 
+from markushreco.chemistry.graph_utils import (
+    extract_bond_endpoints as _extract_bond_endpoints,
+    get_rings_for_graph,
+    get_fused_ring_systems,
+)
+from markushreco.core.constants import DEFAULT_VALENCE_LIMITS
+
 log = logging.getLogger(__name__)
 
-
-def _extract_bond_endpoints(b: Any) -> Optional[Tuple[int, int]]:
-    """从字典、对象或元组中安全提取化学键的端点 (u, v)"""
-    if isinstance(b, dict):
-        ep = b.get("endpoint_atoms")
-        if ep is not None and len(ep) >= 2:
-            u, v = ep[0], ep[1]
-        else:
-            u = b.get("source", b.get("u"))
-            v = b.get("target", b.get("v"))
-    elif hasattr(b, "u") and hasattr(b, "v"):
-        u, v = getattr(b, "u"), getattr(b, "v")
-    elif isinstance(b, (list, tuple)) and len(b) >= 2:
-        u, v = b[0], b[1]
-    else:
-        return None
-
-    if u is None or v is None:
-        return None
-    try:
-        return int(u), int(v)
-    except (ValueError, TypeError):
-        return None
-
-
-def get_rings_for_graph(atoms: List[Any], bonds: List[Any]) -> List[List[int]]:
-    """利用 RDKit 构建虚拟分子图以获取所有的环结构原子索引列表"""
-    mol = Chem.RWMol()
-    idx_map = {i: mol.AddAtom(Chem.Atom(6)) for i in range(len(atoms))}
-    for b in bonds:
-        ep = _extract_bond_endpoints(b)
-        if ep is None:
-            continue
-        u, v = ep
-        if u in idx_map and v in idx_map and u != v:
-            try:
-                mol.AddBond(idx_map[u], idx_map[v], Chem.BondType.SINGLE)
-            except Exception:
-                pass
-    try:
-        Chem.GetSymmSSSR(mol)
-        return [list(r) for r in mol.GetRingInfo().AtomRings()]
-    except Exception:
-        return []
+_RE_ELEMENT_START = re.compile(r"^([A-Z][a-z]?)")
 
 
 class ValidationResult(tuple):
-    """兼容量词元组 (bool, str) 与字典属性获取 .get('valid')"""
+    """Compatibility helper for (bool, str) tuple and .get('valid') dict attribute."""
     def __new__(cls, valid: bool, message: str = ""):
         return super().__new__(cls, (valid, message))
 
@@ -87,10 +52,10 @@ def validate_position_variation_atom(
     rings: Optional[List[List[int]]] = None,
 ) -> ValidationResult:
     """
-    校验单个可变位置基团的合法性与拓扑约束：
-    1. 约束 1：可变位置原子化合价校验（正常键级之和 + 虚线群 1.0 <= 最大允许化合价）；
-    2. 约束 2：必须连多个（>=2）候选虚线连接；
-    3. 约束 3：候选虚线连接指定的原子必须全部属于同一个母环结构。
+    Validate validity and topological constraints of an individual position variation record:
+    1. Constraint 1: Atom valence check (normal bond orders + 1.0 for floating bond <= max valence);
+    2. Constraint 2: Must connect to multiple (>= 2) candidate floating bonds;
+    3. Constraint 3: Candidate floating bond atoms must belong to the same parent ring structure.
     """
     if pv is None:
         anchor_idx = target_atom_idx
@@ -103,23 +68,16 @@ def validate_position_variation_atom(
         cands = getattr(pv, "candidate_atoms", candidate_atoms or [])
 
     if anchor_idx is None:
-        return ValidationResult(False, "可变位置基团缺少 anchor_idx 锚点原子定义 (missing bond anchor)")
+        return ValidationResult(False, "Position variation missing anchor_idx definition")
     try:
         anchor_idx = int(anchor_idx)
     except (ValueError, TypeError):
-        return ValidationResult(False, f"非法锚点索引类型: {anchor_idx}")
+        return ValidationResult(False, f"Invalid anchor_idx type: {anchor_idx}")
 
     if not (0 <= anchor_idx < len(atoms)):
-        return ValidationResult(False, f"可变位置锚点索引 {anchor_idx} 超出原子列表范围 [0, {len(atoms) - 1}]")
+        return ValidationResult(False, f"Position variation anchor_idx {anchor_idx} out of bounds [0, {len(atoms) - 1}]")
 
-    # --- 约束 1：普通原子引入虚线，多条虚线共占 1 条化学价，总键价不能超过元素化合价上限 ---
-    DEFAULT_VALENCE_LIMITS = {
-        "H": 1, "F": 1, "Cl": 1, "Br": 1, "I": 1,
-        "O": 2, "S": 6, "Se": 4,
-        "N": 3, "P": 5, "As": 5,
-        "C": 4, "Si": 4, "B": 3,
-    }
-
+    # --- Constraint 1: Floating bond shares 1.0 valence; total used valence must not exceed max valence ---
     normal_bond_order_sum = 0.0
     for b in bonds:
         ep = _extract_bond_endpoints(b)
@@ -145,21 +103,20 @@ def validate_position_variation_atom(
     elif hasattr(anchor_atom, "atom_symbol"):
         sym = str(getattr(anchor_atom, "atom_symbol", "C")).strip()
 
-    import re
     if sym.startswith("[") and sym.endswith("]"):
         sym = sym[1:-1]
-    m_sym = re.match(r"^([A-Z][a-z]?)", sym)
+    m_sym = _RE_ELEMENT_START.match(sym)
     elem = m_sym.group(1) if m_sym else sym
 
     max_val = DEFAULT_VALENCE_LIMITS.get(elem, 4)
     if total_used_valence > max_val:
         return ValidationResult(
             False,
-            f"约束 1 校验失败（化合价超限 / normal bonds）：原子 {elem} (索引 {anchor_idx}) 允许化合价上限为 {max_val}，"
-            f"当前已有正常键占 {normal_bond_order_sum} 价，多条虚线共占 1 价，总使用 {total_used_valence} 价 > {max_val}"
+            f"Constraint 1 failed (valence exceeded / normal bonds): atom {elem} (idx {anchor_idx}) max valence is {max_val}, "
+            f"normal bonds occupy {normal_bond_order_sum}, floating bonds occupy 1.0, total {total_used_valence} > {max_val}"
         )
 
-    # --- 约束 2：必须连多个 (>=2) 候选虚线连接 ---
+    # --- Constraint 2: Must connect to multiple (>= 2) candidate floating bonds ---
     cand_set: Set[int] = set()
     for c in cands:
         try:
@@ -170,26 +127,26 @@ def validate_position_variation_atom(
     if len(cand_set) < 2:
         return ValidationResult(
             False,
-            f"约束 2 校验失败：可变位置原子必须连接多个 (>=2) 候选虚线连接，"
-            f"当前候选位点数量仅为 {len(cand_set)}"
+            f"Constraint 2 failed: position variation atom must connect to multiple (>= 2) candidate sites, "
+            f"currently only {len(cand_set)} candidate sites provided"
         )
 
-    # --- 约束 3：候选虚线连接指定的原子必须全部属于同一个母环 ---
+    # --- Constraint 3: Candidate floating bond atoms must belong to the same parent ring or fused system ---
     if rings is None:
         rings = get_rings_for_graph(atoms, bonds)
 
     if rings:
-        same_ring_found = False
-        for ring in rings:
-            ring_set = set(ring)
-            if cand_set.issubset(ring_set):
-                same_ring_found = True
+        systems = get_fused_ring_systems(rings)
+        same_system_found = False
+        for sys_atoms in systems:
+            if cand_set.issubset(sys_atoms):
+                same_system_found = True
                 break
 
-        if not same_ring_found:
+        if not same_system_found:
             return ValidationResult(
                 False,
-                f"约束 3 校验失败：候选虚线连接指定的原子 {sorted(list(cand_set))} 必须全部属于同一个母环结构"
+                f"Constraint 3 validation failed: candidate floating bond atoms {sorted(list(cand_set))} must all belong to the same parent ring structure (or fused system)"
             )
 
     return ValidationResult(True, "")
@@ -200,7 +157,7 @@ def validate_all_position_variations(
     bonds: List[Any],
     position_variations: List[Any],
 ) -> Tuple[bool, str]:
-    """批量校验所有可变位置基团"""
+    """Batch validate all position variation groups in molecule"""
     if not position_variations:
         return True, ""
 
@@ -208,6 +165,6 @@ def validate_all_position_variations(
     for idx, pv in enumerate(position_variations):
         ok, reason = validate_position_variation_atom(atoms, bonds, pv, rings=rings)
         if not ok:
-            return False, f"第 {idx + 1} 个可变位置基团校验失败: {reason}"
+            return False, f"Position variation group {idx + 1} validation failed: {reason}"
 
     return True, ""

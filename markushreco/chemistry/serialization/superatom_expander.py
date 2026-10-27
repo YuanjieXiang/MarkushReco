@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 from rdkit import Chem
 
+from markushreco.chemistry.graph_utils import extract_bond_endpoints
 from markushreco.chemistry.substituents.geometry import (
     analyze_condensed_formula_topology,
     formula_to_multilink_smiles,
@@ -100,29 +101,6 @@ def expand_superatom_in_mol(
         mol, orig_idx, sym, orig_to_main_idx, orig_to_all_idx
     )
     return sub_indices or []
-
-
-def extract_bond_endpoints(b: Any) -> Optional[Tuple[int, int]]:
-    """Robustly extract (u, v) atom index endpoints from diverse bond representations."""
-    if isinstance(b, dict):
-        ep = b.get('endpoint_atoms')
-        if ep is not None and len(ep) >= 2:
-            return int(ep[0]), int(ep[1])
-        u = b.get('source', b.get('atom1', b.get('u')))
-        v = b.get('target', b.get('atom2', b.get('v')))
-        if u is not None and v is not None:
-            return int(u), int(v)
-    elif isinstance(b, (list, tuple)) and len(b) >= 2:
-        return int(b[0]), int(b[1])
-    else:
-        ep = getattr(b, 'endpoint_atoms', None)
-        if ep is not None and len(ep) >= 2:
-            return int(ep[0]), int(ep[1])
-        u = getattr(b, 'source', getattr(b, 'atom1', getattr(b, 'u', None)))
-        v = getattr(b, 'target', getattr(b, 'atom2', getattr(b, 'v', None)))
-        if u is not None and v is not None:
-            return int(u), int(v)
-    return None
 
 
 def extract_atom_pos(a: Any) -> Tuple[float, float]:

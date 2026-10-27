@@ -1,5 +1,5 @@
 """
-Adaptive Table Detector (自适应表格检测引擎).
+Adaptive Table Detector .
 
 Addresses scale distortion and wireless table dropouts in chemical documents.
 Supports:
@@ -268,7 +268,7 @@ class AdaptiveTableDetector:
         return candidates
 
     def release(self) -> None:
-        """释放 PP-DocLayoutV3 布局模型引用并清理 GPU 显存。"""
+        """Release PP-DocLayoutV3 layout model and clear GPU VRAM."""
         if hasattr(self, "layout_model") and self.layout_model is not None:
             del self.layout_model
             self.layout_model = None
@@ -278,12 +278,12 @@ class AdaptiveTableDetector:
             import paddle
             if paddle.device.is_compiled_with_cuda():
                 paddle.device.cuda.empty_cache()
-        except Exception:
-            pass
+        except (ImportError, RuntimeError, OSError) as e:
+            log.debug("Paddle CUDA empty_cache skipped: %s", e)
         try:
             import torch
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
                 torch.cuda.ipc_collect()
-        except Exception:
-            pass
+        except (ImportError, RuntimeError, OSError) as e:
+            log.debug("PyTorch empty_cache skipped: %s", e)

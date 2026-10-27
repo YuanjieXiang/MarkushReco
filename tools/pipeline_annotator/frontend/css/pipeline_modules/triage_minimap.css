@@ -1,0 +1,280 @@
+/* ==========================================================================
+   Phase 2 & Phase 3: Triage Wall, PIP Mini-map, and Modern 2D Card Grid
+   ========================================================================== */
+
+/* 1. Triage Wall Review Matrix */
+.modal-triage-wall .modal-content {
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  background: #141720;
+}
+
+.triage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 14px;
+  padding: 4px;
+}
+
+.triage-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+  position: relative;
+}
+
+.triage-card:hover {
+  border-color: var(--accent-blue-hover);
+  background: var(--bg-card-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.triage-card.selected {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 2px rgba(0, 122, 204, 0.5);
+  background: rgba(0, 122, 204, 0.08);
+}
+
+.triage-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.triage-card-header .triage-chk-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.triage-card.passed {
+  border-color: #10b981;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.25);
+}
+
+.triage-card-preview {
+  display: flex;
+  gap: 8px;
+  height: 170px;
+  background: #090a0f;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.triage-overlay-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.triage-card-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.triage-card-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 4px;
+}
+
+.triage-card-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.triage-card-smiles {
+  font-family: monospace;
+  color: var(--accent-green);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: rgba(0, 0, 0, 0.25);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.triage-badges-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Badges */
+.badge-confidence-high {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-confidence-mid {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-confidence-low {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-valence-ok {
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.badge-valence-err {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* 2. PIP Mini-map (Stage 2) */
+.pip-minimap-container {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 50;
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  user-select: none;
+}
+
+.pip-minimap-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: rgba(30, 41, 59, 0.7);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  user-select: none;
+  flex: 0 0 auto;
+}
+
+.pip-minimap-header:hover {
+  color: var(--text-main);
+  background: rgba(30, 41, 59, 0.9);
+}
+
+.pip-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pip-arrow {
+  font-size: 10px;
+  transition: transform 0.15s ease;
+}
+
+.pip-minimap-collapsed .pip-arrow {
+  transform: rotate(-90deg);
+}
+
+.pip-minimap-body {
+  position: relative;
+  background: var(--bg-canvas-backdrop, #181b22);
+  width: 100%;
+  height: 150px;
+  min-height: 100px;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+#pip-minimap-canvas,
+#compound-pip-canvas,
+.pip-minimap-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+/* Resize handle at bottom-left corner for free scaling (anchored to top-right) */
+.pip-resize-handle {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nesw-resize;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  user-select: none;
+  background: rgba(0, 0, 0, 0.45);
+  border-top-right-radius: 6px;
+  z-index: 10;
+  transition: all 0.15s ease;
+}
+
+.pip-resize-handle:hover {
+  color: #38bdf8;
+  background: rgba(2, 132, 199, 0.5);
+  transform: scale(1.1);
+}
+
+.pip-minimap-collapsed .pip-minimap-body {
+  display: none;
+}
+

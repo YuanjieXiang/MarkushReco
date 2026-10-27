@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-# 路径注入
+# Path injection
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -139,7 +139,7 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-# 初始化核心单例
+# Initialize core singletons
 storage = StorageManager()
 engine = PipelineEngine(
     storage=storage,
@@ -151,10 +151,10 @@ engine = PipelineEngine(
 )
 doc_adapter = engine.doc_adapter
 
-# 注册依赖
+# Register dependencies
 set_deps(storage, engine, doc_adapter)
 
-# 挂载路由模块
+# Mount routers模块
 app.include_router(auth_router)
 app.include_router(sessions_router)
 app.include_router(tasks_router)
@@ -168,6 +168,12 @@ app.include_router(pipeline_ops_router)
 async def on_startup():
     loop = asyncio.get_event_loop()
     engine.set_loop(loop)
+    try:
+        fixed = storage.reconcile_unsettled_tasks()
+        if fixed:
+            log.info("Startup reconciliation: recovered %s unsettled running stages/tasks.", fixed)
+    except Exception as e:
+        log.warning("Startup reconciliation skipped: %s", e)
     log.info("PipelineAnnotator Backend initialized with GPUPriorityScheduler & Memory Guard.")
 
 

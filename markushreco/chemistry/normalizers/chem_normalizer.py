@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""通用化学与拓扑规范化模块 (Chemical & Topological Normalization).
+"""Chemical and Topological Graph Normalization Module.
 
-包含：
-1. normalize_explicit_hydrogen —— 将 [NH]/[NH2]/[CH3]/[OH]/[SH] 等显式氢统一写为不带 H 形式，
-   让 RDKit 按化合价自动分配隐式 H。
-2. normalize_chirality —— 将 C@@, C@, [C@@], [C@H] 等手性标记归一化为基准元素。
+Includes:
+1. normalize_explicit_hydrogen: Standardizes explicit hydrogens such as
+   [NH]/[NH2]/[CH3]/[OH]/[SH] to non-H forms, delegating implicit H allocation to RDKit valence.
+2. normalize_chirality: Normalizes stereochemical flags (C@@, C@, [C@@], [C@H]) to canonical base elements.
+3. dedup_coincident_atoms: Merges coincident decoded atom coordinates from autoregressive decoding.
 """
 
 from __future__ import annotations
@@ -12,9 +13,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Tuple
 
-# H 在后的写法: [NH] / [NH2] / [CH3] / [OH] / [SH] ... (仅元素+显式H, 不含电荷/同位素/自由基)
+# Trailing H patterns: [NH] / [NH2] / [CH3] / [OH] / [SH] ... (element + explicit H, without charge/isotope/radical)
 _EXPLICIT_H_TAIL_RE = re.compile(r"^\[([A-Z][a-z]?)(H\d?)\]$")
-# H 在前的写法: [HN] / [H2N] / [H3C] / [HO] / [HS]
+# Leading H patterns: [HN] / [H2N] / [H3C] / [HO] / [HS]
 _EXPLICIT_H_HEAD_RE = re.compile(r"^\[H\d*([A-Z])\]$")
 
 from markushreco.core.constants import (
@@ -28,12 +29,14 @@ _CHIRAL_BARE_RE = re.compile(r"^([A-Z][a-z]?)@{1,2}$")
 _CHIRAL_BRACKET_RE = re.compile(r"^\[([A-Z][a-z]?)@{1,2}\]$")
 _CHIRAL_BRACKET_H_TAIL_RE = re.compile(r"^\[([A-Z][a-z]?)@{1,2}H\d*\]$")
 _CHIRAL_BRACKET_H_HEAD_RE = re.compile(r"^\[H\d*@{1,2}([A-Z][a-z]?)\]$")
+_BARE_BRACKET_ELEMENT_RE = re.compile(r"^\[(C|N|O|S|P|F|Cl|Br|I|B)\]$")
+_CHIRAL_AT_RE = re.compile(r"@{1,2}")
 
 
 def dedup_coincident_atoms(
     mol_pred: Dict[str, Any], image_shape: Optional[Tuple[int, int]] = None, thr_px: float = 2.0
 ) -> Tuple[Dict[str, Any], int]:
-    """合并坐标重合的原子（MolScribe 自回归重复解码合并）。"""
+    """Merge coincident atom coordinates (MolScribe autoregressive duplicated decoding merge)."""
     atoms, bonds = list(mol_pred.get("atoms") or []), list(mol_pred.get("bonds") or [])
     n = len(atoms)
     if n < 2:
@@ -124,7 +127,7 @@ def dedup_coincident_atoms(
 
 
 def normalize_explicit_hydrogen(mol_pred: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
-    """[NH]/[NH2]/[CH3]/[OH]/[SH] 与 [HN]/[H2N]/[H3C]/[HO]/[HS] -> N/N/C/O/S，以及裸方括号 [O]/[S]/[N]/[C] 归一化。"""
+    """Normalize explicit hydrogen notation ([NH]/[NH2]/[CH3]/[OH]/[SH] and [HN]/[H2N]) and bare bracket elements."""
     changed = 0
     for a in mol_pred.get("atoms") or []:
         s = str(a.get("atom_symbol", "")).strip()
@@ -133,15 +136,15 @@ def normalize_explicit_hydrogen(mol_pred: Dict[str, Any]) -> Tuple[Dict[str, Any
             a["atom_symbol"] = m.group(1)
             changed += 1
             continue
-        m_bare = re.match(r"^\[(N|O|S|P|F|Cl|Br|I)\]$", s)
-        if m_bare:
+        m_bare = _BARE_BRACKET_ELEMENT_RE.match(s)
+        if m_bare and int(a.get("charge", 0) or 0) == 0:
             a["atom_symbol"] = m_bare.group(1)
             changed += 1
     return mol_pred, changed
 
 
 def normalize_chirality(mol_pred: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
-    """将手性标记 (C@@, C@, [C@@], [C@], [C@@H], [C@H], [N@@]) 归一化为基准元素。"""
+    """Normalize chiral markers (C@@, C@, [C@@], [C@], [C@@H], [C@H], [N@@]) to base elements."""
     changed = 0
     for a in mol_pred.get("atoms") or []:
         s = str(a.get("atom_symbol", "")).strip()
@@ -175,7 +178,7 @@ def normalize_chirality(mol_pred: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
             changed += 1
             continue
 
-        cleaned = re.sub(r"@{1,2}", "", s)
+        cleaned = _CHIRAL_AT_RE.sub("", s)
         if cleaned != s:
             inner = cleaned[1:-1].strip() if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
             if inner in _H_NORMALIZABLE_ELEMENTS:

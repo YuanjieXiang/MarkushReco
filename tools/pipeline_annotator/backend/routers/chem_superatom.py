@@ -32,7 +32,7 @@ ABBR_MAP = {
 
 
 def _resolve_superatom_smiles(name: Optional[str]) -> Optional[str]:
-    """根据超原子符号/缩写匹配对应的标准 SMILES 片段"""
+    """Match superatom symbol / abbreviation to corresponding standard SMILES fragment"""
     if not name:
         return None
     s = str(name).strip()
@@ -41,11 +41,11 @@ def _resolve_superatom_smiles(name: Optional[str]) -> Optional[str]:
     if s.capitalize() in {"H", "C", "N", "O", "F", "P", "S", "Cl", "Br", "I", "B"} and s not in {"Ac", "Bn", "Bz"}:
         return None
 
-    # 1. 优先查阅权威化学缩写词典 (2800+ 条目)
+    # 1. Look up authoritative chemical abbreviation dictionary (2,800+ entries)
     if s in CSV_ABBREVIATIONS_MAP:
         return CSV_ABBREVIATIONS_MAP[s].lstrip("*")
 
-    # 2. 查阅本地常用映射
+    # 2. Check local curated mappings
     if s in ABBR_MAP:
         return ABBR_MAP[s]
     for k, v in ABBR_MAP.items():

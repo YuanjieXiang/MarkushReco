@@ -9,7 +9,7 @@ log = logging.getLogger(__name__)
 
 
 class EventBroker:
-    """具备增量事件回放、断线重连与全局状态快照补发能力的 SSE 事件调度中心"""
+    """SSE event broker with incremental event replay, reconnect recovery, and global state snapshot catch-up"""
 
     def __init__(self, max_history: int = 1000):
         self._max_history = max_history
@@ -30,7 +30,7 @@ class EventBroker:
     ) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue()
         with self._lock:
-            # 1. 尝试增量回放丢失的事件
+            # 1. Attempt incremental replay of missed events
             replayed = False
             if isinstance(last_event_id, int) and last_event_id > 0:
                 missed_events = [e for e in self._history if e["id"] > last_event_id]
@@ -39,7 +39,7 @@ class EventBroker:
                         q.put_nowait(ev)
                     replayed = True
 
-            # 2. 如果无法进行连续增量回放，补发全局状态快照
+            # 2. Catch up with global state snapshot if incremental replay is unavailable
             if not replayed and sync_state is not None:
                 q.put_nowait({
                     "id": self._next_id,

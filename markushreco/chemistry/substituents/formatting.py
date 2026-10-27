@@ -6,39 +6,48 @@ log = logging.getLogger(__name__)
 replacement_map = {**SUBSCRIPTS, **SUPERSCRIPTS}
 trans_table = str.maketrans(replacement_map)
 
+_RE_NAPHTHYL = re.compile(r'(\d+)-([A-Z][a-z]?)\s+naphthyl')
+_RE_PUNCT_SPACE = re.compile(r'\s*([,\-\(\)=])\s*')
+_RE_MULTI_SPACE = re.compile(r'\s+')
+_RE_MULTI_HYPHEN = re.compile(r'-+')
+_RE_MULT_PREFIX = re.compile(r'\b(di|tri|tetra)(?=[A-Z])', re.IGNORECASE)
+_RE_ME_EXPAND = re.compile(r'Me(\d+)')
+
 
 def convert_sup_sub_to_normal(text):
     return text.translate(trans_table)
 
 
 def _preprocess(input_str):
-    """对输入的R基团文本进行预处理规范化，去除不必要的内容，并规范字符类型。
+    """Preprocess and normalize input R-group text, removing noise and standardizing characters.
 
     Args:
-        input_str (str): R基团文本
+        input_str (str): Raw R-group text.
 
     Returns:
-        str: 规范后的R基团文本
+        str: Normalized R-group text.
     """
-    # 替换全角括号为半角
+    input_str = convert_sup_sub_to_normal(input_str)
+
+    # Replace full-width brackets with half-width standard equivalents
     input_str = (
         input_str.replace("（", "(")
         .replace("）", ")")
         .replace("∘", "O")
-        # 手性信息
+        # Stereochemical descriptors
         .replace("(rac)", "")
         .replace("(R)", "(r)")
         .replace("(S)", "(s)")
-        # 顺反异构体
+        # Geometric cis/trans descriptors
         .replace("(E)", "(e)")
         .replace("(Z)", "(z)")
-        # 几种特殊分子式
+        # Specific specialized formula patterns
         .replace("C6H5", "Ph")
         .replace("(Me)", "(CH3)")
         .replace("N3", "azido")
     )
 
-    # 更新，处理几种苯环加位置的情况
+    # Handle phenyl positional locants
     if 'C6H4' in input_str and input_str[0].isdigit():
         input_str = input_str.replace('C6H4', '')
         input_str = formula2iupac(input_str) + '-Ph'
@@ -49,21 +58,19 @@ def _preprocess(input_str):
         input_str = input_str.replace('CH2-p-Ph', '')
         input_str = '4-' + formula2iupac(input_str) + '-Bn'
 
-    # 处理形如 4-Br naphthyl -> 4-bromo-1-naphthyl, 4-F naphthyl -> 4-fluoro-1-naphthyl
-    input_str = re.sub(
-        r'(\d+)-([A-Z][a-z]?)\s+naphthyl',
+    # Normalize locant-halogen naphthyl patterns (e.g. 4-Br naphthyl -> 4-bromo-1-naphthyl)
+    input_str = _RE_NAPHTHYL.sub(
         lambda m: f"{m.group(1)}-{CONVERTIBLE_ELEMENTS.get(m.group(2), m.group(2))}-1-naphthyl",
-        input_str
+        input_str,
     )
 
-    # 规范空格：移除连接符/括号周围的空格，多余空格压缩
-    input_str = re.sub(r'\s*([,\-\(\)=])\s*', r'\1', input_str)
-    input_str = re.sub(r'\s+', ' ', input_str).strip()
+    # Standardize whitespace: strip spaces around hyphens/brackets and compress multiple spaces
+    input_str = _RE_PUNCT_SPACE.sub(r'\1', input_str)
+    input_str = _RE_MULTI_SPACE.sub(' ', input_str).strip()
 
-    input_str = re.sub(r'-+', '-', input_str)  # 合并连续连字符
-    input_str = re.sub(r'\b(di|tri|tetra)(?=[A-Z])', r'\1-', input_str, flags=re.IGNORECASE)  # 统一取代基数目前缀格式（如 di → di-）
-    input_str = re.sub(r'Me(\d+)', r'(CH3)\1', input_str)  # Me3这种情况
-    input_str = convert_sup_sub_to_normal(input_str)
+    input_str = _RE_MULTI_HYPHEN.sub('-', input_str)  # Merge consecutive hyphens
+    input_str = _RE_MULT_PREFIX.sub(r'\1-', input_str)  # Standardize multiplier prefixes (e.g., di -> di-)
+    input_str = _RE_ME_EXPAND.sub(r'(CH3)\1', input_str)  # Expand Me3 to (CH3)3
     return input_str
 
 
@@ -73,10 +80,10 @@ def formula2iupac(input_str):
 
 class ChemToken:
     def __init__(self, value, token_type, iupac_name=None, sub_tokens=None):
-        self.value = value  # 实际字符串
+        self.value = value  # Literal string
         self.token_type = token_type  # "iupac", "abbr", "element", "formula_sign", "conj_sign", "prefix", "position", "combi", "other"
-        self.iupac_name = iupac_name  # 对缩写适用，转换为iupac后的结果
-        self.sub_tokens = sub_tokens  # 对括号情况适用，括号使用递归
+        self.iupac_name = iupac_name  # Converted IUPAC name for abbreviations
+        self.sub_tokens = sub_tokens  # Tokens for nested parenthesized groups
 
     def __str__(self):
         sub_tokens_str = ", ".join(str(token) for token in self.sub_tokens) if self.sub_tokens is not None else '[]'
@@ -84,52 +91,52 @@ class ChemToken:
 
 
 def _tokenize(input_str: str):
-    """输入基团文本，返回对应的分词结果。采用长序列优先的深搜算法。
-    例如:
+    """Tokenize substituent group text using longest-prefix greedy DFS.
+    Examples:
     OiPr -> [O, i, Pr], 
-    (CH2)4-(p-F-Ph) -> [(CH2)4, -, (p-F-Ph)], 其中的两部分会对括号内的内容递归处理
+    (CH2)4-(p-F-Ph) -> [(CH2)4, -, (p-F-Ph)], Parenthesized parts are recursively tokenized
 
     Args:
-        input_str (str): 经过预处理的基团文本
+        input_str (str): Preprocessed substituent text.
 
     Returns:
-        tokens: 分词后的结果
-        success: 是否处理成功
+        tokens: List of parsed ChemToken instances.
+        success: Whether tokenization succeeded.
     """
     tokens = []
 
     def dfs(cur_idx):
         if cur_idx >= len(input_str):
             return True
-        # 左括号，需要做递归处理
+        # Left bracket, requires recursive tokenization
         if input_str[cur_idx] == '(' or input_str[cur_idx] == '[':
             right = _find_matching_parenthesis(input_str, cur_idx)
             if right == -1:
                 return False
-            # 如果括号内长度只有1, 则认为是一种不需要处理的iupac前缀, 如(r)\[b]等
+            # Single-character brackets are treated as stereochemical or locant prefix (e.g., (r), [b])
             if right - cur_idx == 2:
                 end = right + 1
                 tokens.append(ChemToken(input_str[cur_idx:end], 'prefix', input_str[cur_idx:end]))
                 return dfs(end)
 
-            # 否则递归处理
+            # Otherwise process recursively
             sub_tokens, success = _tokenize(input_str[cur_idx + 1:right])
             if not success:
                 return False
-            # 考虑是分子式时, 括号后的数字
+            # Account for trailing subscript multiplier digits after parentheses
             end = right + 1
             while end < len(input_str) and input_str[end].isdigit():
                 end += 1
             tokens.append(ChemToken(input_str[cur_idx:end], 'combi', sub_tokens=sub_tokens))
             return dfs(end)
-        # 大写开头Token的处理，可能是iupac名、缩写或元素符号
+        # Capitalized token: IUPAC name, abbreviation, or chemical element
         elif input_str[cur_idx].isupper():
             end = cur_idx + 1
-            while end < len(input_str) and input_str[end].islower():  # 允许后面跟小写字母
+            while end < len(input_str) and input_str[end].islower():  # Allow trailing lowercase letters
                 end += 1
-            if 4 <= end - cur_idx:  # 有可能是大写开头的iupac名
-                # 处理以大写 O 开头的情况，氧原子二价，因此常出现在开头，而O开头的iupac名必以Ox开头
-                # TODO：待发现更多类似情况
+            if 4 <= end - cur_idx:  # Potential capitalized IUPAC name
+                # Handle leading oxygen (divalent, frequently at prefix; IUPAC names starting with O begin with Ox)
+                # TODO: Identify further heteroatom prefix cases
                 sub_str = input_str[cur_idx:end]
                 if sub_str and sub_str[0] == 'O' and sub_str[1] != 'x':
                     end = cur_idx + 1
@@ -140,19 +147,19 @@ def _tokenize(input_str: str):
                         tokens.pop()
                     else:
                         return success
-                    end = cur_idx + 3  # 缩写的最大长度为3
+                    end = cur_idx + 3  # Maximum abbreviation length is 3
             for mid in range(end, cur_idx, -1):
                 sub_str = input_str[cur_idx:mid]
-                if sub_str in ABBRS:  # 能匹配上某种缩写
+                if sub_str in ABBRS:  # Matched known chemical abbreviation
                     tokens.append(ChemToken(sub_str, "abbr", ABBRS[sub_str]))
                     success = dfs(mid)
                     if not success:
                         tokens.pop()
                     else:
                         return success
-                # 匹配化学元素
+                # Match chemical elements
                 if len(sub_str) <= 2:
-                    # 可转换为iupac的元素，允许在末尾或后面不跟数字
+                    # Elements convertible to IUPAC, allowed at end or without trailing digits
                     if (mid == len(input_str) or not input_str[mid].isdigit()) and sub_str in CONVERTIBLE_ELEMENTS:
                         tokens.append(ChemToken(sub_str, "element", CONVERTIBLE_ELEMENTS[sub_str]))
                         success = dfs(mid)
@@ -161,7 +168,7 @@ def _tokenize(input_str: str):
                         else:
                             return success
                     if sub_str in ELEMENTS:
-                        # 一般元素，添加上后面跟的数字
+                        # General elements, append trailing subscript digits
                         while mid < len(input_str) and input_str[mid].isdigit():
                             mid += 1
                         tokens.append(ChemToken(input_str[cur_idx:mid], "element"))
@@ -170,21 +177,21 @@ def _tokenize(input_str: str):
                             tokens.pop()
                         else:
                             return success
-        # 小写字母开头，可能是位置缩写、同位素缩写或者iupac名
+        # Lowercase token: locant abbreviation, isotope prefix, or IUPAC fragment
         elif input_str[cur_idx].islower():
             end = cur_idx + 1
-            while end < len(input_str) and input_str[end].islower():  # 只允许后面跟小写字母
+            while end < len(input_str) and input_str[end].islower():  # Match trailing lowercase letters
                 end += 1
-            if end - cur_idx == 1 and input_str[cur_idx:end] in PREFIXES:  # 确认是位置或同位素缩写
-                prefix = PREFIXES[input_str[cur_idx:end]]  # 需在后面加一个连接符
+            if end - cur_idx == 1 and input_str[cur_idx:end] in PREFIXES:  # Identified locant or isotopic prefix
+                prefix = PREFIXES[input_str[cur_idx:end]]  # Append trailing hyphen connector
                 if end < len(input_str) and input_str[end] == '-':
                     end += 1
                 tokens.append(ChemToken(input_str[cur_idx:end], 'prefix', prefix))
                 return dfs(end)
-            else:  # iupac名
+            else:  # IUPAC name fragment
                 tokens.append(ChemToken(input_str[cur_idx:end], 'iupac'))
                 return dfs(end)
-        # 数字开头，可能为位置信息或氢原子位置（1H, 2H）
+        # Numeric prefix: locant position or indicated hydrogen (e.g. 1H, 2H)
         elif input_str[cur_idx].isdigit():
             end = cur_idx + 1
             while end < len(input_str) and (input_str[end].isdigit() or input_str[end] == ',' or input_str[end] == 'H'):
@@ -193,23 +200,23 @@ def _tokenize(input_str: str):
             token_type = 'iupac' if sub_str.endswith("H") else 'position'
             tokens.append(ChemToken(sub_str, token_type))
             return dfs(end)
-        # 分子式中独有的连接符/电荷符号
+        # Formula-specific bond or formal charge symbols
         elif input_str[cur_idx] in ('=', '+'):
             tokens.append(ChemToken(input_str[cur_idx:cur_idx + 1], 'formula_sign'))
             return dfs(cur_idx + 1)
-        # 一般连接符
+        # General hyphen or connectivity delimiter
         elif input_str[cur_idx] == '-':
             tokens.append(ChemToken(input_str[cur_idx:cur_idx + 1], 'conj_sign'))
             return dfs(cur_idx + 1)
-        # 逗号或分号，作为分隔符处理
+        # Comma or semicolon delimiters
         elif input_str[cur_idx] in (',', ';'):
             tokens.append(ChemToken(input_str[cur_idx:cur_idx + 1], 'sep'))
             return dfs(cur_idx + 1)
-        # 空格，跳过
+        # Whitespace, skip
         elif input_str[cur_idx] == ' ':
             return dfs(cur_idx + 1)
-        # 其他字符（已知有', "），无意义
-        elif input_str[cur_idx] in ("'", '"'):  # 已知的识别错误的字符
+        # Other characters (e.g. quotes), ignored
+        elif input_str[cur_idx] in ("'", '"'):  # Known OCR noise characters
             return False
         else:
             tokens.append(ChemToken(input_str[cur_idx:cur_idx + 1], 'other'))
@@ -223,39 +230,39 @@ def _tokenize(input_str: str):
 
 def _find_matching_parenthesis(context, start):
     """
-    查找给定左括号对应的右括号位置。
+    Find matching closing bracket position for an opening bracket.
     
-    参数:
-        s (str): 输入字符串。
-        start (int): 左括号在字符串中的起始位置。
+    Args:
+        s (str): Input string.
+        start (int): Starting index of opening bracket.
         
-    返回:
-        int: 对应的右括号位置；如果没有找到匹配的右括号，返回 -1。
+    Returns:
+        int: Index of matching closing bracket, or -1 if unmatched.
     """
     stack = []
-    brackets = {')': '(', ']': '['}  # 匹配的括号对
+    brackets = {')': '(', ']': '['}  # Bracket pairs
     if context[start] not in brackets.values():
-        return -1  # 确保起始位置是一个左括号
+        return -1  # Ensure starting character is an opening bracket
     stack.append((context[start], start))
     for i in range(start + 1, len(context)):
         char = context[i]
-        if char in brackets.values():  # 遇到左括号
+        if char in brackets.values():  # Opening bracket
             stack.append((char, i))
-        elif char in brackets:  # 遇到右括号
-            if stack and stack[-1][0] == brackets[char]:  # 检查是否匹配
+        elif char in brackets:  # Closing bracket
+            if stack and stack[-1][0] == brackets[char]:  # Check bracket match
                 stack.pop()
-                if not stack:  # 如果栈为空，说明找到了匹配的右括号
+                if not stack:  # Stack empty -> matched outer bracket
                     return i
             else:
-                return -1  # 不匹配的情况
-    return -1  # 没有找到匹配的右括号
+                return -1  # Mismatched bracket
+    return -1  # Unmatched bracket
 
 
 class ChemGroup:
     def __init__(self, value, group_type, tokens):
         self.group_type = group_type  # "iupac", "formula"
-        self.value = value  # 具体的字符串，能直接用于转换
-        self.tokens = tokens  # 原始信息，用于调试
+        self.value = value  # Concrete string ready for SMILES conversion
+        self.tokens = tokens  # Original tokens for inspection and debugging
 
     def __str__(self):
         tokens_str = ", ".join(str(token) for token in self.tokens)
@@ -272,10 +279,10 @@ def _get_token_state(token):
 
 
 def _combine(tokens):
-    """使用贪心算法使得到的分词组成最少数量的集合，需要注意的是这并非万能解，存在无法处理的情况。
+    """Greedily assemble tokens into minimal contiguous group chunks.
 
     Args:
-        tokens (list[ChemToken]): ChemToken的数组，如果有原始文本中有括号，可能还包含嵌套的数组
+        tokens (list[ChemToken]): Array of ChemToken objects, optionally nested.
     """
 
     def _submit():
@@ -284,22 +291,22 @@ def _combine(tokens):
             log.debug(f"empty assemble!")
             return False
         value = ""
-        # 组合为分子式，直接连接
+        # Assemble into condensed formula, direct concatenation
         if now_state == "formula":
             group_type = "formula"
             for token in assemble:
-                # 更新，如果以(CH3)起始，应找到括号后第一个token，作为主链
+                # If starting with (CH3), locate first token after brackets as backbone
                 if value.startswith('(CH3)'):
                     value = token.value + value
                 else:
                     value += token.value
-        # 组合为iupac，注意O和S转iupac需要变成后缀
+        # Assemble IUPAC name; note O and S convert to suffixes (-oxy or -thio)
         else:
             group_type = "iupac"
-            suffix = None  # 后缀为-oxy或者-thio
-            accept_suffix = False  # 是否允许插入后缀
+            suffix = None  # Suffix for -oxy or -thio
+            accept_suffix = False  # Whether suffix insertion is allowed
             for token in assemble:
-                # 遇到后缀
+                # Heteroatom suffix encountered
                 if token.value == 'O' or token.value == 'S':
                     if accept_suffix:
                         value += token.iupac_name
@@ -308,26 +315,26 @@ def _combine(tokens):
                     else:
                         log.error(f"Continuous Suffix: {str(assemble)}")
                         return False
-                # 一般的iupac名
+                # Standard IUPAC name fragment
                 elif token.token_type == 'iupac':
                     value += token.value
                     accept_suffix = True
-                # 前缀应该被转换，但后面不能直接接后缀
+                # Prefix segment; cannot be followed immediately by suffix
                 elif token.token_type == 'prefix':
                     value += token.iupac_name
-                # 缩写、某种可转换的元素
+                # Abbreviation or convertible element
                 elif token.iupac_name is not None:
                     if accept_suffix:
-                        value += '-'  # 对中间和末尾的缩写，在前面添加 - 字符，
+                        value += '-'  # Prepend hyphen to intermediate/trailing abbreviations
                     value += token.iupac_name
                     accept_suffix = True
-                # 其它字符，TODO 先过滤掉, 后面考虑是否需要特殊处理
+                # Other tokens: filtered out by default
                 elif token.token_type == 'other':
                     log.debug(f'Other sign {token.value} has been filtered')
                     continue
-                # 位置或连字符
+                # Locant position or connector
                 else:
-                    if suffix is not None and token.token_type == 'conj_sign':  # 当有正在等待的后缀时，跳过连字符，O-xx的情况
+                    if suffix is not None and token.token_type == 'conj_sign':  # Skip hyphen when awaiting suffix (e.g., O-alkyl)
                         continue
                     value += token.value
                     accept_suffix = False
@@ -340,9 +347,9 @@ def _combine(tokens):
                 log.error(f"Superfluous Suffix: {str(assemble)}")
                 return False
 
-        # 提交结果
+        # Commit current group
         combined_groups.append(ChemGroup(value, group_type, assemble))
-        # 重置收集器和状态
+        # Reset accumulator and state
         now_state = 'middle'
         assemble = []
         return True
@@ -352,43 +359,43 @@ def _combine(tokens):
     assemble = []
     for token in tokens:
         token: ChemToken
-        # 分隔符（逗号、分号），提交当前组并重置
+        # Comma/semicolon delimiter: commit current group and reset
         if token.token_type == 'sep':
             if assemble:
                 if not _submit():
                     return []
             now_state = 'middle'
-        # 复合类型表示遇到括号，需递归处理子结构，分成三种情况处理
+        # Composite type: nested parenthesized substructure, dispatch across cases
         elif token.token_type == 'combi':
             sub_combined_groups = _combine(token.sub_tokens)
-            # 子结构构成多个基团，表示子结构式是复合的
+            # Substructure yields multiple groups (composite fragment)
             if len(sub_combined_groups) > 1:
                 if not _submit():
                     return []
-                # 添加得到的子结构，注意这里默认括号后不会出现数字，所以不考虑
+                # Append resolved substructure groups
                 log.info(f"Combined group: {token.value}")
                 combined_groups.append(sub_combined_groups)
-            # 子结构只有一个基团，分为iupac和formula进行处理
+            # Single-group substructure: handle as IUPAC or condensed formula
             elif len(sub_combined_groups) == 1:
                 single_group = sub_combined_groups[0]
                 single_group: ChemGroup
-                # 不能与前面收集的共融，先提交结果
+                # Incompatible with prior accumulator: commit existing group first
                 if now_state != 'middle' and now_state != single_group.group_type:
                     if not _submit():
                         return []
 
-                # 分子式使用原始字符串（便于保留括号后的数字）
+                # Condensed formula uses raw string (retaining trailing multipliers)
                 if single_group.group_type == 'formula':
                     assemble.append(ChemToken(token.value, 'element'))
                     now_state = 'formula'
-                # iupac使用刚刚获取到的字符串, 但要添加括号
+                # IUPAC uses parsed text wrapped in parentheses
                 else:
                     assemble.append(ChemToken(f'({single_group.value})', 'iupac'))
                     now_state = 'iupac'
             else:
                 log.error(f'Failed to process the substructure: {token.sub_tokens}')
                 return []
-        # 其他情况处理（分子、iupac命名）
+        # General case (condensed formula or IUPAC name)
         else:
             new_state = _get_token_state(token)
             if now_state != 'middle' and new_state != 'middle' and now_state != new_state:
@@ -402,21 +409,21 @@ def _combine(tokens):
 
 
 def format(raw_group_text):
-    """输入原始基团文本，输出不同的基团数组，用于后续转换为SMILES字符串
+    """Convert raw substituent text into a list of parsed group fragments for SMILES resolution.
 
     Args:
-        raw_group_text (str): 原始基团文本
+        raw_group_text (str): Raw substituent string.
 
     Returns:
-        list: 基团数组，里面存储了基团的基本信息
+        list: List of parsed group representations.
     """
-    standard_group_text = _preprocess(raw_group_text)  # 预处理，规范文本
-    tokens, success = _tokenize(standard_group_text)  # 对规范文本进行分词
+    standard_group_text = _preprocess(raw_group_text)  # Preprocessing and text normalization
+    tokens, success = _tokenize(standard_group_text)  # Tokenize normalized string
     if not success:
         log.debug(f"Unable to format {raw_group_text}")
         for token in tokens:
             log.debug(token)
         return None
 
-    combined_groups = _combine(tokens)  # 对分词进行连接，尽可能的分成最少数量的块
+    combined_groups = _combine(tokens)  # Greedily combine tokens into minimal group chunks
     return combined_groups

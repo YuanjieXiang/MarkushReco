@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""OBB 旋转框容器与去重实用工具模块。
+"""OBB oriented bounding box containers and deduplication utilities.
 
-包含轻量级 SimpleOBBData/SimpleResults 结果容器与跨类别/同类别 NMS 拓扑去重算法。
+Includes lightweight SimpleOBBData/SimpleResults containers and cross-class/same-class NMS algorithms.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 
@@ -18,7 +18,7 @@ from markushreco.core.utils.geometry import (
 )
 
 # ---------------------------------------------------------------------------
-# 1. 结果容器
+# 1. Result containers
 # ---------------------------------------------------------------------------
 
 
@@ -96,7 +96,7 @@ class SimpleResults:
 
 
 # ---------------------------------------------------------------------------
-# 2. 去重算法
+# 2. Deduplication algorithms
 # ---------------------------------------------------------------------------
 
 _CROSS_CLASS_PRIORITY = {
@@ -116,6 +116,23 @@ def get_class_priority(cls_id: int) -> int:
 _get_class_priority = get_class_priority
 
 
+def _compute_aabbs(corners: Any, n: int) -> Tuple[List[float], List[float], List[float], List[float]]:
+    """Compute axis-aligned bounding boxes (min_x, max_x, min_y, max_y) for rapid O(1) disjoint checks."""
+    if isinstance(corners, np.ndarray) and corners.ndim == 3 and corners.shape[0] == n:
+        return (
+            corners[:, :, 0].min(axis=1).tolist(),
+            corners[:, :, 0].max(axis=1).tolist(),
+            corners[:, :, 1].min(axis=1).tolist(),
+            corners[:, :, 1].max(axis=1).tolist(),
+        )
+    return (
+        [float(np.min(c[:, 0])) if len(c) > 0 else 0.0 for c in corners],
+        [float(np.max(c[:, 0])) if len(c) > 0 else 0.0 for c in corners],
+        [float(np.min(c[:, 1])) if len(c) > 0 else 0.0 for c in corners],
+        [float(np.max(c[:, 1])) if len(c) > 0 else 0.0 for c in corners],
+    )
+
+
 def deduplicate_cross_class(obb_data_list: List[Dict[str, Any]], iou_threshold: float = 0.3) -> List[Dict[str, Any]]:
     """Remove lower-priority detections that overlap with higher-priority ones."""
     for data in obb_data_list:
@@ -128,6 +145,7 @@ def deduplicate_cross_class(obb_data_list: List[Dict[str, Any]], iou_threshold: 
 
         priorities = np.array([get_class_priority(c) for c in cls_arr])
         sort_idx = np.lexsort((conf_arr, priorities))[::-1]
+        min_x, max_x, min_y, max_y = _compute_aabbs(corners, n)
 
         keep = np.ones(n, dtype=bool)
         for rank_i, i in enumerate(sort_idx):
@@ -137,6 +155,8 @@ def deduplicate_cross_class(obb_data_list: List[Dict[str, Any]], iou_threshold: 
                 if not keep[j]:
                     continue
                 if priorities[i] == priorities[j]:
+                    continue
+                if max_x[i] < min_x[j] or max_x[j] < min_x[i] or max_y[i] < min_y[j] or max_y[j] < min_y[i]:
                     continue
                 if polygon_iou(corners[i], corners[j]) > iou_threshold:
                     keep[j] = False
@@ -165,6 +185,8 @@ def deduplicate_same_class(
             continue
 
         sort_idx = np.argsort(conf_arr)[::-1]
+        min_x, max_x, min_y, max_y = _compute_aabbs(corners, n)
+
         keep = np.ones(n, dtype=bool)
         for rank_i, i in enumerate(sort_idx):
             if not keep[i]:
@@ -173,6 +195,9 @@ def deduplicate_same_class(
             area_i = polygon_area(ci)
             for j in sort_idx[rank_i + 1:]:
                 if not keep[j] or cls_arr[i] != cls_arr[j]:
+                    continue
+
+                if max_x[i] < min_x[j] or max_x[j] < min_x[i] or max_y[i] < min_y[j] or max_y[j] < min_y[i]:
                     continue
 
                 cj = ensure_cw(corners[j])

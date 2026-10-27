@@ -1,5 +1,5 @@
 """
-Document Image Preprocessor Facade (化学文档图像自适应预处理门面).
+Document Image Preprocessor Facade .
 
 Integrates Non-Molecule Text Protection and Adaptive Multi-Scale Table Detection.
 High cohesion, low coupling, single entrypoint for preprocessing chemical pages.
@@ -149,7 +149,7 @@ class DocImagePreprocessor:
         )
 
     def release(self) -> None:
-        """释放图像预处理器及其下属表格检测器与模型资源。"""
+        """Release preprocessor and associated table detector/model resources."""
         if hasattr(self.table_detector, "release"):
             self.table_detector.release()
         self.text_det_model = None
@@ -161,15 +161,15 @@ class DocImagePreprocessor:
             import paddle
             if paddle.device.is_compiled_with_cuda():
                 paddle.device.cuda.empty_cache()
-        except Exception:
-            pass
+        except (ImportError, RuntimeError, OSError) as e:
+            log.debug("Paddle CUDA empty_cache skipped: %s", e)
         try:
             import torch
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
                 torch.cuda.ipc_collect()
-        except Exception:
-            pass
+        except (ImportError, RuntimeError, OSError) as e:
+            log.debug("PyTorch empty_cache skipped: %s", e)
 
     def __enter__(self) -> "DocImagePreprocessor":
         return self

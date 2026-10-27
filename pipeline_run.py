@@ -1,23 +1,23 @@
+# -*- coding: utf-8 -*-
 """
-MarkushReco 端到端命令行推理工具 (End-to-End CLI)
+MarkushReco End-to-End Command Line Inference CLI
 ==============================================
-基于马库什专用拓扑模型 MolScribe-Markush 与分子文本/括号定向检测器 BracketText-OBB 的高精度 Markush 结构识别流水线。
+High-accuracy Markush recognition pipeline based on MolScribe-Markush and BracketText-OBB.
 
-使用示例:
-    # 1. 识别单张图片
+Usage Examples:
+    # 1. Recognize single image
     python pipeline_run.py -i data/test.png -o output.csv
 
-    # 2. 批量处理图片目录
+    # 2. Batch process image directory
     python pipeline_run.py -i data/journal_images/ -o experiments/results.csv --batch_size 4
 
-    # 3. 指定输出可视化叠加图
+    # 3. Specify output visualization overlay
     python pipeline_run.py -i data/samples/ -o results.csv --save_vis --vis_dir experiments/vis_output
 """
 
 import os
 import sys
 import time
-import argparse
 import logging
 from pathlib import Path
 from typing import List, Tuple, Dict, Any, Optional
@@ -37,6 +37,13 @@ from markushreco.core.utils.dependency_resolver import ensure_molscribe_availabl
 ensure_molscribe_available(required=True)
 
 from markushreco.pipeline.markush_pipeline import process_markush_images_to_cxsmiles
+from markushreco.pipeline.batch_prefetcher import StreamingBatchLoader
+from markushreco.pipeline.cli_utils import (
+    SUPPORTED_IMAGE_EXTS,
+    collect_images,
+    parse_pipeline_args,
+    print_cli_summary,
+)
 
 # Configure logging
 logging.basicConfig(
@@ -47,11 +54,8 @@ logging.basicConfig(
 logger = logging.getLogger("MarkushRecoCLI")
 
 
-SUPPORTED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
-
-
 def load_pipeline_config(config_path: Optional[str] = None) -> Dict[str, Any]:
-    """加载 Pipeline 配置文件，优先使用 markushreco.core.config 统一配置中心，支持外部 yaml 覆盖。"""
+    """Load pipeline config, prioritizing markushreco.core.config with optional yaml override."""
     if config_path:
         target_path = Path(config_path)
         if target_path.exists():
@@ -60,55 +64,18 @@ def load_pipeline_config(config_path: Optional[str] = None) -> Dict[str, Any]:
                     data = yaml.safe_load(f) or {}
                     return data.get("pipeline", data)
             except Exception as e:
-                logger.warning(f"加载自定义配置文件 {target_path} 失败: {e}，将回退到系统配置。")
+                logger.warning(f"Failed to load custom config {target_path}: {e}, falling back to system configuration.")
 
-    # 统一通过 markushreco.core.config 模块加载生产级配置
+    # Load production config via markushreco.core.config module
     try:
         from markushreco.core.config import cfg
         return cfg.pipeline.model_dump()
     except Exception as e:
-        logger.warning(f"从统一配置管理器加载配置失败: {e}，将使用内置安全默认配置。")
+        logger.warning(f"Failed to load config from centralized manager: {e}, using safe defaults.")
 
-    # 内置 V3 最佳默认配置
-    return {
-        "device": "cuda",
-        "batch_size": 4,
-        "ocr_repair_mode": "competitive",
-        "dedup_coincident_atoms": True,
-        "dedup_thr_px": 2.0,
-        "normalize_explicit_hydrogen": True,
-        "expand_superatoms": False,
-        "expand_position_variations": True,
-        "filter_noise_fragments": True,
-        "b_as_element": False,
-        "cache_dir": "experiments/pred_cache",
-        "cache_enabled": True,
-    }
-
-
-def collect_images(input_path_str: str) -> List[Path]:
-    """解析输入路径，收集待处理的全部合法图像文件。"""
-    input_path = Path(input_path_str)
-    if not input_path.exists():
-        raise FileNotFoundError(f"输入路径不存在: {input_path}")
-
-    if input_path.is_file():
-        if input_path.suffix.lower() in SUPPORTED_IMAGE_EXTS:
-            return [input_path]
-        else:
-            raise ValueError(f"不支持的图像文件格式: {input_path.suffix}")
-
-    # 目录模式：遍历目录下所有支持的图片格式
-    images = []
-    for ext in SUPPORTED_IMAGE_EXTS:
-        images.extend(input_path.glob(f"*{ext}"))
-        images.extend(input_path.glob(f"*{ext.upper()}"))
-
-    # 按文件名自然排序
-    images = sorted(list(set(images)))
-    if not images:
-        raise ValueError(f"指定目录下未找到支持的图像文件: {input_path}")
-    return images
+    # Single source of truth default configuration via Pydantic schema
+    from markushreco.core.config.schemas import PipelineConfig
+    return PipelineConfig().model_dump()
 
 
 def run_pipeline(
@@ -120,14 +87,14 @@ def run_pipeline(
     save_vis: bool = False,
     cache_enabled: bool = True,
 ):
-    """驱动批处理端到端识别并保存 CSV 结果与可视化图像。"""
+    """Execute batch end-to-end recognition and save CSV results and visualizations."""
     total_count = len(input_images)
-    logger.info(f"==> 开始执行 Markush 结构识别流水线，待处理图像数量: {total_count}")
-    logger.info(f"==> 模型配置: MolScribe V3 | 修复模式: {config.get('ocr_repair_mode', 'competitive')}")
+    logger.info(f"==> Starting Markush recognition pipeline, total images to process: {total_count}")
+    logger.info(f"==> Model configuration: MolScribe V3 | Repair mode: {config.get('ocr_repair_mode', 'competitive')}")
 
     if save_vis and vis_dir:
         os.makedirs(vis_dir, exist_ok=True)
-        logger.info(f"==> 可视化图像输出目录: {vis_dir}")
+        logger.info(f"==> Visualization output directory: {vis_dir}")
 
     records = []
     success_count = 0
@@ -135,19 +102,20 @@ def run_pipeline(
 
     cache_dir = config.get("cache_dir", "experiments/pred_cache") if cache_enabled else None
 
-    # 分批加载与推理
-    for batch_start in tqdm(range(0, total_count, batch_size), desc="MarkushReco 推理进度"):
-        batch_paths = input_images[batch_start : batch_start + batch_size]
-        batch_imgs = []
-        valid_paths = []
+    # Asynchronous double-buffered batch prefetch and inference
+    loader = StreamingBatchLoader(
+        image_sources=input_images,
+        image_names=[p.name for p in input_images],
+        batch_size=batch_size,
+    )
+    pbar = tqdm(total=total_count, desc="MarkushReco Progress")
+    for batch_start, batch_end, batch_imgs, batch_subnames in loader:
+        batch_paths = input_images[batch_start:batch_end]
+        valid_pairs = [(img, p) for img, p in zip(batch_imgs, batch_paths) if img is not None]
 
-        for p in batch_paths:
-            img = cv2.imread(str(p))
-            if img is not None:
-                batch_imgs.append(img)
-                valid_paths.append(p)
-            else:
-                logger.warning(f"读取图像失败，跳过: {p}")
+        for img, p in zip(batch_imgs, batch_paths):
+            if img is None:
+                logger.warning(f"Failed to read image, skipping: {p}")
                 records.append({
                     "image_name": p.name,
                     "image_path": str(p),
@@ -157,29 +125,36 @@ def run_pipeline(
                     "elapsed_seconds": 0.0
                 })
 
-        if not batch_imgs:
+        pbar.update(len(batch_paths))
+        if not valid_pairs:
             continue
 
+        batch_imgs_valid = [pair[0] for pair in valid_pairs]
+        valid_paths = [pair[1] for pair in valid_pairs]
         batch_t0 = time.time()
-        image_names = [p.stem for p in valid_paths]
+        image_names = [p.name for p in valid_paths]
 
         try:
             cxsmiles_list = process_markush_images_to_cxsmiles(
-                original_images=batch_imgs,
+                original_images=batch_imgs_valid,
                 image_names=image_names,
                 vis_save_dir=vis_dir if save_vis else None,
                 batch_size=len(batch_imgs),
-                expand_superatoms=config.get("expand_superatoms", False),
-                filter_noise_fragments=config.get("filter_noise_fragments", True),
-                ocr_repair_mode=config.get("ocr_repair_mode", "competitive"),
-                dedup_coincident_atoms=config.get("dedup_coincident_atoms", True),
-                normalize_explicit_hydrogen=config.get("normalize_explicit_hydrogen", True),
-                dedup_thr_px=config.get("dedup_thr_px", 2.0),
-                b_as_element=config.get("b_as_element", False),
+                expand_superatoms=config.get("expand_superatoms"),
+                expand_position_variations=config.get("expand_position_variations"),
+                connect_position_variations=config.get("connect_position_variations"),
+                prune_placeholders=config.get("prune_placeholders"),
+                include_occupied_ring_atoms=config.get("include_occupied_ring_atoms"),
+                filter_noise_fragments=config.get("filter_noise_fragments"),
+                ocr_repair_mode=config.get("ocr_repair_mode"),
+                dedup_coincident_atoms=config.get("dedup_coincident_atoms"),
+                normalize_explicit_hydrogen=config.get("normalize_explicit_hydrogen"),
+                dedup_thr_px=config.get("dedup_thr_px"),
+                b_as_element=config.get("b_as_element"),
                 cache_dir=cache_dir,
-                cache_key="cli_run"
+                cache_key="cli_run" if cache_enabled else None,
             )
-            batch_elapsed = (time.time() - batch_t0) / len(batch_imgs)
+            batch_elapsed = (time.time() - batch_t0) / len(batch_imgs_valid)
 
             for p, cxsmi in zip(valid_paths, cxsmiles_list):
                 is_ok = bool(cxsmi and str(cxsmi).strip())
@@ -195,7 +170,7 @@ def run_pipeline(
                 })
 
         except Exception as e:
-            logger.error(f"批次推理异常: {e}")
+            logger.error(f"Batch inference exception: {e}")
             for p in valid_paths:
                 records.append({
                     "image_name": p.name,
@@ -206,7 +181,9 @@ def run_pipeline(
                     "elapsed_seconds": round(time.time() - batch_t0, 4)
                 })
 
-    # 保存最终结果 CSV
+    pbar.close()
+
+    # Save final results CSV
     out_dir = Path(output_csv_path).parent
     if out_dir and not out_dir.exists():
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -215,99 +192,42 @@ def run_pipeline(
     df.to_csv(output_csv_path, index=False, encoding="utf-8-sig")
 
     total_time = time.time() - start_total_time
-    avg_speed = total_time / max(1, total_count)
-
-    # 打印最终统计摘要
-    print("\n" + "=" * 65)
-    print("                MarkushReco 推理完成摘要")
-    print("=" * 65)
-    print(f"  • 总处理图像数:   {total_count}")
-    print(f"  • 成功识别数:     {success_count} ({success_count / max(1, total_count) * 100:.1f}%)")
-    print(f"  • 失败/空预测数:  {total_count - success_count}")
-    print(f"  • 总耗时:         {total_time:.2f} 秒")
-    print(f"  • 单图平均耗时:   {avg_speed:.3f} 秒/图")
-    print(f"  • 结果输出路径:   {Path(output_csv_path).resolve()}")
-    if save_vis and vis_dir:
-        print(f"  • 可视化目录:     {Path(vis_dir).resolve()}")
-    print("=" * 65 + "\n")
-
-
-def parse_args():
-    parser = argparse.ArgumentParser(
-        description="MarkushReco: 端到端 Markush 化学结构识别命令行工具 (V3 引擎)",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    print_cli_summary(
+        total_count=total_count,
+        success_count=success_count,
+        total_time=total_time,
+        output_csv_path=output_csv_path,
+        save_vis=save_vis,
+        vis_dir=vis_dir,
     )
-    parser.add_argument(
-        "-i", "--input",
-        type=str,
-        required=True,
-        help="输入图像文件路径或包含待处理图像的目录路径"
-    )
-    parser.add_argument(
-        "-o", "--output",
-        type=str,
-        default="experiments/runs/predict/predictions.csv",
-        help="识别结果保存的 CSV 文件路径 (默认: experiments/runs/predict/predictions.csv)"
-    )
-    parser.add_argument(
-        "-c", "--config",
-        type=str,
-        default=None,
-        help="配置文件路径 (默认使用 configs/pipeline.yaml)"
-    )
-    parser.add_argument(
-        "--batch_size",
-        type=int,
-        default=None,
-        help="批量推理大小 (默认遵循配置文件，通常为 4)"
-    )
-    parser.add_argument(
-        "--device",
-        type=str,
-        choices=["cuda", "cpu"],
-        default=None,
-        help="计算设备 (cuda 或 cpu，默认遵循配置)"
-    )
-    parser.add_argument(
-        "--save_vis",
-        action="store_true",
-        help="是否保存阶段可视化叠加结果图"
-    )
-    parser.add_argument(
-        "--vis_dir",
-        type=str,
-        default="experiments/runs/predict/vis",
-        help="可视化图像保存目录 (仅当开启 --save_vis 时有效，默认: experiments/runs/predict/vis)"
-    )
-    parser.add_argument(
-        "--no-cache",
-        action="store_true",
-        help="禁用预测结果磁盘缓存 (强制每次重新推理)"
-    )
-
-    return parser.parse_args()
 
 
 def main():
-    args = parse_args()
+    args = parse_pipeline_args()
 
-    # 1. 载入配置
+    # 1. Load configuration
     config = load_pipeline_config(args.config)
 
-    # 2. CLI 参数覆写配置
+    # 2. CLI arguments override config
+    if args.eval_mode:
+        config["connect_position_variations"] = False
+        config["prune_placeholders"] = False
+        config["include_occupied_ring_atoms"] = True
+        config["expand_superatoms"] = False
+        logger.info("==> [Evaluation Mode Activated] Enforcing benchmark evaluation specs (aligned with IP5/USPTO/Journal)")
     if args.batch_size is not None:
         config["batch_size"] = args.batch_size
     if args.device is not None:
         config["device"] = args.device
 
-    # 3. 收集图片
+    # 3. Collect input images
     try:
         images = collect_images(args.input)
     except Exception as e:
-        logger.error(f"读取输入失败: {e}")
+        logger.error(f"Failed to read input: {e}")
         sys.exit(1)
 
-    # 4. 执行流水线
+    # 4. Run pipeline
     run_pipeline(
         input_images=images,
         output_csv_path=args.output,

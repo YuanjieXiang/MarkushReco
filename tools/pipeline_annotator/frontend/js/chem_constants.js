@@ -1,10 +1,10 @@
 /**
  * Chemistry Visualization Constants & Dictionaries
- * 包含元素周期表、常用超原子/保护基/Markush 基团库及化学键与元素色表
+ * Periodic table, superatoms, protecting groups, Markush fragments, and chemical color palettes.
  */
 
 const ChemConstants = {
-  // 118 种元素周期表完整数据集 (原子序数, 符号, 中文名, 英文名, 类别, 周期, 族)
+  // 118 elements periodic table (atomic number, symbol, name, English name, category, period, group)
   PERIODIC_TABLE: [
     { number: 1, symbol: 'H', name: '氢', en: 'Hydrogen', category: 'nonmetal', period: 1, group: 1 }, { number: 2, symbol: 'He', name: '氦', en: 'Helium', category: 'noble_gas', period: 1, group: 18 },
     { number: 3, symbol: 'Li', name: '锂', en: 'Lithium', category: 'alkali', period: 2, group: 1 }, { number: 4, symbol: 'Be', name: '铍', en: 'Beryllium', category: 'alkaline_earth', period: 2, group: 2 },

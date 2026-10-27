@@ -73,8 +73,6 @@
     },
 
     _bindVerticalResizer(stageKey, el, config) {
-      const isSec = el.id.includes('base') || el.id.includes('overview') || el.classList.contains('dockable-panel-auto');
-      if (!isSec) return;
       let resizer = el.querySelector('.card-dock-resizer');
       if (!resizer) {
         resizer = Object.assign(document.createElement('div'), {
@@ -91,9 +89,10 @@
         resizer.classList.add('dragging');
         const startY = e.clientY, startH = el.offsetHeight;
         const onMove = (mv) => {
-          const newH = Math.max(80, Math.min(550, startH + (startY - mv.clientY)));
+          const newH = Math.max(80, Math.min(650, startH + (startY - mv.clientY)));
           el.style.height = `${newH}px`; el.style.maxHeight = 'none'; el.style.flex = '0 0 auto';
           config.height = newH;
+          if (el.id.includes('pip')) window.dispatchEvent(new CustomEvent('mri:sidebar-resize'));
         };
         const onUp = () => {
           resizer.classList.remove('dragging');
@@ -106,6 +105,7 @@
         e.stopPropagation();
         el.style.height = ''; el.style.maxHeight = ''; el.style.flex = '';
         delete config.height; this._saveState(stageKey);
+        if (el.id.includes('pip')) window.dispatchEvent(new CustomEvent('mri:sidebar-resize'));
       });
     },
 

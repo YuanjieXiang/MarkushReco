@@ -29,8 +29,8 @@ class LoginRequest(BaseModel):
 
 
 class AuthResponse(BaseModel):
-    # status 字段与 tasks.py / pipeline_ops.py 等接口保持一致的 {"status": "ok"} 约定,
-    # 避免前端按该约定判断响应成功时拿到空的角色信息(历史上曾导致访客看不到身份与登录入口)。
+    # Standardized status field convention {"status": "ok"},
+    # preventing empty role payloads upon successful response.
     status: str = "ok"
     success: bool
     role: str = "guest"
@@ -40,7 +40,7 @@ class AuthResponse(BaseModel):
     has_active_operator: bool = False
     active_operator_ip: Optional[str] = None
     requires_password: bool = False
-    # 当前操作者租约的空闲时长与自动释放倒计时(秒), 用于前端展示"谁在编辑 / 还能占多久"
+    # Lease idle time and auto-release countdown (seconds) for active operator badge
     active_operator_idle_seconds: Optional[int] = None
     lease_auto_release_in_seconds: Optional[int] = None
 

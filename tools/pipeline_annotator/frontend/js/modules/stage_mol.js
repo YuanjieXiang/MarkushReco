@@ -29,28 +29,30 @@
       const getRoleTag = (m) => {
         const r = m?.role || (m?.is_scaffold ? 'scaffold' : 'general');
         if (r === 'scaffold') return isEn ? '[Scaffold]' : '[骨架]';
-        if (r === 'substituent' || r === 'substituent_fragment') return isEn ? '[Substituent]' : '[取代基]';
-        return isEn ? '[General]' : '[一般]';
+        return (r === 'substituent' || r === 'substituent_fragment') ? (isEn ? '[Substituent]' : '[取代基]') : (isEn ? '[General]' : '[一般]');
       };
       const curRole = curMol?.role || (curMol?.is_scaffold ? 'scaffold' : 'general');
-      const isMolOnly = this.pipelineMode === 'mol_only' || this.currentSession?.mode === 'mol_only';
-      const curReview = typeof this.getTaskReviewStatus === 'function' ? this.getTaskReviewStatus(task) : (task?.review_status || 'pending');
+      const rawRev = typeof this.getTaskReviewStatus === 'function' ? this.getTaskReviewStatus(task) : (task?.review_status || 'pending_review');
+      const curReview = (rawRev === 'pending' || rawRev === 'pending_review') ? 'pending_review' : rawRev;
       const isLocked = Boolean(curMol?.locked);
       const paletteHtml = window.StageMolToolbar ? window.StageMolToolbar.getPaletteHtml(t) : '';
       const smilesBarHtml = window.StageMolSmiles ? window.StageMolSmiles.getSmilesBarHtml(smilesText, t, Boolean(curMol?._superatomsExpanded), isLocked) : '';
       const cursorSvg = window.MRIcons ? window.MRIcons.get('cursor', { size: 13 }) : '↖';
       const lockSvg = window.MRIcons ? window.MRIcons.get(isLocked ? 'lock' : 'unlock', { size: 13 }) : '';
 
-      const reviewOrLockHtml = isMolOnly ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border-color);">
+      const reviewOrLockHtml = `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border-color);">
           <div style="font-size:12px; font-weight:700; color:var(--text-main); margin-bottom:6px;" data-i18n="inspector.reviewLabel">${t('inspector.reviewLabel', '图像审核状态')}</div>
           <div class="review-status-group" id="mol-review-status-group">
-            <button type="button" class="btn-review-opt ${curReview === 'pending' ? 'active-pending' : ''}" data-review="pending" data-i18n="inspector.reviewPending">${t('inspector.reviewPending', '待审核')}</button>
+            <button type="button" class="btn-review-opt ${curReview === 'pending_review' ? 'active-pending' : ''}" data-review="pending_review" data-i18n="inspector.reviewPending">${t('inspector.reviewPending', '待审核')}</button>
             <button type="button" class="btn-review-opt ${curReview === 'approved' ? 'active-approved' : ''}" data-review="approved" data-i18n="inspector.reviewApproved">${t('inspector.reviewApproved', '审核通过')}</button>
             <button type="button" class="btn-review-opt ${curReview === 'rejected' ? 'active-rejected' : ''}" data-review="rejected" data-i18n="inspector.reviewRejected">${t('inspector.reviewRejected', '不通过')}</button>
-          </div></div>` : `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border-color);">
-          <button type="button" id="btn-mol-lock-toggle" class="btn ${isLocked ? 'btn-primary' : 'btn-secondary'} btn-xs btn-block" style="display:flex; align-items:center; justify-content:center; gap:6px;">
-            ${lockSvg}<span>${isLocked ? t('stage.mol.unlockMol', '已锁定分子 (点击解锁)') : t('stage.mol.lockMol', '锁定此分子结构')}</span>
-          </button></div>`;
+          </div>
+          <div style="margin-top:8px;">
+            <button type="button" id="btn-mol-lock-toggle" class="btn ${isLocked ? 'btn-primary' : 'btn-secondary'} btn-xs btn-block" style="display:flex; align-items:center; justify-content:center; gap:6px;">
+              ${lockSvg}<span>${isLocked ? t('stage.mol.unlockMol', '已锁定分子 (点击解锁)') : t('stage.mol.lockMol', '锁定此分子结构')}</span>
+            </button>
+          </div>
+        </div>`;
 
       this.el.stageMol.innerHTML = `
         <div class="mol-workbench">
@@ -132,8 +134,7 @@
               <div class="info-row"><span class="info-label" data-i18n="stage.mol.infoPvs">${t('stage.mol.infoPvs', '可变位置基团:')}</span><span class="info-val font-mono" id="mol-info-pvs" style="color:var(--text-main); font-weight:600;">${(molecules[this.selectedMolIndex]?.position_variations || []).length} ${isEn ? 'groups' : '组'}</span></div>
               ${reviewOrLockHtml}
             </div>
-          </div>
-        `;
+          </div>`;
       }
 
       if (this.el.sidebarRight) {
@@ -171,7 +172,9 @@
           const nextRev = btn.getAttribute('data-review');
           if (typeof this.updateTaskReviewStatus === 'function') await this.updateTaskReviewStatus(nextRev);
           document.querySelectorAll('#mol-review-status-group [data-review]').forEach(b => {
-            b.className = `btn-review-opt ${b.getAttribute('data-review') === nextRev ? 'active-' + nextRev : ''}`;
+            const bVal = b.getAttribute('data-review');
+            const isActive = bVal === nextRev;
+            b.className = `btn-review-opt ${isActive ? (nextRev === 'approved' ? 'active-approved' : (nextRev === 'rejected' ? 'active-rejected' : 'active-pending')) : ''}`;
           });
         });
       });
@@ -469,12 +472,11 @@
         const res = await window.API.reRecognizeMolRoi(task.id, crop_box, targetMolIndex);
         const newMol = res?.molecule || res;
         const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
-        if (!res || (res.status && res.status !== 'success') || !newMol || !newMol.atoms) {
-          throw new Error(res?.error || res?.detail || (isEn ? 'Failed to recognize valid molecule' : '未识别出有效分子'));
+        if (!res || (res.status && res.status !== 'success') || !newMol || !newMol.atoms || !newMol.atoms.length) {
+          throw new Error(res?.error || res?.detail || (isEn ? 'Failed to recognize valid molecule (no atoms detected)' : '未识别出有效分子骨架 (未检出原子)'));
         }
         if (!this.currentStageData) this.currentStageData = { molecules: [] };
-        if (!this.currentStageData.molecules) this.currentStageData.molecules = [];
-        const mols = this.currentStageData.molecules;
+        const mols = this.currentStageData.molecules || (this.currentStageData.molecules = []);
         let finalIdx = res.mol_index !== undefined ? res.mol_index : targetMolIndex;
         if (finalIdx !== null && finalIdx >= 0 && finalIdx < mols.length) mols[finalIdx] = newMol;
         else { mols.push(newMol); finalIdx = mols.length - 1; }
@@ -488,11 +490,9 @@
     }
   };
 
-  if (window.StageMolToolbar) Object.assign(PipelineStageMolModule, window.StageMolToolbar);
-  if (window.StageMolSmiles) Object.assign(PipelineStageMolModule, window.StageMolSmiles);
-  if (window.StageMolInspector) Object.assign(PipelineStageMolModule, window.StageMolInspector);
-  if (window.StageMolMinimap) Object.assign(PipelineStageMolModule, window.StageMolMinimap);
-  if (window.StageMolTriage) Object.assign(PipelineStageMolModule, window.StageMolTriage);
+  [window.StageMolToolbar, window.StageMolSmiles, window.StageMolInspector, window.StageMolMinimap, window.StageMolTriage].forEach((m) => {
+    if (m) Object.assign(PipelineStageMolModule, m);
+  });
 
   window.PipelineStageMolModule = PipelineStageMolModule;
 })(window);

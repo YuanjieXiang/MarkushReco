@@ -23,12 +23,12 @@ log = logging.getLogger(__name__)
 
 
 def _extract_molecule_candidates(img: np.ndarray, doc_parsing_model=None) -> List[Dict[str, Any]]:
-    """无分子页不执行任何伪造候选框兜底，直接返回空列表。"""
+    """Strictly return empty list for pages without molecules, avoiding synthetic boxes."""
     return []
 
 
 class SeparatorAdapter:
-    """分子分割与版面内容分离适配器"""
+    """Molecule segmentation and layout content separation adapter"""
 
     def __init__(self):
         self.image_loader = ImageLoader()
@@ -62,7 +62,7 @@ class SeparatorAdapter:
         return self._text_rec
 
     def run_batch(self, items: List[Any]) -> List[Dict[str, Any]]:
-        """批量处理分子分割与文档占位图合成。"""
+        """Batch process molecule segmentation and document placeholder synthesis."""
         if not items:
             return []
 

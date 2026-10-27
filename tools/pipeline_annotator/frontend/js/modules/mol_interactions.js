@@ -194,11 +194,15 @@
           this.notifySelection();
           this.engine.render();
         } else {
-          // 点击空白区域：框选或清空选区
+          const hitPv = typeof this.findPositionVariationAt === 'function' ? this.findPositionVariationAt(worldPos.x, worldPos.y) : null;
+          if (hitPv !== null) {
+            this.selectedPositionVariation = hitPv;
+            this.selectedAtoms.clear(); this.selectedBonds.clear(); this.selectedBracket = null;
+            this.notifySelection(); this.engine.render(); return;
+          }
           if (!e.shiftKey) {
-            this.selectedAtoms.clear();
-            this.selectedBonds.clear();
-            this.selectedBracket = null;
+            this.selectedAtoms.clear(); this.selectedBonds.clear(); this.selectedBracket = null;
+            this.selectedPositionVariation = null;
             this.notifySelection();
           }
           this.dragMode = 'box_select';
@@ -207,9 +211,7 @@
       } else if (this.activeTool === 'atom') {
         if (hitAtom !== null) {
           const a = this.atoms[hitAtom];
-          a.symbol = this.activeSymbol;
-          a.label = null;
-          a.is_human = true;
+          a.symbol = this.activeSymbol; a.label = null; a.is_human = true;
           if (window.ChemUtils) window.ChemUtils.normalizeAtom(a);
           const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
           this.onAtomModified(hitAtom, isEn ? `Atom symbol changed to ${a.symbol}` : `原子符号修改为 ${a.symbol}`);
@@ -218,22 +220,18 @@
           const newAtom = { x: Math.round(worldPos.x * 10) / 10, y: Math.round(worldPos.y * 10) / 10, symbol: this.activeSymbol, label: null, is_human: true };
           if (window.ChemUtils) window.ChemUtils.normalizeAtom(newAtom);
           this.atoms.push(newAtom);
-          this.selectedAtoms.clear();
-          this.selectedAtoms.add(this.atoms.length - 1);
+          this.selectedAtoms.clear(); this.selectedAtoms.add(this.atoms.length - 1);
           this.onAtomModified(this.atoms.length - 1, isEn ? `Added new atom ${newAtom.symbol}` : `添加新原子 ${newAtom.symbol}`);
         }
       } else if (this.activeTool === 'bond') {
-        if (hitAtom !== null) {
-          this.dragMode = 'bond_draw';
-          this.bondStartAtom = hitAtom;
-        }
+        if (hitAtom !== null) { this.dragMode = 'bond_draw'; this.bondStartAtom = hitAtom; }
       } else if (['bracket-left', 'bracket-right', 'bracket-sub'].includes(this.activeTool)) {
         this.dragMode = 'bracket_draw';
       } else if (this.activeTool === 'var-pos') {
         if (hitAtom !== null) {
-          if (typeof this.handleVarPosAtomClick === 'function') {
-            this.handleVarPosAtomClick(hitAtom);
-          }
+          if (typeof this.handleVarPosAtomClick === 'function') this.handleVarPosAtomClick(hitAtom);
+        } else if (hitBond !== null) {
+          if (typeof this.handleVarPosBondClick === 'function') this.handleVarPosBondClick(hitBond);
         } else if (typeof this.handleVarPosHudClick === 'function') {
           this.handleVarPosHudClick(screenPos.x, screenPos.y);
         }
@@ -288,10 +286,13 @@
         this.hoverBondIdx = (handleBlocksAtom || this.hoverAtomIdx !== null) ? null : this.findBondAt(worldPos.x, worldPos.y, 12);
         this.hoverBracketIdx = (this.hoverHandle || this.hoverBracketHandle || this.hoverAtomIdx !== null || this.hoverBondIdx !== null) ? null : this.findBracketAt(worldPos.x, worldPos.y);
 
+        const prevPv = this.hoveredPvIdx;
+        this.hoveredPvIdx = (this.hoverAtomIdx === null && typeof this.findPositionVariationAt === 'function')
+          ? this.findPositionVariationAt(worldPos.x, worldPos.y) : null;
+
         if (this.hoverAtomIdx !== null && this.invalidAtomIndices && this.invalidAtomIndices.has(this.hoverAtomIdx)) {
           const warn = (this.valenceWarnings || []).find(w => w.atom_index === this.hoverAtomIdx);
-          const atom = this.atoms[this.hoverAtomIdx];
-          const sym = atom?.symbol || 'C';
+          const atom = this.atoms[this.hoverAtomIdx], sym = atom?.symbol || 'C';
           const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
           const msg = warn?.message || (isEn ? `${sym} valence anomaly (exceeds max allowed valence)` : `${sym} 原子价键异常告警 (超出允许最大价态)`);
           this.showValenceTooltip(msg, e.clientX, e.clientY);
@@ -300,7 +301,7 @@
         }
 
         const curHandle = this.hoverBracketHandle || this.hoverHandle;
-        if (prevAtom !== this.hoverAtomIdx || prevBracket !== this.hoverBracketIdx || prevHandle !== curHandle) {
+        if (prevAtom !== this.hoverAtomIdx || prevBracket !== this.hoverBracketIdx || prevHandle !== curHandle || prevPv !== this.hoveredPvIdx) {
           this.updateCursor();
           this.engine.render();
         }

@@ -6,6 +6,8 @@ Stages depend on the DocumentRecognizer interface:
 """
 
 from abc import ABC, abstractmethod
+import logging
+logger = logging.getLogger(__name__)
 
 
 class DocumentRecognizer(ABC):
@@ -26,7 +28,7 @@ class DocumentRecognizer(ABC):
 
 
 class MinerUDocumentRecognizer(DocumentRecognizer):
-    """基于 MinerU 4.0 (纯 ONNX 小模型) + PP-OCRv6 ONNX 的轻量高性能文档识别器。"""
+    """Lightweight high-performance document recognizer based on MinerU 4.0 (pure ONNX) + PP-OCRv6 ONNX."""
 
     def __init__(self, model_loader=None):
         self._loader = model_loader
@@ -39,7 +41,7 @@ class MinerUDocumentRecognizer(DocumentRecognizer):
                 return []
             return results[0].get("parsing_res_list", [])
         else:
-            # 无需 loader 时的独立直接调用
+            # Direct standalone invocation without loader
             from markushreco.vision.models.DocParsing import MinerUDocParsingEngine
             from markushreco.vision.models.common import ModelConfig
             engine = MinerUDocParsingEngine.load_model(ModelConfig(model_path="", model_name="mineru", device="cuda"))
@@ -74,11 +76,11 @@ class MinerUDocumentRecognizer(DocumentRecognizer):
                 from markushreco.vision.models import ModelType
                 self._loader.unload_model(ModelType.DOC_PARSING)
                 self._loader.unload_model(ModelType.TEXT_REC)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("Model unload failed: %s", e)
 
 
 def create_document_recognizer(model_loader=None, kind: str = "mineru") -> DocumentRecognizer:
-    """统一文档识别器创建入口。默认为纯 ONNX MinerU 识别器。"""
+    """Unified document recognizer factory. Defaults to pure ONNX MinerU recognizer."""
     return MinerUDocumentRecognizer(model_loader)
 

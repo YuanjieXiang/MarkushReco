@@ -38,6 +38,12 @@ from markushreco.chemistry.serialization.superatom_expander import (
 
 logger = logging.getLogger(__name__)
 
+_DUMMY_SGROUP_MOL = Chem.MolFromSmiles("CC |Sg:n:0,1::ht|")
+_TEMPLATE_SG = Chem.GetMolSubstanceGroups(_DUMMY_SGROUP_MOL)[0]
+
+_RE_PREFIX_DIGITS = re.compile(r'^(\d+)(.+)$')
+_RE_SINGLE_ELEMENT = re.compile(r'^([A-Z][a-z]?)$')
+
 
 def convert_to_cxsmiles(
     prediction: Dict[str, Any],
@@ -48,10 +54,11 @@ def convert_to_cxsmiles(
     b_as_element: bool = True,
     prune_placeholders: bool = True,
     connect_position_variations: bool = True,
+    include_occupied_ring_atoms: bool = False,
 ) -> str:
     """
-    外部调用的容错封装函数。
-    调用内部的 _convert_to_cxsmiles，发生异常时记录日志并安全返回空字符串。
+    Fault-tolerant wrapper function for external callers.
+    Invokes internal _convert_to_cxsmiles; logs errors and safely returns empty string on exception.
     """
     try:
         return _convert_to_cxsmiles(
@@ -63,9 +70,10 @@ def convert_to_cxsmiles(
             b_as_element=b_as_element,
             prune_placeholders=prune_placeholders,
             connect_position_variations=connect_position_variations,
+            include_occupied_ring_atoms=include_occupied_ring_atoms,
         )
     except Exception as e:
-        logger.error("convert_to_cxsmiles 发生异常, 返回空字符串: %s", e, exc_info=True)
+        logger.error("convert_to_cxsmiles exception encountered, returning empty string: %s", e, exc_info=True)
         return ""
 
 
@@ -78,12 +86,13 @@ def _convert_to_cxsmiles(
     b_as_element: bool = True,
     prune_placeholders: bool = True,
     connect_position_variations: bool = True,
+    include_occupied_ring_atoms: bool = False,
 ) -> str:
-    """内部实际执行 CXSMILES 转换的核心实现。"""
+    """Internal core implementation for CXSMILES conversion."""
     atoms = prediction.get('atoms', [])
     bonds = prediction.get('bonds', [])
 
-    if prune_placeholders and position_variations:
+    if prune_placeholders and position_variations and not prediction.get("_placeholders_pruned", False):
         try:
             from markushreco.chemistry.variations.position_variation_prune import prune_position_variation_placeholders
             atoms, bonds, position_variations, _, repeat_units = prune_position_variation_placeholders(
@@ -111,7 +120,17 @@ def _convert_to_cxsmiles(
     bond_endpoint_remap: Dict[Tuple[int, int], int] = {}
     _superatom_repeat_units: List[Dict[str, Any]] = []
 
-    # 2. 构建原子
+    # Precalculate atom degrees (for _AP degree guard)
+    atom_degrees = [0] * len(atoms)
+    for b in bonds:
+        ep = extract_bond_endpoints(b)
+        if ep:
+            u, v = ep
+            if 0 <= u < len(atoms) and 0 <= v < len(atoms) and u != v:
+                atom_degrees[u] += 1
+                atom_degrees[v] += 1
+
+    # 2. Construct atoms
     for i, a in enumerate(atoms):
         raw_symbol = str(a.get('symbol') or a.get('atom_symbol') or 'C').strip()
         raw_label = str(a.get('label') or '').strip()
@@ -120,6 +139,15 @@ def _convert_to_cxsmiles(
         repeat_var = _parse_superatom_repeat_variation(raw_symbol)
         if repeat_var is not None:
             inner_formula, subscript_label = repeat_var
+            if inner_formula.upper() in ('CH2', 'C', '[CH2]', 'CH'):
+                atom = Chem.Atom("C")
+                atom.SetIntProp("orig_idx", i)
+                new_idx = mol.AddAtom(atom)
+                orig_to_main_idx[i] = new_idx
+                orig_to_all_idx[i] = [new_idx]
+                _superatom_repeat_units.append({"rdkit_indices": [new_idx], "subscript_label": subscript_label})
+                continue
+
             expanded_smi = _try_expand_formula(inner_formula) if not _is_markush_rgroup_label(inner_formula) else None
             if expanded_smi:
                 all_new, ok = _add_fragment_to_mol(mol, expanded_smi, i, orig_to_main_idx, orig_to_all_idx)
@@ -140,13 +168,21 @@ def _convert_to_cxsmiles(
         if inner_symbol.endswith('*') and inner_symbol[:-1].isdigit():
             inner_symbol = "R" + inner_symbol[:-1]
 
-        m = re.match(r'^(\d+)(.+)$', inner_symbol)
+        m = _RE_PREFIX_DIGITS.match(inner_symbol)
         if m and _is_markush_rgroup_label(m.group(2)):
             inner_symbol = m.group(2)
 
         if i in ap_label_by_orig_idx:
+            ap_lbl = ap_label_by_orig_idx[i]
+            if ap_lbl in ('_AP', '[_AP]', 'AP') and atom_degrees[i] != 1:
+                atom = Chem.Atom("C")
+                atom.SetIntProp("orig_idx", i)
+                new_idx = mol.AddAtom(atom)
+                orig_to_main_idx[i] = new_idx
+                orig_to_all_idx[i] = [new_idx]
+                continue
             atom = Chem.Atom("*")
-            atom.SetProp("atomLabel", ap_label_by_orig_idx[i])
+            atom.SetProp("atomLabel", ap_lbl)
             atom.SetIntProp("orig_idx", i)
             new_idx = mol.AddAtom(atom)
             orig_to_main_idx[i] = new_idx
@@ -162,7 +198,10 @@ def _convert_to_cxsmiles(
             orig_to_all_idx[i] = [new_idx]
             continue
 
-        if not (b_as_element and inner_symbol == "B") and _is_markush_rgroup_label(inner_symbol):
+        is_boron_element = (inner_symbol == "B") and (
+            atom_degrees[i] >= 3 or (b_as_element and atom_degrees[i] != 1)
+        )
+        if not is_boron_element and _is_markush_rgroup_label(inner_symbol):
             atom = Chem.Atom("*")
             atom.SetProp("atomLabel", inner_symbol)
             atom.SetIntProp("orig_idx", i)
@@ -171,7 +210,7 @@ def _convert_to_cxsmiles(
             orig_to_all_idx[i] = [new_idx]
             continue
 
-        # 优先通过 RDKit 原生解析标准 SMILES 原子 (如 C, Cl, Br, O, N, [N+] 等)
+        # Parse standard SMILES atoms natively via RDKit (C, Cl, Br, O, N, [N+], etc.)
         with rdBase.BlockLogs():
             try:
                 atom = Chem.AtomFromSmiles(raw_symbol)
@@ -187,7 +226,7 @@ def _convert_to_cxsmiles(
             orig_to_all_idx[i] = [new_idx]
             continue
 
-        # 多连接点超原子展开 (例如 OSi 具有多个外接键)
+        # Polyvalent superatom expansion (e.g. OSi with multiple external bonds)
         if expand_superatoms and is_multi_attachment_superatom(inner_symbol):
             spec = get_superatom_spec(inner_symbol)
             if spec:
@@ -217,7 +256,7 @@ def _convert_to_cxsmiles(
             if not _contains_rgroup(inner_symbol):
                 expanded_smi = _try_expand_formula(inner_symbol)
             else:
-                m_single = re.match(r'^([A-Z][a-z]?)$', inner_symbol)
+                m_single = _RE_SINGLE_ELEMENT.match(inner_symbol)
                 if not m_single:
                     expanded_smi = _try_expand_formula(inner_symbol)
                     if expanded_smi:
@@ -238,7 +277,7 @@ def _convert_to_cxsmiles(
             orig_to_main_idx[i] = new_idx
             orig_to_all_idx[i] = [new_idx]
 
-    # 3. 构建共价键
+    # 3. Construct covalent bonds
     for b in bonds:
         ep = extract_bond_endpoints(b)
         if ep is None or len(ep) < 2:
@@ -259,7 +298,8 @@ def _convert_to_cxsmiles(
         else:
             bt = Chem.BondType.SINGLE
 
-        mol.AddBond(u_new, v_new, bt)
+        if mol.GetBondBetweenAtoms(u_new, v_new) is None:
+            mol.AddBond(u_new, v_new, bt)
         if 'wedge' in bond_type_str or 'hash' in bond_type_str:
             b_obj = mol.GetBondBetweenAtoms(u_new, v_new)
             if b_obj is not None:
@@ -268,7 +308,7 @@ def _convert_to_cxsmiles(
                 elif 'dash' in bond_type_str or 'hash' in bond_type_str:
                     b_obj.SetBondDir(Chem.BondDir.BEGINDASH)
 
-    # 3.1 挂载 2D 坐标以感知立体手性
+    # 3.1 Attach 2D coordinates for stereochemical perception
     conf = Chem.Conformer(mol.GetNumAtoms())
     has_coords = False
     for i, a in enumerate(atoms):
@@ -281,8 +321,8 @@ def _convert_to_cxsmiles(
     if has_coords:
         mol.AddConformer(conf)
 
-    # 4. 可选：为位置变异基团确保至少有一根代表性骨架键连接至候选环原子之一
-    # ChemAxon / RDKit CXSMILES 规范要求：m: 扩展中的 anchor 必须在 SMILES 骨架中相连 (degree >= 1)
+    # 4. Optional: ensure at least one representative backbone bond to a candidate ring atom
+    # ChemAxon/RDKit CXSMILES requirement: anchor in m: must be connected in SMILES scaffold (degree >= 1)
     if connect_position_variations:
         for pv in position_variations:
             anchor_orig_idx = pv.get('anchor_idx') if isinstance(pv, dict) else getattr(pv, 'anchor_idx', None)
@@ -307,10 +347,9 @@ def _convert_to_cxsmiles(
                         mol.AddBond(anchor_new, c_new, Chem.BondType.SINGLE)
                         break
 
-    # 5. 处理频率变异 (Sg 结构)
+    # 5. Process frequency variations (Sg structures)
     if repeat_units or _superatom_repeat_units:
-        dummy_mol = Chem.MolFromSmiles("CC |Sg:n:0,1::ht|")
-        template_sg = Chem.GetMolSubstanceGroups(dummy_mol)[0]
+        template_sg = _TEMPLATE_SG
 
         for fv in repeat_units:
             sg = Chem.AddMolSubstanceGroup(mol, template_sg)
@@ -320,14 +359,21 @@ def _convert_to_cxsmiles(
                 mapped_inside.extend(orig_to_all_idx.get(old_idx, []))
             sg.SetAtoms(mapped_inside)
             sg.SetProp("CONNECT", "ht")
-            lbl = fv.get("subscript_label", "n") if isinstance(fv, dict) else getattr(fv, "subscript_label", "n")
-            sg.SetProp("LABEL", str(lbl))
+            lbl = fv.get("subscript_label", "") if isinstance(fv, dict) else getattr(fv, "subscript_label", "")
+            if lbl:
+                sg.SetProp("LABEL", str(lbl))
+            else:
+                sg.ClearProp("LABEL")
 
         for sr in _superatom_repeat_units:
             sg = Chem.AddMolSubstanceGroup(mol, template_sg)
             sg.SetAtoms(sr["rdkit_indices"])
             sg.SetProp("CONNECT", "ht")
-            sg.SetProp("LABEL", str(sr["subscript_label"]))
+            sr_lbl = sr.get("subscript_label", "")
+            if sr_lbl:
+                sg.SetProp("LABEL", str(sr_lbl))
+            else:
+                sg.ClearProp("LABEL")
 
     try:
         Chem.SanitizeMol(mol, sanitizeOps=Chem.SANITIZE_ALL ^ Chem.SANITIZE_KEKULIZE ^ Chem.SANITIZE_SETAROMATICITY)
@@ -340,7 +386,7 @@ def _convert_to_cxsmiles(
         if mol.GetNumConformers() > 0:
             mol.RemoveAllConformers()
 
-    # 6. 提取 m: 结构映射并生成 CXSMILES
+    # 6. Extract m: structure mapping and generate CXSMILES
     m_parts: List[str] = []
     if position_variations:
         try:
@@ -358,8 +404,12 @@ def _convert_to_cxsmiles(
                     anchor_orig = pv.get('anchor_idx') if isinstance(pv, dict) else getattr(pv, 'anchor_idx', None)
                     if anchor_orig is None:
                         continue
-                    target_ring_atoms = (pv.get('candidate_atoms') if isinstance(pv, dict) else getattr(pv, 'candidate_atoms', None)) or \
-                                        (pv.get('ring_atoms') if isinstance(pv, dict) else getattr(pv, 'ring_atoms', None)) or []
+                    if include_occupied_ring_atoms:
+                        target_ring_atoms = (pv.get('ring_atoms') if isinstance(pv, dict) else getattr(pv, 'ring_atoms', None)) or \
+                                            (pv.get('candidate_atoms') if isinstance(pv, dict) else getattr(pv, 'candidate_atoms', None)) or []
+                    else:
+                        target_ring_atoms = (pv.get('candidate_atoms') if isinstance(pv, dict) else getattr(pv, 'candidate_atoms', None)) or \
+                                            (pv.get('ring_atoms') if isinstance(pv, dict) else getattr(pv, 'ring_atoms', None)) or []
 
                     anchor_smi = orig_to_smi.get(anchor_orig, [])
                     if not anchor_smi:

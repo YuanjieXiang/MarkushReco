@@ -33,9 +33,9 @@ class ValidateValenceRequest(BaseModel):
 @router.post("/api/chem/validate-valence")
 def validate_valence_api(req: ValidateValenceRequest) -> Dict[str, Any]:
     """
-    RDKit 实时价键审查看门狗 (Real-time Valence Watchdog):
-    - [W]、W、_AP、X、Y、Z、Q、A、B、R1~R12 等基团被剥离中括号并识别为 dummy atom *，价键审查免检
-    - 过渡金属与配位金属原子免检
+    RDKit Real-time Valence Watchdog:
+    - Groups [W], W, _AP, X, Y, Z, Q, A, B, R1-R12 parsed as dummy atom *, exempted from valence check
+    - Transition metals and coordination complexes exempted
     - 对非规范有机重原子 (如五价碳、超价氧/氮) 精准报警
     """
     try:

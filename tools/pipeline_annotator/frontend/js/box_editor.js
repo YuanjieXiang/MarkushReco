@@ -1,6 +1,6 @@
 /**
  * Interactive 2D Polygon & Bounding Box Canvas Editor
- * 核心调度类：挂载画布、管理视口缩放与平移变换、委托几何计算与手柄交互、执行批量渲染
+ * Core canvas orchestrator: viewport zoom/pan, geometry dispatch, handle interaction, and batch rendering.
  */
 
 class BoxEditor {
@@ -147,10 +147,7 @@ class BoxEditor {
   commitCheckpoint() {
     this.history = []; this.redoStack = [];
     for (const b of (this.boxes || [])) {
-      if (b && !b.is_dirty) {
-        b._orig_cat = (!b.category || b.category === 'mol') ? 'molecule' : b.category;
-        b._orig_bbox = Array.isArray(b.bbox) ? [...b.bbox] : [0, 0, 0, 0];
-      }
+      if (b) { b._orig_cat = (!b.category || b.category === 'mol') ? 'molecule' : b.category; b._orig_bbox = Array.isArray(b.bbox) ? [...b.bbox] : [0, 0, 0, 0]; b.is_dirty = false; }
     }
   }
   syncBoxDirty(box) {
@@ -271,7 +268,10 @@ class BoxEditor {
   deleteSelectedBox() { return this.deleteSelectedBoxes(); }
   markBoxesDirty(boxIds, dirty = true) {
     const idSet = new Set(boxIds || []);
-    for (const b of this.boxes) if (idSet.has(b.id)) b.is_dirty = Boolean(dirty);
+    for (const b of this.boxes) if (idSet.has(b.id)) {
+      b.is_dirty = Boolean(dirty);
+      if (!dirty) { b._orig_cat = (!b.category || b.category === 'mol') ? 'molecule' : b.category; b._orig_bbox = Array.isArray(b.bbox) ? [...b.bbox] : [0, 0, 0, 0]; }
+    }
     this.render(); this._notifyChange();
   }
   getDirtyBoxes() { return this.boxes.filter(b => Boolean(b.is_dirty)); }
@@ -289,7 +289,7 @@ class BoxEditor {
       const [x1, y1, x2, y2] = b.bbox || [0, 0, 100, 100];
       const polygon = (b.polygon && b.polygon.length >= 3) ? b.polygon : [[x1, y1], [x2, y1], [x2, y2], [x1, y2]];
       const box = Object.assign({}, b, {
-        locked: Boolean(b.locked), is_dirty: Boolean(b.is_dirty),
+        locked: Boolean(b.locked), is_dirty: false,
         mol_id: b.mol_id, role: b.role, smiles: b.smiles, cxsmiles: b.cxsmiles,
         ocr_text: b.ocr_text, html: b.html, cells: b.cells, polygon,
       });

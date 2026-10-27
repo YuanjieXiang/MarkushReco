@@ -25,8 +25,17 @@
         pv.candidate_atoms = candidates;
       }
       const anchorAtom = atoms[pv.anchor_idx];
+      const rings = window.ChemUtils?.findRings?.(atoms, bonds) || [];
+      let isFused = false;
+      if (rings.length > 1 && ring.length > 0) {
+        const ringSet = new Set(ring);
+        const subRings = rings.filter(r => r.length > 0 && r.every(a => ringSet.has(a)));
+        if (subRings.length > 1) {
+          isFused = true;
+        }
+      }
       return {
-        ringSize: ring.length, candCount: candidates.length, candidates,
+        ringSize: ring.length, candCount: candidates.length, candidates, isFused,
         anchorSym: anchorAtom ? (anchorAtom.label || anchorAtom.symbol || 'C') : 'C'
       };
     },
@@ -74,9 +83,10 @@
           if (isAnchor || isBranch || isCandidate) {
             matchedPvIdx = pi;
             const isEn = window.MRI18n && typeof window.MRI18n.getLang === 'function' && window.MRI18n.getLang() === 'en-US';
-            const roleText = isAnchor ? t('inspector.pvAnchorBadge', '变位原子 (Anchor)', 'Variable Atom (Anchor)') : (isBranch ? (isEn ? 'Substituent Branch' : '取代基片段 (Branch)') : (isEn ? 'Ring Candidate' : '同环候选原子 (Candidate)'));
+            const roleText = isAnchor ? t('inspector.pvAnchorBadge', '变位原子 (Anchor)', 'Variable Atom (Anchor)') : (isBranch ? (isEn ? 'Substituent Branch' : '取代基片段 (Branch)') : (isEn ? 'Candidate Site' : '候选连接位点 (Candidate)'));
             const isHighlighted = (this.molEditor.selectedPositionVariation === pi);
             const ringUnit = isEn ? '-membered ring' : ' 元环';
+            const ringDesc = info.isFused ? (isEn ? `${info.ringSize}-atom fused ring` : `${info.ringSize} 原子稠环`) : `${info.ringSize}${ringUnit}`;
             matchedPvHtml = `
               <div class="inspector-sub-accordion" data-accordion-id="pv-${pi}">
                 <div class="accordion-header">
@@ -84,8 +94,8 @@
                   <span style="font-size:11px; padding:1px 6px; border-radius:3px; background:var(--bg-panel); color:var(--text-muted); border:1px solid var(--border-color); font-weight:600;">${roleText}</span>
                 </div>
                 <div class="accordion-body">
-                  <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvRingSize">${t('inspector.pvRingSize', '母环规格:', 'Parent Ring:')}</span><span class="info-val font-mono">${info.ringSize}${ringUnit}</span></div>
-                  <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvCandidates">${t('inspector.pvCandidates', '同环候选原子:', 'Ring Candidates:')}</span><span class="info-val font-mono" style="font-weight:700;">${info.candCount} / ${info.ringSize}</span></div>
+                  <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvRingSize">${t('inspector.pvRingSize', '母环规格:', 'Parent Ring:')}</span><span class="info-val font-mono">${ringDesc}</span></div>
+                  <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvCandidates">${t('inspector.pvCandidates', '候选连接位点:', 'Candidate Sites:')}</span><span class="info-val font-mono" style="font-weight:700;">${info.candCount} / ${info.ringSize}</span></div>
                   <div style="flex; gap:4px; margin-top:6px;">
                     <button type="button" id="btn-toggle-pv-highlight" class="btn btn-secondary btn-xs" style="flex:1; font-weight:600;">${isHighlighted ? t('inspector.pvToggleOn', '取消聚焦', 'Unfocus') : t('inspector.pvToggleOff', '高亮聚焦', 'Focus')}</button>
                     ${isAnchor ? `
@@ -343,6 +353,7 @@
             const info = this.getPosVarInfo(pv, mol);
             const isHighlighted = (this.molEditor.selectedPositionVariation === pi);
             const ringUnit = isEn ? '-membered ring' : ' 元环';
+            const ringDesc = info.isFused ? (isEn ? `${info.ringSize}-atom fused ring` : `${info.ringSize} 原子稠环`) : `${info.ringSize}${ringUnit}`;
             const candUnit = isEn ? ' sites' : ' 空位';
             return `
               <div class="pv-card" data-pv-idx="${pi}" style="margin-bottom:8px; padding:8px 10px; background:var(--bg-input); border:1px solid ${isHighlighted ? 'var(--accent-blue)' : 'var(--border-color)'}; border-radius:6px; font-size:12px; cursor:pointer;">
@@ -352,9 +363,9 @@
                     ${isHighlighted ? t('inspector.pvActive', '聚焦高亮', 'Focused') : t('inspector.pvWaiting', '常态显现', 'Normal')}
                   </span>
                 </div>
-                <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvRingSize">${t('inspector.pvRingSize', '母环规格:', 'Parent Ring:')}</span><span class="info-val font-mono">${info.ringSize}${ringUnit}</span></div>
+                <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvRingSize">${t('inspector.pvRingSize', '母环规格:', 'Parent Ring:')}</span><span class="info-val font-mono">${ringDesc}</span></div>
                 <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvAnchor">${t('inspector.pvAnchor', '变位原子:', 'Anchor Atom:')}</span><span class="info-val font-mono">#${pv.anchor_idx} (${info.anchorSym})</span></div>
-                <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvCandidates">${t('inspector.pvCandidates', '同环候选原子:', 'Ring Candidates:')}</span><span class="info-val font-mono" style="font-weight:700;">${info.candCount} / ${info.ringSize}${candUnit}</span></div>
+                <div class="info-row" style="margin:2px 0;"><span class="info-label" data-i18n="inspector.pvCandidates">${t('inspector.pvCandidates', '候选连接位点:', 'Candidate Sites:')}</span><span class="info-val font-mono" style="font-weight:700;">${info.candCount} / ${info.ringSize}${candUnit}</span></div>
                 <div style="display:flex; gap:4px; margin-top:6px;">
                   <button type="button" class="btn btn-secondary btn-xs btn-pv-toggle" data-pv-idx="${pi}" style="flex:1; font-weight:600;">${isHighlighted ? t('inspector.pvToggleOn', '取消聚焦', 'Unfocus') : t('inspector.pvToggleOff', '高亮聚焦', 'Focus')}</button>
                   <button type="button" class="btn btn-secondary btn-xs btn-pv-edit" data-pv-idx="${pi}" ${disAttr} style="padding:2px 8px;" title="${t('inspector.pvEdit', '编辑连接位点', 'Edit Attachment Sites')}">${t('common.edit', '编辑', 'Edit')}</button>

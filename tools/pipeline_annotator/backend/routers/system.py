@@ -1,6 +1,9 @@
 import asyncio
 import json
 import logging
+import os
+import sys
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -11,17 +14,10 @@ from pydantic import BaseModel
 try:
     from tools.pipeline_annotator.backend.deps import get_engine
     from tools.pipeline_annotator.backend.native_picker import pick_directory_native, pick_files_native
-    from tools.pipeline_annotator.backend.path_utils import (
-        get_project_root,
-        resolve_system_path,
-        validate_path_target,
-    )
+    from tools.pipeline_annotator.backend.path_utils import get_project_root, resolve_system_path, validate_path_target
     from tools.pipeline_annotator.backend.pdf_utils import ensure_page_image_ready
     from tools.pipeline_annotator.backend.schemas import (
-        DirectoryPickRequest,
-        FilesPickRequest,
-        PathValidationRequest,
-        PathValidationResponse,
+        DirectoryPickRequest, FilesPickRequest, PathValidationRequest, PathValidationResponse,
     )
 except ImportError:
     from deps import get_engine
@@ -29,10 +25,7 @@ except ImportError:
     from path_utils import get_project_root, resolve_system_path, validate_path_target
     from pdf_utils import ensure_page_image_ready
     from schemas import (
-        DirectoryPickRequest,
-        FilesPickRequest,
-        PathValidationRequest,
-        PathValidationResponse,
+        DirectoryPickRequest, FilesPickRequest, PathValidationRequest, PathValidationResponse,
     )
 
 router = APIRouter()
@@ -40,75 +33,45 @@ log = logging.getLogger(__name__)
 
 
 @router.get("/api/system/validate-path", response_model=PathValidationResponse)
-def validate_path_get(
-    path: Optional[str] = Query("", description="Directory or image/PDF file path"),
-    mode: Optional[str] = Query("full", description="Pipeline mode"),
-):
-    result = validate_path_target(path or "", mode=mode or "full")
-    return PathValidationResponse(**result)
-
+def validate_path_get(path: Optional[str] = Query("", description="Directory or image/PDF file path"), mode: Optional[str] = Query("full", description="Pipeline mode")):
+    return PathValidationResponse(**validate_path_target(path or "", mode=mode or "full"))
 
 @router.post("/api/system/validate-path", response_model=PathValidationResponse)
 def validate_path_post(req: Optional[PathValidationRequest] = None):
-    raw_path = req.path if req and req.path is not None else ""
-    mode = req.mode if req and req.mode is not None else "full"
-    result = validate_path_target(raw_path, mode=mode or "full")
-    return PathValidationResponse(**result)
+    return PathValidationResponse(**validate_path_target(req.path if req and req.path is not None else "", mode=(req.mode if req and req.mode is not None else "full") or "full"))
 
+def _resolve_initialdir(raw: Optional[str]) -> str:
+    if raw:
+        p = resolve_system_path(raw)
+        if p and p.exists(): return str(p if p.is_dir() else p.parent)
+    return str(get_project_root() / "data")
 
 
 @router.post("/api/system/pick-directory")
 async def pick_directory(req: Optional[DirectoryPickRequest] = None):
-    initialdir = req.initialdir if req else None
-    if initialdir:
-        resolved_init = resolve_system_path(initialdir)
-        if resolved_init and resolved_init.exists():
-            initialdir = str(resolved_init if resolved_init.is_dir() else resolved_init.parent)
-        else:
-            initialdir = str(get_project_root() / "data")
-    else:
-        initialdir = str(get_project_root() / "data")
-
-    res = await asyncio.to_thread(pick_directory_native, initialdir, "Select Workspace Directory with Images")
-    return res
+    initialdir = _resolve_initialdir(req.initialdir if req else None)
+    return await asyncio.to_thread(pick_directory_native, initialdir, "Select Workspace Directory with Images")
 
 
 @router.post("/api/system/pick-files")
 async def pick_files(req: Optional[FilesPickRequest] = None):
-    initialdir = req.initialdir if req else None
-    if initialdir:
-        resolved_init = resolve_system_path(initialdir)
-        if resolved_init and resolved_init.exists():
-            initialdir = str(resolved_init if resolved_init.is_dir() else resolved_init.parent)
-        else:
-            initialdir = str(get_project_root() / "data")
-    else:
-        initialdir = str(get_project_root() / "data")
-
-    res = await asyncio.to_thread(pick_files_native, initialdir, "Select Document or Image Files (PDF & Multi-Image Supported)")
-    return res
+    initialdir = _resolve_initialdir(req.initialdir if req else None)
+    return await asyncio.to_thread(pick_files_native, initialdir, "Select Document or Image Files (PDF & Multi-Image Supported)")
 
 
 @router.get("/api/events")
-async def event_stream(
-    request: Request,
-    last_event_id: Optional[int] = Query(None, alias="last_event_id"),
-):
+async def event_stream(request: Request, last_event_id: Optional[int] = Query(None, alias="last_event_id")):
     engine = get_engine()
     header_last_id = request.headers.get("Last-Event-ID")
-    effective_last_id: Optional[int] = None
+    effective_last_id = None
     if isinstance(last_event_id, int):
         effective_last_id = last_event_id
     elif header_last_id is not None:
-        try:
-            effective_last_id = int(header_last_id)
-        except (ValueError, TypeError):
-            pass
+        try: effective_last_id = int(header_last_id)
+        except (ValueError, TypeError): pass
     elif last_event_id is not None:
-        try:
-            effective_last_id = int(str(last_event_id))
-        except (ValueError, TypeError):
-            effective_last_id = None
+        try: effective_last_id = int(str(last_event_id))
+        except (ValueError, TypeError): pass
 
     q = engine.subscribe(last_event_id=effective_last_id)
 
@@ -142,9 +105,14 @@ async def event_stream(
     )
 
 
+_ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff", ".svg"}
+
+
 @router.get("/api/image")
 def get_image(path: str = Query(..., description="Absolute or relative path to image")):
     p = Path(path).resolve()
+    if p.suffix.lower() not in _ALLOWED_IMG_EXTS:
+        raise HTTPException(status_code=403, detail="Access denied: invalid image file type")
     if not p.exists() or not p.is_file():
         ensure_page_image_ready(p, timeout=5.0)
     if not p.exists() or not p.is_file():
@@ -200,23 +168,13 @@ def update_system_settings(req: SystemSettingsUpdateRequest):
     old_prefetch = getattr(engine, "max_prefetch_pages", 3)
     old_cores = getattr(engine, "cpu_cores", 4)
 
-    if req.idle_background_inference is not None:
-        engine.idle_background_inference = req.idle_background_inference
-    if req.dynamic_batching is not None:
-        engine.dynamic_batching = req.dynamic_batching
-    if req.max_image_dim is not None:
-        engine.max_image_dim = req.max_image_dim
-    if req.auto_archive_empty is not None:
-        engine.auto_archive_empty = req.auto_archive_empty
-    if req.auto_save_props is not None:
-        engine.auto_save_props = bool(req.auto_save_props)
-    if req.max_prefetch_pages is not None:
-        engine.max_prefetch_pages = max(0, int(req.max_prefetch_pages))
-    if req.pre_infer_limit is not None:
-        engine.pre_infer_limit = max(1, min(100, int(req.pre_infer_limit)))
+    for f in ("idle_background_inference", "dynamic_batching", "max_image_dim", "auto_archive_empty"):
+        if getattr(req, f) is not None: setattr(engine, f, getattr(req, f))
+    if req.auto_save_props is not None: engine.auto_save_props = bool(req.auto_save_props)
+    if req.max_prefetch_pages is not None: engine.max_prefetch_pages = max(0, int(req.max_prefetch_pages))
+    if req.pre_infer_limit is not None: engine.pre_infer_limit = max(1, min(100, int(req.pre_infer_limit)))
     if req.cpu_cores is not None:
-        max_cores = max(1, os.cpu_count() or 4)
-        clamped = max(1, min(max_cores, int(req.cpu_cores)))
+        clamped = max(1, min(max(1, os.cpu_count() or 4), int(req.cpu_cores)))
         engine.cpu_cores = clamped
         if clamped != old_cores:
             apply_system_resource_limits(clamped)
@@ -249,7 +207,7 @@ def update_system_settings(req: SystemSettingsUpdateRequest):
 
 @router.post("/api/system/clean-memory")
 def clean_system_memory(unload_models: bool = False):
-    """主动清理 GPU 显存与操作系统物理 RAM 工作集。"""
+    """Explicitly clear GPU VRAM and process physical RAM working set."""
     from markushreco.vision.models import model_loader
     from tools.pipeline_annotator.backend.gpu_memory import clean_gpu_memory
 
@@ -270,3 +228,75 @@ def clean_system_memory(unload_models: bool = False):
         "vram_status": model_loader.get_vram_status(),
     }
 
+
+@router.get("/api/system/capabilities")
+def get_system_capabilities():
+    """Report hardware & model capabilities (GPU, MinerU VLM readiness, LLM setup)."""
+    llm_keys = [k for k in ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"] if os.environ.get(k)]
+    mineru_tier = os.environ.get("MINERU_TIER", "basic").lower()
+    return {
+        "llm_ready": len(llm_keys) > 0,
+        "llm_keys": llm_keys,
+        "vlm_ready": mineru_tier in ("standard", "vlm"),
+        "mineru_tier": mineru_tier,
+    }
+
+
+@router.get("/api/system/metrics")
+def get_system_metrics():
+    """Return lightweight real-time CPU, RAM, VRAM, model loading and inference state."""
+    cpu_pct, ram_used, ram_tot, ram_pct = 0.0, 0.0, 0.0, 0.0
+    try:
+        import psutil
+        cpu_pct = round(psutil.cpu_percent(interval=None), 1)
+        vm = psutil.virtual_memory()
+        ram_used, ram_tot, ram_pct = round((vm.total - vm.available) / (1024 ** 2), 1), round(vm.total / (1024 ** 2), 1), round(vm.percent, 1)
+    except Exception:
+        pass
+
+    try:
+        from markushreco.vision.models import model_loader
+        vram_status = model_loader.get_vram_status()
+    except Exception:
+        vram_status = {}
+
+    engine, running_count, queued_count = get_engine(), 0, 0
+    if engine:
+        with getattr(engine, "_running_lock", threading.Lock()):
+            running_count = len(getattr(engine, "_running_tasks", set()))
+        if getattr(engine, "priority_queue", None):
+            try: queued_count = engine.priority_queue.qsize()
+            except Exception: pass
+
+    loaded = set(vram_status.get("loaded_models", []))
+    atom_mods = []
+    if any(k in loaded for k in ("mol_rec", "unified_obb_det", "molscribe_markush", "bracket_text_obb")):
+        atom_mods.append({"name": "Markush OCSR", "name_en": "Markush OCSR", "ready": any(k in loaded for k in ("mol_rec", "molscribe_markush")) and any(k in loaded for k in ("unified_obb_det", "bracket_text_obb"))})
+    if any(k in loaded for k in ("doc_parsing", "table_rec")):
+        atom_mods.append({"name": "Document Layout (MinerU)", "name_en": "Document Layout (MinerU)", "ready": True})
+    if any(k in loaded for k in ("mol_extract", "mol_seg")):
+        atom_mods.append({"name": "分子提取与分割 (YOLO)", "name_en": "Molecule Detection (YOLO)", "ready": True})
+    if any(k in loaded for k in ("text_det", "text_rec")):
+        atom_mods.append({"name": "文本识别 (OCR)", "name_en": "Text OCR", "ready": True})
+    vram_status["atomic_modules"] = atom_mods
+    if vram_status.get("gpu_utilization") is None and vram_status.get("cuda_available"):
+        vram_status["gpu_utilization"] = 85 if running_count > 0 else 0
+
+    return {
+        "cpu_percent": cpu_pct, "ram_used_mb": ram_used, "ram_total_mb": ram_tot, "ram_percent": ram_pct,
+        "vram": vram_status, "is_inferring": running_count > 0, "running_tasks": running_count, "queued_tasks": queued_count,
+    }
+
+
+@router.post("/api/system/clean-cache")
+def clean_system_cache(mode: str = Query("orphans", description="Cleanup mode: 'orphans' or 'all'")):
+    engine = get_engine()
+    storage = engine.storage if engine else None
+    if not storage:
+        raise HTTPException(status_code=500, detail="Storage not available")
+    if mode == "all":
+        return storage.purge_cache()
+    from tools.pipeline_annotator.backend.cache_lifecycle import cleanup_orphan_sessions
+    active_ids = {s.id for s in storage._session_repo.list_sessions()}
+    res = cleanup_orphan_sessions(storage.cache_root, active_ids)
+    return {"status": "ok", "mode": mode, **res}

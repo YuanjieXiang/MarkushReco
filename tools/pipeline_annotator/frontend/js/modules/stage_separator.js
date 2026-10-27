@@ -19,7 +19,7 @@
         if (!b.label || /^MOL_\d+$/.test(b.label)) {
           b.label = `MOL_${String(idx).padStart(2, '0')}`;
         }
-        b.mol_id = b.mol_id || b.label;
+        if (!b.mol_id || /^MOL_\d+$/i.test(b.mol_id)) b.mol_id = b.label;
         if (!b.category) b.category = 'molecule';
       });
       return boxes;

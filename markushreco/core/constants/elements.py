@@ -39,6 +39,21 @@ else:
         "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og"
     }
 
+# Heavy radioactive, actinide, lanthanide, and superheavy elements that never appear
+# in small-molecule drug / organic Markush patent scaffolds.
+EXCLUDED_HEAVY_RADIOACTIVE_ELEMENTS: Set[str] = {
+    # Actinides (89-103)
+    "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr",
+    # Lanthanides (57-71)
+    "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu",
+    # High radioactivity / Transactinides / Superheavies
+    "Po", "At", "Rn", "Fr", "Ra",
+    "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og",
+}
+
+# Pruned element symbols for organic small-molecule chemistry
+PRUNED_ELEMENT_SYMBOLS: Set[str] = ELEMENT_SYMBOLS - EXCLUDED_HEAVY_RADIOACTIVE_ELEMENTS
+
 # Uppercase mapping (e.g. 'CL' -> 'Cl', 'FE' -> 'Fe') for case-insensitive lookup & OCR repair
 UPPER_TO_ELEMENT_SYMBOL: Dict[str, str] = {sym.upper(): sym for sym in ELEMENT_SYMBOLS}
 
@@ -58,6 +73,14 @@ _FALLBACK_VALENCES: Dict[str, List[int]] = {
     "K": [1], "Ca": [2], "Br": [1], "I": [1, 3, 5],
 }
 
+# Standard neutral valence limits for common elements (used for position variation validation)
+DEFAULT_VALENCE_LIMITS: Dict[str, int] = {
+    "H": 1, "F": 1, "Cl": 1, "Br": 1, "I": 1,
+    "O": 2, "S": 6, "Se": 4,
+    "N": 3, "P": 5, "As": 5,
+    "C": 4, "Si": 4, "B": 3,
+}
+
 
 def get_element_valences(symbol: str) -> List[int]:
     """Return standard valences for an element from RDKit PeriodicTable."""
@@ -67,8 +90,8 @@ def get_element_valences(symbol: str) -> List[int]:
             val_list = list(_PT.GetValenceList(norm_sym))
             if val_list:
                 return val_list
-        except Exception:
-            pass
+        except (KeyError, RuntimeError, ValueError):
+            pass  # Non-standard or wildcard symbol not in periodic table
     return _FALLBACK_VALENCES.get(norm_sym, [1])
 
 
@@ -96,8 +119,8 @@ def get_max_heavy_degree(symbol: str, default: int = 6) -> int:
             val_list = [v for v in _PT.GetValenceList(norm_sym) if v > 0]
             if val_list:
                 return max(val_list)
-        except Exception:
-            pass
+        except (KeyError, RuntimeError, ValueError):
+            pass  # Non-standard or wildcard symbol not in periodic table
     fallback_list = _FALLBACK_VALENCES.get(norm_sym)
     if fallback_list:
         valid_fb = [v for v in fallback_list if v > 0]

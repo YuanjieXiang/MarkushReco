@@ -19,12 +19,16 @@ def get_stage_slot(stage_name: Optional[str]) -> str:
 
 
 def get_stage_rank(stage_name: str) -> int:
-    """同优先级下的阶段拓扑序：Layer 1 (separator=0) 优先于 Layer 2 (mol/doc=1, compound=3)。"""
-    if stage_name == "separator":
+    """同优先级下的阶段拓扑序：下行消费阶段 (mol/doc) 优先于上行注入阶段 (separator)，防止上行垄断硬件与下游饥饿。"""
+    if stage_name == "compound":
         return 0
-    if stage_name in ("mol", "doc", "doc_layout"):
+    if stage_name == "doc_ocr":
         return 1
-    return 2 if stage_name == "doc_ocr" else 3
+    if stage_name in ("mol", "doc", "doc_layout"):
+        return 2
+    if stage_name == "separator":
+        return 3
+    return 4
 
 
 class GPUPriorityScheduler:

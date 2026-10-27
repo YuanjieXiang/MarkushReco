@@ -12,6 +12,7 @@ from markushreco.substituent_extraction.rules.patterns import (
     R_SYMBOL_PATTERN,
     SUBSCRIPT_MAP,
     is_id_header,
+    normalize_subscripts,
 )
 from markushreco.substituent_extraction.schemas import (
     SubstituentExtractionResult,
@@ -19,15 +20,25 @@ from markushreco.substituent_extraction.schemas import (
     _expand_id_range,
 )
 
+_RE_HEADER_UNDERSCORE = re.compile(r'\s*_\s*')
+_RE_HEADER_R_NUM = re.compile(r'([RrXxYyZzWw])\s*(\d+)')
+
+_RE_CELL_DIGIT_HYPHEN = re.compile(r'(\d+)\s*-\s*')
+_RE_CELL_SPACE_CHAR = re.compile(r'\b([A-Za-z])\s+([a-z])\b')
+
+_RE_LATEX_CMD = re.compile(r'\\(?:mathrm|mathbf|mathit|left|right)\b')
+_RE_COMPACT_SPACE = re.compile(r'[\s_{}^]+')
+_RE_ASSAY_FLOAT = re.compile(r'^[<>~±&A-Za-z;]*\s*-?\d+\.\d+')
+_RE_ASSAY_INT_OP = re.compile(r'^[<>~]\s*\d+')
+
 
 def normalize_header_cell(cell: str) -> str:
     """Normalize header string: remove spaces, standardize superscripts/subscripts."""
     h = str(cell).strip()
-    h = re.sub(r'\s*_\s*', '', h)
-    for sub, norm in SUBSCRIPT_MAP.items():
-        h = h.replace(sub, norm)
+    h = _RE_HEADER_UNDERSCORE.sub('', h)
+    h = normalize_subscripts(h)
     # Remove internal spaces in variable symbols: "R 1" -> "R1"
-    h = re.sub(r'([RrXxYyZzWw])\s*(\d+)', r'\1\2', h)
+    h = _RE_HEADER_R_NUM.sub(r'\1\2', h)
     if len(h) >= 2 and h[0].lower() in ("r", "x", "y", "z", "w") and h[1:].isdigit():
         return f"{h[0].upper()}{h[1:]}"
     if h.lower() == "r":
@@ -38,11 +49,10 @@ def normalize_header_cell(cell: str) -> str:
 def clean_cell_value(cell: str) -> str:
     """Clean chemical substituent cell value."""
     val = str(cell).strip()
-    for sub, norm in SUBSCRIPT_MAP.items():
-        val = val.replace(sub, norm)
+    val = normalize_subscripts(val)
     # Normalize OCR spaced formulas: "4 - B r" -> "4-Br", "2 - F" -> "2-F"
-    val = re.sub(r'(\d+)\s*-\s*', r'\1-', val)
-    val = re.sub(r'\b([A-Za-z])\s+([a-z])\b', r'\1\2', val)
+    val = _RE_CELL_DIGIT_HYPHEN.sub(r'\1-', val)
+    val = _RE_CELL_SPACE_CHAR.sub(r'\1\2', val)
     return val
 
 
@@ -50,8 +60,8 @@ def _is_non_r_assay_column(col_name: str, col_values: List[str]) -> bool:
     """Check if a column represents biological assay or physicochemical data rather than an R-group."""
     col_lower = col_name.lower()
     # Strip LaTeX commands and braces for keyword matching
-    col_no_latex = re.sub(r'\\(?:mathrm|mathbf|mathit|left|right)\b', '', col_lower)
-    col_compact = re.sub(r'[\s_{}^]+', '', col_no_latex)
+    col_no_latex = _RE_LATEX_CMD.sub('', col_lower)
+    col_compact = _RE_COMPACT_SPACE.sub('', col_no_latex)
     if any(kw in col_compact for kw in NON_R_COLUMN_KEYWORDS):
         return True
     if col_lower in GENERIC_R_HEADERS or R_SYMBOL_PATTERN.match(col_name):
@@ -59,8 +69,8 @@ def _is_non_r_assay_column(col_name: str, col_values: List[str]) -> bool:
     # If header is not an R-symbol and all non-empty cells are float/assay numbers (e.g. "4.10", ">80 [13%]", "LLE 2.93")
     non_empty = [v.strip() for v in col_values if v and v.strip().lower() not in EMPTY_SUBSTITUENT_VALUES]
     if non_empty and all(
-        re.match(r'^[<>~±&A-Za-z;]*\s*-?\d+\.\d+', v)
-        or re.match(r'^[<>~]\s*\d+', v)
+        _RE_ASSAY_FLOAT.match(v)
+        or _RE_ASSAY_INT_OP.match(v)
         or '%' in v or '±' in v
         for v in non_empty
     ):

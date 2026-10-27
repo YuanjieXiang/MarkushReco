@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MarkushReco Vision & Deep Learning Domain (视觉与深度学习模型领域层).
+"""MarkushReco Vision & Deep Learning Domain .
 
 Encompasses:
 - models: Neural network architectures (UnifiedOBBDetection, MolRecognition, TextDetection).

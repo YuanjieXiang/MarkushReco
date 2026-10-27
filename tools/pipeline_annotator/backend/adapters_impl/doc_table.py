@@ -245,15 +245,32 @@ def re_ocr_table(
     from .doc_pruning import box_containment
     active_tier = "standard" if use_vlm else "basic"
 
-    # 0A. 非 VLM 模式下，若存在原生 PDF，优先复用与自动推理完全一致的 parse_pdf_page_layout 表格提取结果
+    from markushreco.api.pdf_text import extract_pdf_table_from_rect
+
+    # 1. 优先使用原生 PDF 矢量文字与网格提取（超低耗时、零显存消耗、对三线表高召回）
     if (
         not use_vlm
         and pdf_path and os.path.exists(str(pdf_path)) and str(pdf_path).lower().endswith(".pdf")
-        and bbox and len(bbox) == 4 and page_size and len(page_size) == 2
-        and not hasattr(recognize_table, "_mock_name")
+        and bbox and len(bbox) == 4
     ):
         try:
-            pw, ph = int(page_size[0]), int(page_size[1])
+            pdf_tbl = extract_pdf_table_from_rect(pdf_path, page_index or 1, bbox, page_size=page_size)
+            if pdf_tbl and pdf_tbl.get("rows"):
+                cleaned_rows = correct_table(pdf_tbl["rows"])
+                return {
+                    "category": "table",
+                    "text": "",
+                    "table_html": _rows_to_html(cleaned_rows),
+                    "table_md": _rows_to_markdown(cleaned_rows),
+                    "score": 1.0,
+                }
+        except Exception as e_pdf_direct:
+            log.debug("extract_pdf_table_from_rect fallback: %s", e_pdf_direct)
+
+        # 若直接提取未命中，尝试比对整页已解析的 layout 表格
+        try:
+            pw = int(page_size[0]) if page_size and len(page_size) == 2 else 1000
+            ph = int(page_size[1]) if page_size and len(page_size) == 2 else 1000
             with _DOC_INFERENCE_LOCK:
                 pdf_layout = parse_pdf_page_layout(pdf_path, page_index or 1, pw, ph, ocr_mode="auto", tier="basic")
             best_tbl, best_ov = None, 0.0
@@ -278,75 +295,23 @@ def re_ocr_table(
         except Exception as e_pdf_tbl:
             log.debug(f"Re-OCR PDF table lookup fallback: {e_pdf_tbl}")
 
-    # 0B. 调用 markushreco.api.recognize_table（传入 tier='standard' 或 'basic'）
+    # 2. 调用 markushreco.api.recognize_table 执行单次局部表格解析（避免多层冗余嵌套重试）
     try:
         with _DOC_INFERENCE_LOCK:
-            try:
-                res = recognize_table(crop, allow_text_cluster_fallback=bool(use_vlm), tier=active_tier)
-            except TypeError:
-                res = recognize_table(crop)
+            res = recognize_table(crop, allow_text_cluster_fallback=True, tier=active_tier)
         if res and (res.get("rows") or res.get("markdown") or res.get("html")):
-            return {"category": "table", "text": "", "table_html": res.get("html", ""), "table_md": res.get("markdown", ""), "score": 1.0}
+            r_rows = res.get("rows") or []
+            if r_rows:
+                r_rows = correct_table(r_rows)
+            return {
+                "category": "table",
+                "text": "",
+                "table_html": _rows_to_html(r_rows) if r_rows else (res.get("html") or ""),
+                "table_md": _rows_to_markdown(r_rows) if r_rows else (res.get("markdown") or ""),
+                "score": 0.95,
+            }
     except Exception as e:
-        log.warning(f"markushreco.api.recognize_table attempt failed ({e}), falling back to internal engines.")
-
-    # 1. 非 VLM 模式下尝试 SLANet 表格结构模型
-    try:
-        table_rec_model = (get_table_rec() if get_table_rec else None) if not use_vlm else None
-        if table_rec_model is not None:
-            with _DOC_INFERENCE_LOCK:
-                pred = table_rec_model.predict(crop)[0]
-            structure, cell_bboxes = pred.get("structure", []), pred.get("bbox", [])
-            if structure and cell_bboxes:
-                cell_idx, html_parts = 0, []
-                for tag in structure:
-                    if tag == "<td></td>" and cell_idx < len(cell_bboxes):
-                        pts = np.array(cell_bboxes[cell_idx]).reshape(-1, 2)
-                        cx1, cy1 = max(0, int(pts[:, 0].min())), max(0, int(pts[:, 1].min()))
-                        cx2, cy2 = min(crop_w, int(pts[:, 0].max())), min(crop_h, int(pts[:, 1].max()))
-                        cell_crop = crop[cy1:cy2, cx1:cx2]
-                        cell_text = recognize_crop_text(cell_crop) if cell_crop.size > 0 else ""
-                        html_parts.append(f"<td>{cell_text}</td>")
-                        cell_idx += 1
-                    else:
-                        html_parts.append(tag)
-                rows = _parse_html_table("".join(html_parts))
-                if rows:
-                    rows = correct_table(rows)
-                    return {"category": "table", "text": "", "table_html": _rows_to_html(rows), "table_md": _rows_to_markdown(rows), "score": 1.0}
-    except Exception as e:
-        log.warning(f"Re-OCR table SLANet attempt failed: {e}")
-
-    # 2. 尝试 MinerU 文档解析器（加白边提升局部表格检出率）
-    try:
-        doc_rec = get_recognizer() if get_recognizer else None
-        if doc_rec is not None:
-            pad = 32
-            padded = (
-                cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-                if not hasattr(doc_rec, "_mock_name") and isinstance(crop, np.ndarray) and crop.size > 0
-                else crop
-            )
-            with _DOC_INFERENCE_LOCK:
-                try:
-                    res_list = doc_rec.parse_document(padded, tier=active_tier)
-                except TypeError:
-                    res_list = doc_rec.parse_document(padded)
-                if not res_list and padded is not crop:
-                    try:
-                        res_list = doc_rec.parse_document(crop, tier=active_tier)
-                    except TypeError:
-                        res_list = doc_rec.parse_document(crop)
-            for item in res_list:
-                lbl, cnt = str(item.get("label", "")).lower(), item.get("content", "")
-                if lbl in TABLE_LABELS or "<table" in str(cnt).lower():
-                    tbl = normalize_paddle_table(item)
-                    rows = tbl.rows if tbl is not None else _parse_html_table(str(cnt))
-                    if rows:
-                        rows = correct_table(rows)
-                        return {"category": "table", "text": "", "table_html": _rows_to_html(rows), "table_md": _rows_to_markdown(rows), "score": 1.0}
-    except Exception as e:
-        log.warning(f"Re-OCR table MinerU attempt failed: {e}")
+        log.warning(f"recognize_table attempt failed ({e}), falling back to text grid.")
 
     # 3. 降级尝试：基于文本行聚类的简易网格提取
     try:
