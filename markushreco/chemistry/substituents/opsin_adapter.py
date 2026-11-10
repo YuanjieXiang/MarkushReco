@@ -14,6 +14,13 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+OPSIN_DEFAULT_VERSION = "2.9.0"
+OPSIN_RELEASE_URL = (
+    f"https://github.com/dan2097/opsin/releases/download/{OPSIN_DEFAULT_VERSION}/"
+    f"opsin-cli-{OPSIN_DEFAULT_VERSION}-jar-with-dependencies.jar"
+)
+
+
 def _find_opsin_jar() -> Path:
     """Resolve OPSIN JAR path: check base.yaml first, then environment variables, then project repository path."""
     try:
@@ -44,6 +51,49 @@ def _find_opsin_jar() -> Path:
 
 OPSIN_JAR_PATH = _find_opsin_jar()
 
+
+def ensure_opsin_jar(target_path: Optional[Path] = None, force_download: bool = False) -> Optional[Path]:
+    """Ensure OPSIN JAR is present locally; automatically downloads from GitHub release if missing.
+
+    Args:
+        target_path: Destination path for the JAR. Defaults to OPSIN_JAR_PATH.
+        force_download: If True, re-downloads even if the target file already exists.
+
+    Returns:
+        Path to the valid JAR, or None if download fails.
+    """
+    dest = target_path or OPSIN_JAR_PATH
+    if dest.is_file() and not force_download:
+        return dest
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    temp_dest = dest.with_suffix(".tmp")
+    logger.info("OPSIN JAR not found at %s. Downloading OPSIN %s from %s...", dest, OPSIN_DEFAULT_VERSION, OPSIN_RELEASE_URL)
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            OPSIN_RELEASE_URL,
+            headers={"User-Agent": "MarkushReco-DependencyResolver"},
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp, open(temp_dest, "wb") as out_f:
+            chunk_size = 1024 * 128
+            while True:
+                chunk = resp.read(chunk_size)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+        temp_dest.replace(dest)
+        logger.info("Successfully downloaded OPSIN %s to %s", OPSIN_DEFAULT_VERSION, dest)
+        return dest
+    except Exception as e:
+        logger.warning("Failed to auto-download OPSIN JAR from %s: %s", OPSIN_RELEASE_URL, e)
+        if temp_dest.exists():
+            try:
+                temp_dest.unlink()
+            except OSError:
+                pass
+        return None
+
 # Global singleton engine reference and concurrency lock
 _RESIDENT_ENGINE: Optional["ResidentOpsinEngine"] = None
 _ENGINE_LOCK = threading.Lock()
@@ -60,9 +110,12 @@ class ResidentOpsinEngine:
         self._initialize()
 
     def _initialize(self):
-        if not Path(self.jar_path).is_file():
-            logger.error("OPSIN JAR not found at fixed path: %s", self.jar_path)
-            return
+        jar_file = Path(self.jar_path)
+        if not jar_file.is_file():
+            downloaded = ensure_opsin_jar(jar_file)
+            if not downloaded or not downloaded.is_file():
+                logger.error("OPSIN JAR not found at path: %s and auto-download failed.", self.jar_path)
+                return
 
         import jpype
         import jpype.imports
@@ -118,7 +171,12 @@ class ResidentOpsinEngine:
 
         try:
             import jpype
-            if not jpype.isThreadAttachedToJVM():
+            is_attached = False
+            try:
+                is_attached = jpype.java.lang.Thread.isAttached()
+            except Exception:
+                is_attached = jpype.isThreadAttachedToJVM()
+            if not is_attached:
                 try:
                     jpype.java.lang.Thread.attachAsDaemon()
                 except Exception:
@@ -151,3 +209,8 @@ def convert_iupac_with_resident_opsin(iupac_name: str) -> str:
     if engine is not None:
         return engine.parse_to_smiles(iupac_name)
     return ""
+
+
+if __name__ == "__main__":
+    jar = ensure_opsin_jar()
+    print(f"OPSIN JAR ready at: {jar}")

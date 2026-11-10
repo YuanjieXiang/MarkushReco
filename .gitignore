@@ -59,6 +59,10 @@ cache/
 # ===== 外部大型数据集/基准库 =====
 external/MolRecBench-Wild/
 
+# ===== 外部二进制依赖（按需自动下载，禁止上传仓库）=====
+*.jar
+!external/opsin/.gitkeep
+
 # ===== 模型权重 =====
 *.pt
 *.pth

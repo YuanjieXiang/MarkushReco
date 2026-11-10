@@ -25,7 +25,9 @@ const browserGlobals = {
   HTMLElement: "readonly",
   HTMLCanvasElement: "readonly",
   Blob: "readonly",
+  File: "readonly",
   FileReader: "readonly",
+  DOMParser: "readonly",
   URL: "readonly",
   URLSearchParams: "readonly",
   EventSource: "readonly",
@@ -76,6 +78,7 @@ const appGlobals = {
   CanvasEngine: "readonly",
   BoxEditor: "readonly",
   MolEditor: "readonly",
+  MRDemo: "writable",
   PipelineApp: "writable",
 };
 

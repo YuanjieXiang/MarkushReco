@@ -215,3 +215,16 @@ def ensure_molscribe_available(required: bool = True) -> bool:
         if required:
             raise
         return False
+
+
+def ensure_opsin_available(required: bool = False) -> bool:
+    """Simple wrapper: ensure OPSIN JAR dependency is available locally."""
+    try:
+        from markushreco.chemistry.substituents.opsin_adapter import ensure_opsin_jar
+        jar = ensure_opsin_jar()
+        return jar is not None and jar.is_file()
+    except Exception as e:
+        logger.warning("Could not ensure OPSIN availability: %s", e)
+        if required:
+            raise DependencyResolutionError(f"OPSIN JAR dependency missing: {e}") from e
+        return False
