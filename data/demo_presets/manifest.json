@@ -1,0 +1,80 @@
+[
+  {
+    "id": "preset_01",
+    "title": "均三嗪二取代对称母核 (Tutorial 1)",
+    "title_en": "Symmetrical Triazine Core (Tutorial 1)",
+    "description": "来自教程快速入门案例1：1,3,5-均三嗪对称母核识别，定位两处离散取代位点（L, W1）。",
+    "description_en": "From Tutorial 1: 1,3,5-Triazine symmetrical scaffold with discrete substituent locants (L, W1).",
+    "tags": [
+      "Tutorial案例",
+      "均三嗪母核",
+      "离散位点"
+    ],
+    "image_url": "/api/demo/image/preset_01?v=2",
+    "stats": {
+      "core_count": 1,
+      "variable_groups": 2,
+      "inference_time_ms": 7294,
+      "device": "cuda:0"
+    }
+  },
+  {
+    "id": "preset_02",
+    "title": "苯环位置异构与多中心浮动连接 (Tutorial 2)",
+    "title_en": "Position Variation & Floating Bond (Tutorial 2)",
+    "description": "来自教程位置异构案例2：苯环多中心未定浮动键连接（m:0:1.3.4.5.6.7...），展示位置异构体的精确拓扑识别。",
+    "description_en": "From Tutorial 2: Multi-center floating ring attachment exhibiting topological position variation recognition.",
+    "tags": [
+      "Tutorial案例",
+      "位置异构",
+      "浮动连接键"
+    ],
+    "image_url": "/api/demo/image/preset_02?v=2",
+    "stats": {
+      "core_count": 1,
+      "variable_groups": 2,
+      "inference_time_ms": 604,
+      "device": "cuda:0"
+    }
+  },
+  {
+    "id": "preset_03",
+    "title": "聚合物重复单元结构式括号 (Tutorial 3)",
+    "title_en": "Polymer Repeat Unit & Brackets (Tutorial 3)",
+    "description": "来自教程聚合物案例3：真实专利方括号对 [...] 与下标 q 识别，输出 ChemAxon Sgroup 聚合物拓扑语法。",
+    "description_en": "From Tutorial 3: Authentic patent square bracket pair [...] with subscript q parsing and ChemAxon Sgroup syntax.",
+    "tags": [
+      "Tutorial案例",
+      "聚合物括号",
+      "结构式下标",
+      "Sgroup"
+    ],
+    "image_url": "/api/demo/image/preset_03?v=2",
+    "stats": {
+      "core_count": 1,
+      "variable_groups": 4,
+      "inference_time_ms": 722,
+      "device": "cuda:0"
+    }
+  },
+  {
+    "id": "preset_04",
+    "title": "复合马库什结构式 (Tutorial 4)",
+    "title_en": "Complex Composite Markush Scaffold (Tutorial 4)",
+    "description": "来自教程复合案例4：稠杂环母核同时包含结构式方括号对 [...]、环穿透浮动键 (m:) 与文本取代基 (R3u) 三重机制。",
+    "description_en": "From Tutorial 4: Fused scaffold coexisting square brackets [...], ring-penetrating variation bond (m:), and text substituent (R3u).",
+    "tags": [
+      "Tutorial案例",
+      "复合结构式",
+      "括号识别",
+      "浮动键共存"
+    ],
+    "image_url": "/api/demo/image/preset_04?v=2",
+    "stats": {
+      "core_count": 1,
+      "variable_groups": 3,
+      "inference_time_ms": 639,
+      "device": "cuda:0"
+    }
+  }
+]

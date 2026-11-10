@@ -1,0 +1,640 @@
+{
+  "id": "preset_03",
+  "title": "聚合物重复单元结构式括号 (Tutorial 3)",
+  "title_en": "Polymer Repeat Unit & Brackets (Tutorial 3)",
+  "description": "来自教程聚合物案例3：真实专利方括号对 [...] 与下标 q 识别，输出 ChemAxon Sgroup 聚合物拓扑语法。",
+  "description_en": "From Tutorial 3: Authentic patent square bracket pair [...] with subscript q parsing and ChemAxon Sgroup syntax.",
+  "tags": [
+    "Tutorial案例",
+    "聚合物括号",
+    "结构式下标",
+    "Sgroup"
+  ],
+  "image_url": "/api/demo/image/preset_03?v=2",
+  "cxsmiles": "**NCC1=CC=C(*)C=C1 |$Z;L;;;;;;;_AP;;$,Sg:n:3:q:ht:::|",
+  "core_smiles": "**NCC1=CC=C(*)C=C1",
+  "core_svg": "<svg version='1.1' baseProfile='full'\n              xmlns='http://www.w3.org/2000/svg'\n                      xmlns:rdkit='http://www.rdkit.org/xml'\n                      xmlns:xlink='http://www.w3.org/1999/xlink'\n                  xml:space='preserve'\nwidth='480px' height='360px' viewBox='0 0 480 360'>\n<!-- END OF HEADER -->\n<rect style='opacity:1.0;fill:#FFFFFF;stroke:none' width='480.0' height='360.0' x='0.0' y='0.0'> </rect>\n<ellipse cx='217.9' cy='227.5' rx='19.2' ry='19.2' class='atom-3'  style='fill:#FCD872;fill-rule:evenodd;stroke:#FCD872;stroke-width:1.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-0 atom-0 atom-1' d='M 86.3,205.4 L 119.2,224.2' style='fill:none;fill-rule:evenodd;stroke:#191919;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-1 atom-1 atom-2' d='M 131.9,224.1 L 148.0,214.8' style='fill:none;fill-rule:evenodd;stroke:#191919;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-1 atom-1 atom-2' d='M 148.0,214.8 L 164.0,205.5' style='fill:none;fill-rule:evenodd;stroke:#0000FF;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-2 atom-2 atom-3' d='M 179.3,205.4 L 198.6,216.5' style='fill:none;fill-rule:evenodd;stroke:#0000FF;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-2 atom-2 atom-3' d='M 198.6,216.5 L 217.9,227.5' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-3 atom-3 atom-4' d='M 217.9,227.5 L 264.0,200.7' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-4 atom-4 atom-5' d='M 264.0,200.7 L 310.3,227.2' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-4 atom-4 atom-5' d='M 272.0,196.0 L 310.3,218.0' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-5 atom-5 atom-6' d='M 310.3,227.2 L 356.4,200.4' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-6 atom-6 atom-7' d='M 356.4,200.4 L 356.2,147.0' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-6 atom-6 atom-7' d='M 348.4,195.8 L 348.2,151.7' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-7 atom-7 atom-8' d='M 356.2,147.0 L 378.4,134.1' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-7 atom-7 atom-8' d='M 378.4,134.1 L 400.6,121.2' style='fill:none;fill-rule:evenodd;stroke:#191919;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-8 atom-7 atom-9' d='M 356.2,147.0 L 309.9,120.5' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-9 atom-9 atom-10' d='M 309.9,120.5 L 263.8,147.4' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-9 atom-9 atom-10' d='M 309.9,129.8 L 271.8,152.0' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path class='bond-10 atom-10 atom-4' d='M 263.8,147.4 L 264.0,200.7' style='fill:none;fill-rule:evenodd;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1' />\n<path d='M 217.0,227.0 L 217.9,227.5 L 220.2,226.2' style='fill:none;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1;' />\n<path d='M 308.0,225.9 L 310.3,227.2 L 312.6,225.9' style='fill:none;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1;' />\n<path d='M 354.1,201.7 L 356.4,200.4 L 356.4,197.7' style='fill:none;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1;' />\n<path d='M 312.2,121.9 L 309.9,120.5 L 307.6,121.9' style='fill:none;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1;' />\n<path d='M 266.1,146.0 L 263.8,147.4 L 263.8,150.0' style='fill:none;stroke:#000000;stroke-width:2.0px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1;' />\n<path class='atom-0' d='M 74.0 207.5\nL 81.9 195.4\nL 74.3 195.4\nL 74.3 193.6\nL 84.5 193.6\nL 84.5 195.1\nL 76.6 207.3\nL 84.4 207.3\nL 84.4 209.1\nL 74.0 209.1\nL 74.0 207.5\n' fill='#191919'/>\n<path class='atom-1' d='M 120.9 220.1\nL 123.0 220.1\nL 123.0 233.8\nL 130.2 233.8\nL 130.2 235.6\nL 120.9 235.6\nL 120.9 220.1\n' fill='#191919'/>\n<path class='atom-2' d='M 168.2 193.2\nL 173.3 201.5\nQ 173.8 202.3, 174.6 203.8\nQ 175.4 205.3, 175.5 205.3\nL 175.5 193.2\nL 177.6 193.2\nL 177.6 208.8\nL 175.4 208.8\nL 169.9 199.8\nQ 169.3 198.7, 168.6 197.5\nQ 168.0 196.3, 167.8 195.9\nL 167.8 208.8\nL 165.7 208.8\nL 165.7 193.2\nL 168.2 193.2\n' fill='#0000FF'/>\n<path class='atom-2' d='M 165.6 176.1\nL 167.7 176.1\nL 167.7 182.7\nL 175.6 182.7\nL 175.6 176.1\nL 177.7 176.1\nL 177.7 191.7\nL 175.6 191.7\nL 175.6 184.5\nL 167.7 184.5\nL 167.7 191.7\nL 165.6 191.7\nL 165.6 176.1\n' fill='#0000FF'/>\n<path class='atom-8' d='M 399.3 118.5\nL 401.6 116.1\nL 398.6 115.5\nL 399.1 114.0\nL 401.9 115.4\nL 401.5 112.3\nL 403.1 112.3\nL 402.6 115.3\nL 405.5 114.0\nL 406.0 115.5\nL 402.9 116.1\nL 405.1 118.4\nL 403.7 119.4\nL 402.2 116.5\nL 400.7 119.4\nL 399.3 118.5\n' fill='#191919'/>\n<g class=\"markush-repeat-overlay\"><path d=\"M 209.4 201.9 L 203.7 198.7 L 185.8 229.9 L 191.5 233.1\" fill=\"none\" stroke=\"#d97706\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M 244.4 232.9 L 250.0 229.7 L 231.9 198.6 L 226.3 201.8\" fill=\"none\" stroke=\"#d97706\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><text x=\"253.0\" y=\"236.9\" fill=\"#d97706\" font-size=\"12px\" font-weight=\"700\" font-family=\"sans-serif\">q</text></g></svg>",
+  "image_width": 1024,
+  "image_height": 1024,
+  "boxes": [
+    {
+      "id": "obb_1",
+      "type": "substituent",
+      "label": "Z",
+      "score": 0.962,
+      "bbox": [
+        939,
+        400,
+        976,
+        442
+      ],
+      "points": [
+        [
+          939.2,
+          442.8
+        ],
+        [
+          976.7,
+          442.8
+        ],
+        [
+          976.7,
+          400.7
+        ],
+        [
+          939.2,
+          400.7
+        ]
+      ],
+      "color": "#06b6d4"
+    },
+    {
+      "id": "obb_2",
+      "type": "substituent",
+      "label": "L",
+      "score": 0.957,
+      "bbox": [
+        819,
+        469,
+        854,
+        512
+      ],
+      "points": [
+        [
+          854.6,
+          512.5
+        ],
+        [
+          854.7,
+          469.9
+        ],
+        [
+          819.5,
+          469.9
+        ],
+        [
+          819.4,
+          512.5
+        ]
+      ],
+      "color": "#06b6d4"
+    },
+    {
+      "id": "obb_3",
+      "type": "substituent",
+      "label": "H",
+      "score": 0.945,
+      "bbox": [
+        691,
+        356,
+        735,
+        441
+      ],
+      "points": [
+        [
+          692.1,
+          441.9
+        ],
+        [
+          735.9,
+          441.7
+        ],
+        [
+          735.7,
+          356.4
+        ],
+        [
+          691.8,
+          356.5
+        ]
+      ],
+      "color": "#06b6d4"
+    },
+    {
+      "id": "obb_4",
+      "type": "substituent",
+      "label": "Text",
+      "score": 0.934,
+      "bbox": [
+        44,
+        534,
+        67,
+        558
+      ],
+      "points": [
+        [
+          44.9,
+          558.9
+        ],
+        [
+          67.9,
+          558.8
+        ],
+        [
+          67.8,
+          534.5
+        ],
+        [
+          44.8,
+          534.6
+        ]
+      ],
+      "color": "#06b6d4"
+    },
+    {
+      "id": "obb_5",
+      "type": "bracket",
+      "label": "Bracket (Bracket_sub)",
+      "score": 0.916,
+      "bbox": [
+        694,
+        548,
+        715,
+        578
+      ],
+      "points": [
+        [
+          715.6,
+          578.2
+        ],
+        [
+          715.6,
+          548.4
+        ],
+        [
+          694.5,
+          548.4
+        ],
+        [
+          694.5,
+          578.2
+        ]
+      ],
+      "color": "#f59e0b"
+    },
+    {
+      "id": "obb_6",
+      "type": "bracket",
+      "label": "Bracket (L_bracket)",
+      "score": 0.897,
+      "bbox": [
+        609,
+        511,
+        629,
+        569
+      ],
+      "points": [
+        [
+          609.1,
+          570.0
+        ],
+        [
+          629.1,
+          570.0
+        ],
+        [
+          629.1,
+          511.5
+        ],
+        [
+          609.1,
+          511.5
+        ]
+      ],
+      "color": "#f59e0b"
+    },
+    {
+      "id": "obb_7",
+      "type": "bracket",
+      "label": "Bracket (R_bracket)",
+      "score": 0.85,
+      "bbox": [
+        672,
+        511,
+        691,
+        570
+      ],
+      "points": [
+        [
+          690.8,
+          570.3
+        ],
+        [
+          691.3,
+          511.7
+        ],
+        [
+          673.3,
+          511.6
+        ],
+        [
+          672.8,
+          570.2
+        ]
+      ],
+      "color": "#f59e0b"
+    }
+  ],
+  "mol_graph": {
+    "atoms": [
+      {
+        "id": 0,
+        "x": 955.17,
+        "y": 421.9,
+        "symbol": "*",
+        "atom_symbol": "[Z]",
+        "charge": 0,
+        "label": "[Z]",
+        "is_attachment_point": false,
+        "ocr_overridden": false
+      },
+      {
+        "id": 1,
+        "x": 835.87,
+        "y": 491.63,
+        "symbol": "*",
+        "atom_symbol": "[L]",
+        "charge": 0,
+        "label": "[L]",
+        "is_attachment_point": false,
+        "ocr_overridden": false
+      },
+      {
+        "id": 2,
+        "x": 716.56,
+        "y": 398.65,
+        "symbol": "N",
+        "atom_symbol": "N",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      },
+      {
+        "id": 3,
+        "x": 641.99,
+        "y": 540.7,
+        "symbol": "C",
+        "atom_symbol": "C",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      },
+      {
+        "id": 4,
+        "x": 500.31,
+        "y": 543.28,
+        "symbol": "C",
+        "atom_symbol": "C",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      },
+      {
+        "id": 5,
+        "x": 425.75,
+        "y": 421.9,
+        "symbol": "C",
+        "atom_symbol": "C",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      },
+      {
+        "id": 6,
+        "x": 298.98,
+        "y": 421.9,
+        "symbol": "C",
+        "atom_symbol": "C",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      },
+      {
+        "id": 7,
+        "x": 224.42,
+        "y": 543.28,
+        "symbol": "C",
+        "atom_symbol": "C",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      },
+      {
+        "id": 8,
+        "x": 52.91,
+        "y": 545.87,
+        "symbol": "*",
+        "atom_symbol": "*",
+        "charge": 0,
+        "label": "_AP",
+        "is_attachment_point": true,
+        "ocr_overridden": false
+      },
+      {
+        "id": 9,
+        "x": 291.53,
+        "y": 656.92,
+        "symbol": "C",
+        "atom_symbol": "C",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      },
+      {
+        "id": 10,
+        "x": 433.2,
+        "y": 656.92,
+        "symbol": "C",
+        "atom_symbol": "C",
+        "charge": 0,
+        "label": null,
+        "is_attachment_point": false,
+        "ocr_overridden": false,
+        "num_hs": 0
+      }
+    ],
+    "bonds": [
+      {
+        "id": 0,
+        "u": 0,
+        "v": 1,
+        "atom1": 0,
+        "atom2": 1,
+        "endpoint_atoms": [
+          0,
+          1
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 1,
+        "u": 1,
+        "v": 2,
+        "atom1": 1,
+        "atom2": 2,
+        "endpoint_atoms": [
+          1,
+          2
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 2,
+        "u": 2,
+        "v": 3,
+        "atom1": 2,
+        "atom2": 3,
+        "endpoint_atoms": [
+          2,
+          3
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 3,
+        "u": 3,
+        "v": 4,
+        "atom1": 3,
+        "atom2": 4,
+        "endpoint_atoms": [
+          3,
+          4
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 4,
+        "u": 4,
+        "v": 5,
+        "atom1": 4,
+        "atom2": 5,
+        "endpoint_atoms": [
+          4,
+          5
+        ],
+        "order": 2,
+        "type": 2,
+        "bond_type": "double"
+      },
+      {
+        "id": 5,
+        "u": 4,
+        "v": 10,
+        "atom1": 4,
+        "atom2": 10,
+        "endpoint_atoms": [
+          4,
+          10
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 6,
+        "u": 5,
+        "v": 6,
+        "atom1": 5,
+        "atom2": 6,
+        "endpoint_atoms": [
+          5,
+          6
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 7,
+        "u": 6,
+        "v": 7,
+        "atom1": 6,
+        "atom2": 7,
+        "endpoint_atoms": [
+          6,
+          7
+        ],
+        "order": 2,
+        "type": 2,
+        "bond_type": "double"
+      },
+      {
+        "id": 8,
+        "u": 7,
+        "v": 8,
+        "atom1": 7,
+        "atom2": 8,
+        "endpoint_atoms": [
+          7,
+          8
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 9,
+        "u": 7,
+        "v": 9,
+        "atom1": 7,
+        "atom2": 9,
+        "endpoint_atoms": [
+          7,
+          9
+        ],
+        "order": 1,
+        "type": 1,
+        "bond_type": "single"
+      },
+      {
+        "id": 10,
+        "u": 9,
+        "v": 10,
+        "atom1": 9,
+        "atom2": 10,
+        "endpoint_atoms": [
+          9,
+          10
+        ],
+        "order": 2,
+        "type": 2,
+        "bond_type": "double"
+      }
+    ],
+    "brackets": [
+      {
+        "id": 0,
+        "group_id": 1,
+        "type": "left",
+        "polygon": [
+          [
+            609.0665283203125,
+            569.970458984375
+          ],
+          [
+            629.0704345703125,
+            569.9658203125
+          ],
+          [
+            629.0570068359375,
+            511.4868469238281
+          ],
+          [
+            609.0531005859375,
+            511.4914245605469
+          ]
+        ]
+      },
+      {
+        "id": 1,
+        "group_id": 1,
+        "type": "right",
+        "polygon": [
+          [
+            690.84423828125,
+            570.2996826171875
+          ],
+          [
+            691.2703857421875,
+            511.694091796875
+          ],
+          [
+            673.2518310546875,
+            511.5631103515625
+          ],
+          [
+            672.82568359375,
+            570.168701171875
+          ]
+        ]
+      },
+      {
+        "id": 2,
+        "group_id": 1,
+        "type": "subscript",
+        "polygon": [
+          [
+            715.6116943359375,
+            578.177490234375
+          ],
+          [
+            715.629150390625,
+            548.432373046875
+          ],
+          [
+            694.46923828125,
+            548.419921875
+          ],
+          [
+            694.4517822265625,
+            578.1650390625
+          ]
+        ],
+        "text": "n"
+      }
+    ],
+    "position_variations": [],
+    "repeat_units": [
+      {
+        "group_id": 1,
+        "subscript_label": "q",
+        "inside_atoms": [
+          3
+        ],
+        "crossing_bonds": []
+      }
+    ],
+    "cxsmiles": "**NCC1=CC=C(*)C=C1 |$Z;L;;;;;;;_AP;;$,Sg:n:3:q:ht:::|"
+  },
+  "r_groups": [
+    {
+      "locant": "Atom #0",
+      "group": "Z",
+      "type": "Substituent"
+    },
+    {
+      "locant": "Atom #1",
+      "group": "L",
+      "type": "Substituent"
+    },
+    {
+      "locant": "Atom #8",
+      "group": "_AP",
+      "type": "Attachment Point"
+    },
+    {
+      "locant": "Bracket [3]",
+      "group": "[q]",
+      "type": "Repeat Unit"
+    }
+  ],
+  "stats": {
+    "core_count": 1,
+    "variable_groups": 4,
+    "inference_time_ms": 722,
+    "device": "cuda:0"
+  },
+  "source": "cached"
+}

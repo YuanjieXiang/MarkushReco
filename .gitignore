@@ -31,8 +31,20 @@ train_yolo_obb.py
 *.log
 
 # ===== 大数据 / 产物（可重新生成或下载，不入库）=====
-data/
-experiments/
+data/*
+!data/demo_presets/
+!data/*.csv
+!data/benchmark/
+data/benchmark/**
+!data/benchmark/**/
+!data/benchmark/**/gt.csv
+
+experiments/*
+!experiments/eval/
+experiments/eval/*
+!experiments/eval/*.csv
+!experiments/eval/*.json
+
 runs/
 
 # ===== 数据库与运行时缓存 =====
