@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 # Path injection
@@ -251,6 +251,32 @@ def serve_demo_portal():
     if demo_html.exists():
         return FileResponse(demo_html, media_type="text/html")
     return FileResponse(FRONTEND_DIR / "index.html", media_type="text/html")
+
+
+def resolve_landing_page(request: Request) -> str:
+    """
+    Pick the landing page for a bare ``/`` visit.
+
+    Remote visitors land on the read-only guest demo portal; the physically local
+    operator lands straight on the full workbench. The demo portal itself exposes a
+    "Workbench" link, so a remote operator can still reach the editing UI afterwards.
+    """
+    return "/index.html" if auth_manager.is_localhost(extract_client_ip(request)) else "/demo"
+
+
+@app.get("/", include_in_schema=False)
+def serve_root(request: Request):
+    """
+    Serve the landing page for the root path.
+
+    This must stay registered *before* the catch-all ``StaticFiles`` mount below,
+    which would otherwise swallow ``/`` and always return ``index.html``.
+    """
+    landing = resolve_landing_page(request)
+    target = FRONTEND_DIR / Path(landing).name
+    if target.exists():
+        return FileResponse(target, media_type="text/html")
+    return RedirectResponse(landing, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 
 if FRONTEND_DIR.exists():
