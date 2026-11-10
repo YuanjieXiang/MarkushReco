@@ -98,11 +98,12 @@
         });
         if (!res || res.success === false) {
           if (useLlm) {
+            const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
             app?.showErrorDialog?.({
               title: t('stage.doc.markushLlmFailed', '大模型提取取代基失败', 'LLM Substituent Extraction Failed'),
               code: res?.error_code || 'LLM_ERROR',
-              message: res?.error || '模型调用失败，未返回有效数据',
-              suggestion: res?.suggestion || '请检查服务器外网网络连通性或配置有效的 API 密钥。',
+              message: res?.error || (isEn ? 'Model call failed, no valid data returned' : '模型调用失败，未返回有效数据'),
+              suggestion: res?.suggestion || (isEn ? 'Please check network connectivity or configure a valid API key.' : '请检查服务器外网网络连通性或配置有效的 API 密钥。'),
               details: res?.details,
               showSettingsBtn: res?.error_code === 'MISSING_API_KEY',
             });
@@ -137,11 +138,12 @@
         }
       } catch (err) {
         if (useLlm) {
+          const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
           app?.showErrorDialog?.({
             title: t('stage.doc.markushLlmFailed', '大模型提取取代基失败', 'LLM Substituent Extraction Failed'),
             code: 'REQUEST_FAILED',
             message: err.message,
-            suggestion: '请检查网络连接及后台服务是否正常运行。',
+            suggestion: isEn ? 'Please check network connection and verify backend service is running.' : '请检查网络连接及后台服务是否正常运行。',
             details: err.stack,
           });
         }

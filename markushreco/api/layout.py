@@ -23,11 +23,15 @@ from markushreco.vision.document.table_struct import normalize_paddle_table, _pa
 
 log = logging.getLogger(__name__)
 
-FIGURE_LABELS: Set[str] = {"image", "figure", "picture", "display_formula", "formula", "chem", "molecule"}
-TABLE_LABELS: Set[str] = {"table"}
+FIGURE_LABELS: Set[str] = {
+    "image", "figure", "picture", "display_formula", "formula", "chem", "molecule",
+    "chemical structure", "Chemical Structure", "chemical_structure", "Picture",
+}
+TABLE_LABELS: Set[str] = {"table", "Table"}
 TEXT_LABELS: Set[str] = {
-    "text", "title", "paragraph_title", "header", "footer",
-    "reference", "caption", "footnote", "author", "abstract",
+    "text", "Text", "title", "Title", "paragraph_title", "header", "footer",
+    "reference", "caption", "Caption", "footnote", "Footnote", "author", "abstract",
+    "Formula", "code block", "Code Block",
 }
 
 
@@ -58,27 +62,12 @@ class DocumentLayout:
     raw_blocks: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert layout structure to plain dictionary."""
-        return {
-            "figures": self.figures,
-            "tables": self.tables,
-            "texts": self.texts,
-            "width": self.width,
-            "height": self.height,
-            "raw_blocks": self.raw_blocks,
-        }
+        return {"figures": self.figures, "tables": self.tables, "texts": self.texts, "width": self.width, "height": self.height, "raw_blocks": self.raw_blocks}
 
-    def __getitem__(self, item: str) -> Any:
-        return getattr(self, item)
-
-    def __contains__(self, item: str) -> bool:
-        return hasattr(self, item)
-
-    def get(self, item: str, default: Any = None) -> Any:
-        return getattr(self, item, default)
-
-    def keys(self) -> List[str]:
-        return ["figures", "tables", "texts", "width", "height", "raw_blocks"]
+    def __getitem__(self, item: str) -> Any: return getattr(self, item)
+    def __contains__(self, item: str) -> bool: return hasattr(self, item)
+    def get(self, item: str, default: Any = None) -> Any: return getattr(self, item, default)
+    def keys(self) -> List[str]: return ["figures", "tables", "texts", "width", "height", "raw_blocks"]
 
 
 def _parse_mineru_blocks_into_layout_result(
@@ -181,40 +170,70 @@ def parse_document_layout(
 def parse_document_layout_batch(
     images: List[Union[np.ndarray, Image.Image, str, Path]],
     ocr_mode: str = "ocr",
+    engine: str = "auto",
 ) -> List[DocumentLayout]:
-    """Parse document layout for a batch of images."""
+    """Parse document layout for a batch of images using OXR D-FINE with TopoPruner or MinerU."""
     if not images:
         return []
 
     np_images = [_load_image_np(img) for img in images]
     layouts: List[DocumentLayout] = []
 
-    try:
-        doc_parser = model_loader.get_doc_parsing()
-    except Exception as e:
-        log.warning(f"Could not load doc_parsing engine: {e}")
-        doc_parser = None
+    oxr_preds: Optional[List[List[Dict[str, Any]]]] = None
+    if engine in ("auto", "oxr", "oxr_dfine"):
+        try:
+            oxr_model = model_loader.get_oxr_layout()
+            if oxr_model is not None and getattr(oxr_model, "is_ready", False):
+                from markushreco.vision.document.topo_pruner import topo_prune_layout_boxes
+                raw_oxr = oxr_model.predict(np_images)
+                oxr_preds = []
+                for im, p_list in zip(np_images, raw_oxr):
+                    ih, iw = im.shape[:2]
+                    pruned = topo_prune_layout_boxes(p_list, iw, ih)
+                    oxr_preds.append(pruned)
+        except Exception as e_oxr:
+            log.debug(f"OXRLayoutModel prediction fallback to MinerU: {e_oxr}")
+            oxr_preds = None
 
     direct_preds: Optional[List[List[Dict[str, Any]]]] = None
-    if ocr_mode == "txt" and not hasattr(doc_parser, "_mock_name"):
+    doc_parser = None
+    if oxr_preds is None:
         try:
-            from mineru.model.runtime.hybrid import HybridLocalModelContextSingleton
-            ctx = HybridLocalModelContextSingleton().get_model()
-            layout_model = getattr(ctx, "layout_model", None)
-            if layout_model is not None:
-                if hasattr(layout_model, "batch_predict"):
-                    direct_preds = layout_model.batch_predict(np_images)
-                elif hasattr(layout_model, "predict"):
-                    direct_preds = [layout_model.predict(im) for im in np_images]
-        except Exception as e_lm:
-            log.debug(f"Direct MinerU layout_model prediction fallback: {e_lm}")
-            direct_preds = None
+            doc_parser = model_loader.get_doc_parsing()
+        except Exception as e:
+            log.warning(f"Could not load doc_parsing engine: {e}")
+            doc_parser = None
+
+        if ocr_mode == "txt" and not hasattr(doc_parser, "_mock_name"):
+            try:
+                from mineru.model.runtime.hybrid import HybridLocalModelContextSingleton
+                ctx = HybridLocalModelContextSingleton().get_model()
+                layout_model = getattr(ctx, "layout_model", None)
+                if layout_model is not None:
+                    if hasattr(layout_model, "batch_predict"):
+                        direct_preds = layout_model.batch_predict(np_images)
+                    elif hasattr(layout_model, "predict"):
+                        direct_preds = [layout_model.predict(im) for im in np_images]
+            except Exception as e_lm:
+                log.debug(f"Direct MinerU layout_model prediction fallback: {e_lm}")
+                direct_preds = None
 
     for idx, (orig_img, mat) in enumerate(zip(images, np_images)):
         h, w = mat.shape[:2]
         raw_blocks: List[Dict[str, Any]] = []
 
-        if direct_preds is not None and idx < len(direct_preds) and isinstance(direct_preds[idx], list):
+        if oxr_preds is not None and idx < len(oxr_preds):
+            raw_blocks = [
+                {
+                    "type": item.get("label", ""),
+                    "label": item.get("label", ""),
+                    "bbox": item.get("bbox"),
+                    "score": item.get("score", 1.0),
+                }
+                for item in oxr_preds[idx]
+                if isinstance(item, dict) and item.get("bbox")
+            ]
+        elif direct_preds is not None and idx < len(direct_preds) and isinstance(direct_preds[idx], list):
             raw_blocks = [
                 {
                     "type": item.get("label", item.get("type", "")),

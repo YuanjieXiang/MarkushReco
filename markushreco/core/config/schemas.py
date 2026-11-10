@@ -88,6 +88,10 @@ class PipelineConfig(BaseModel):
     # Acceleration
     use_fp16: bool = False
 
+    # Document stage (Stage 3) pipeline: "tri" (OXR D-FINE + TriBranch) or "legacy" (MinerU).
+    # Selected explicitly here; it must never be inferred from runtime model/VRAM state.
+    doc_pipeline: str = "tri"
+
 
 class ModelConfigEntry(BaseModel):
     """Per-model configuration entry."""

@@ -1,0 +1,182 @@
+/* MarkushReco Demo Space - Layout */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--body-bg);
+  color: var(--body-fg);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Space Top Bar */
+.space-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--block-border);
+  background-color: var(--block-bg);
+  font-size: 13px;
+}
+
+.space-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-main);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.space-id .owner {
+  color: var(--text-subdued);
+  font-weight: 500;
+}
+
+.space-id .sep {
+  color: var(--text-muted);
+}
+
+.run-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background-color: var(--secondary-bg);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-subdued);
+}
+
+.run-pill .status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--status-running);
+}
+
+.run-pill[data-state="busy"] .status-dot {
+  background-color: var(--status-busy);
+}
+
+.run-pill[data-state="error"] .status-dot {
+  background-color: var(--status-error);
+}
+
+.space-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.space-nav a,
+.space-nav button {
+  background: none;
+  border: none;
+  color: var(--text-subdued);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+  padding: 4px 6px;
+  transition: color 0.15s;
+}
+
+.space-nav a:hover,
+.space-nav button:hover,
+.space-nav a.active {
+  color: var(--primary);
+}
+
+/* Main Container */
+.app-container {
+  max-width: 1240px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+  flex: 1;
+}
+
+/* Header Description (Markdown block) */
+.prose-header {
+  margin-bottom: 20px;
+}
+
+.prose-header h1 {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-main);
+  letter-spacing: -0.01em;
+  margin-bottom: 6px;
+}
+
+.prose-header p {
+  font-size: 14px;
+  color: var(--text-subdued);
+}
+
+/* Dual Column Layout */
+.space-row {
+  display: grid;
+  grid-template-columns: 460px 1fr;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+@media (max-width: 960px) {
+  .space-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .space-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .space-nav {
+    gap: 8px;
+  }
+}
+
+.space-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Footer */
+.space-footer {
+  margin-top: 40px;
+  padding: 20px 0;
+  border-top: 1px solid var(--block-border);
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-subdued);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
+.space-footer button {
+  background: none;
+  border: none;
+  color: var(--text-subdued);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.space-footer button:hover {
+  color: var(--primary);
+}

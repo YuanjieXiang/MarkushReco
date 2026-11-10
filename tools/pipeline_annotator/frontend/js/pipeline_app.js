@@ -256,7 +256,7 @@ class PipelineApp {
         const btnTxt = document.getElementById('btn-error-diag-copy-text');
         if (btnTxt) {
           const old = btnTxt.textContent;
-          btnTxt.textContent = window.MRI18n ? window.MRI18n.t('common.copied', '已复制') : '已复制';
+          btnTxt.textContent = window.MRI18n ? window.MRI18n.t('common.copied', '已复制', 'Copied') : 'Copied';
           setTimeout(() => { btnTxt.textContent = old; }, 1500);
         }
       }).catch(() => {});
@@ -272,6 +272,7 @@ class PipelineApp {
         this.updateFooterStatus(this.getCurrentTask(), this.currentStage);
         this.updateModeBadge(this.pipelineMode);
         this.renderTaskTree();
+        this.renderProgress?.();
         this.updateBreadcrumbs();
         this.updateAutoAdvanceUI(this.autoAdvance);
         if (this.currentStage === 'compound' && this.currentStageData) {

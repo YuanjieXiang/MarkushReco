@@ -1,0 +1,62 @@
+/* MarkushReco Demo Space - Gradio Design Tokens */
+:root {
+  --body-bg: #ffffff;
+  --body-fg: #1f2937;
+  --block-bg: #ffffff;
+  --block-border: #e5e7eb;
+  --block-border-focus: #f97316;
+  --block-radius: 8px;
+  --block-label-fg: #6b7280;
+  --text-main: #1f2937;
+  --text-subdued: #6b7280;
+  --text-muted: #9ca3af;
+  
+  --primary: #f97316;
+  --primary-hover: #ea580c;
+  --primary-subtle: #ffedd5;
+  --primary-contrast: #ffffff;
+  
+  --secondary-bg: #f3f4f6;
+  --secondary-hover: #e5e7eb;
+  --secondary-border: #e5e7eb;
+  
+  --code-bg: #f9fafb;
+  --code-fg: #111827;
+  --code-border: #e5e7eb;
+  
+  --status-running: #22c55e;
+  --status-busy: #f59e0b;
+  --status-error: #ef4444;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  --body-bg: #0b0f19;
+  --body-fg: #e5e7eb;
+  --block-bg: #111827;
+  --block-border: #374151;
+  --block-border-focus: #fb923c;
+  --block-label-fg: #9ca3af;
+  --text-main: #f3f4f6;
+  --text-subdued: #9ca3af;
+  --text-muted: #6b7280;
+  
+  --primary: #f97316;
+  --primary-hover: #fb923c;
+  --primary-subtle: #431407;
+  --primary-contrast: #ffffff;
+  
+  --secondary-bg: #1f2937;
+  --secondary-hover: #374151;
+  --secondary-border: #374151;
+  
+  --code-bg: #111827;
+  --code-fg: #f9fafb;
+  --code-border: #374151;
+
+  --status-running: #4ade80;
+  --status-busy: #fbbf24;
+  --status-error: #f87171;
+}

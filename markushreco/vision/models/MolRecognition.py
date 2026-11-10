@@ -8,6 +8,7 @@ Architecture:
 
 import logging
 import sys
+import threading
 from pathlib import Path
 from typing import Dict, Any, List, Union, Optional
 
@@ -19,6 +20,7 @@ from .common import BaseRecognitionModel, ModelConfig
 from .registry import register_recognition_model, get_recognition_model_cls
 
 logger = logging.getLogger(__name__)
+_MOL_REC_LOCK = threading.RLock()
 
 
 from markushreco.vision.adapters.molscribe import (
@@ -84,8 +86,9 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
         )
 
         try:
-            with torch.cuda.amp.autocast(enabled=use_amp):
-                results = self.model.predict_images(processed_images, **predict_kwargs)
+            with _MOL_REC_LOCK:
+                with torch.cuda.amp.autocast(enabled=use_amp):
+                    results = self.model.predict_images(processed_images, **predict_kwargs)
         except Exception as e:
             logger.error("MolScribe prediction error: %s", e)
             return [{'atoms': [], 'bonds': [], 'smiles': '', 'error': str(e)} for _ in images]
@@ -134,7 +137,40 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
         if not atoms or not bonds:
             return output
 
-        # 1. Compute node degrees
+        # 1. 查找已知手性中心 (优先使用模型原生预测带 '@' 的原子，如 [C@H], [C@@])
+        chiral_centers = {i for i, a in enumerate(atoms) if '@' in str(a.get('atom_symbol', ''))}
+
+        # 兜底：若原子符号未标注 '@'，通过 RDKit 拓扑候选手性中心识别
+        if not chiral_centers:
+            try:
+                from rdkit import Chem
+                mol_tmp = Chem.RWMol()
+                for a in atoms:
+                    sym = str(a.get('atom_symbol', 'C')).strip('[]')
+                    mol_tmp.AddAtom(Chem.Atom(sym if sym in ('C', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I') else 'C'))
+                order_map = {
+                    1: Chem.BondType.SINGLE,
+                    2: Chem.BondType.DOUBLE,
+                    3: Chem.BondType.TRIPLE,
+                    4: Chem.BondType.AROMATIC,
+                }
+                for b in bonds:
+                    ep = b.get('endpoint_atoms')
+                    if ep and len(ep) >= 2:
+                        u, v = int(ep[0]), int(ep[1])
+                        if 0 <= u < len(atoms) and 0 <= v < len(atoms) and u != v and mol_tmp.GetBondBetweenAtoms(u, v) is None:
+                            order = b.get('order') or b.get('type') or 1
+                            if isinstance(order, str):
+                                order = 2 if 'double' in order else (3 if 'triple' in order else 1)
+                            btype = order_map.get(order, Chem.BondType.SINGLE)
+                            mol_tmp.AddBond(u, v, btype)
+                Chem.SanitizeMol(mol_tmp, sanitizeOps=Chem.SANITIZE_ALL ^ Chem.SANITIZE_KEKULIZE ^ Chem.SANITIZE_SETAROMATICITY)
+                centers = Chem.FindMolChiralCenters(mol_tmp, includeUnassigned=True)
+                chiral_centers = {idx for idx, _ in centers}
+            except Exception as e:
+                logger.debug("Topological chiral center detection fallback skipped: %s", e)
+
+        # 2. 统计节点度数
         degrees: Dict[int, int] = {}
         for b in bonds:
             for ep in b.get('endpoint_atoms', ()):
@@ -156,31 +192,38 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
                     try:
                         u, v = int(ep[0]), int(ep[1])
                         if 0 <= u < len(atoms) and 0 <= v < len(atoms):
-                            sym_u = str(atoms[u].get('atom_symbol', '')).strip('[]')
-                            sym_v = str(atoms[v].get('atom_symbol', '')).strip('[]')
-                            u_is_c = (sym_u in ('C', 'c'))
-                            v_is_c = (sym_v in ('C', 'c'))
-                            deg_u = degrees.get(u, 0)
-                            deg_v = degrees.get(v, 0)
-
-                            # Determine if chiral center is at v (rather than current source u):
-                            # (1) u is heteroatom and v is carbon
-                            # (2) both are carbon, but u is low-degree terminal and v is high-degree backbone carbon
+                            # 若手性中心在 v 端且 u 不是手性中心，说明反向，需调整尖端为 v (endpoint 0) 并恢复真实键型
                             flip = False
-                            if not u_is_c and v_is_c:
+                            if v in chiral_centers and u not in chiral_centers:
                                 flip = True
-                            elif u_is_c and v_is_c and deg_v > deg_u and deg_u <= 1:
+                            elif not chiral_centers and degrees.get(v, 0) > degrees.get(u, 0) and degrees.get(u, 0) <= 1:
                                 flip = True
 
                             if flip:
-                                b_copy['endpoint_atoms'] = (v, u)
-                                # Invert bond type on source swap (complementary 11 - bondStereo reading)
+                                b_copy['endpoint_atoms'] = tuple((v, u)) if isinstance(ep, tuple) else [v, u]
+                                if 'u' in b_copy:
+                                    b_copy['u'] = v
+                                if 'v' in b_copy:
+                                    b_copy['v'] = u
+                                if 'atom1' in b_copy:
+                                    b_copy['atom1'] = v
+                                if 'atom2' in b_copy:
+                                    b_copy['atom2'] = u
+                                # 仅在反向读取时同步翻转互补键型 (11 - bondStereo)
                                 if 'solid' in btype or btype == 'wedge':
                                     b_copy['bond_type'] = 'dashed wedge'
+                                    if 'type' in b_copy:
+                                        b_copy['type'] = 6
+                                    if 'order' in b_copy:
+                                        b_copy['order'] = 6
                                 else:
                                     b_copy['bond_type'] = 'solid wedge'
+                                    if 'type' in b_copy:
+                                        b_copy['type'] = 5
+                                    if 'order' in b_copy:
+                                        b_copy['order'] = 5
                     except Exception as e:
-                        logger.debug("Stereo bond inversion skipped: %s", e)
+                        logger.debug("Stereo bond orientation skipped: %s", e)
             new_bonds.append(b_copy)
 
         output['bonds'] = new_bonds

@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from markushreco.api import MolGraph, molgraph_to_cxsmiles, molgraph_to_smiles
+from markushreco.api import MolGraph, mark_crop_px, molgraph_to_cxsmiles, molgraph_to_smiles
 from markushreco.chemistry.variations import frequency_variation, position_variation
 from markushreco.chemistry.variations.fragment_filter import filter_noise_fragments as _filter_noise_fragments
 from markushreco.core.constants import COMMON_CHEM_ABBREVIATIONS
@@ -267,15 +267,17 @@ class MolAdapter:
             bonds_list = [b.to_dict() for b in graph.bonds]
             brackets_list = [br.to_dict() for br in graph.brackets]
             pv_list = [pv.to_dict() for pv in graph.position_variations]
+            ru_list = [ru.to_dict() for ru in graph.repeat_units]
             orig_bx = box.get("bbox")
             safe_bx = orig_bx if (isinstance(orig_bx, list) and len(orig_bx) == 4 and (orig_bx[2] > orig_bx[0] or orig_bx[3] > orig_bx[1])) else [0, 0, cw, ch]
             out_mol = {
                 "mol_id": box.get("label", f"MOL_{idx:02d}"), "crop_path": crop_path,
                 "bbox": safe_bx, "crop_box": safe_bx, "atoms": atoms_list,
                 "bonds": bonds_list, "brackets": brackets_list,
-                "position_variations": pv_list, "smiles": smiles, "cxsmiles": cxsmiles,
+                "position_variations": pv_list, "repeat_units": ru_list, "smiles": smiles, "cxsmiles": cxsmiles,
                 "score": float(box.get("score", 1.0)), "status": "success", "warning": None,
             }
+            mark_crop_px(out_mol)
             computed_role = classify_molecule_role(out_mol)
             out_mol["role"] = computed_role
             out_mol["is_scaffold"] = (computed_role == "scaffold")
@@ -285,10 +287,10 @@ class MolAdapter:
             log.exception(f"OCSR recognition error on crop {crop_path}: {e}")
             orig_bx = box.get("bbox")
             safe_bx = orig_bx if (isinstance(orig_bx, list) and len(orig_bx) == 4 and (orig_bx[2] > orig_bx[0] or orig_bx[3] > orig_bx[1])) else [0, 0, cw, ch]
-            return {
+            return mark_crop_px({
                 "mol_id": box.get("label", f"MOL_{idx:02d}"), "crop_path": crop_path,
                 "bbox": safe_bx, "crop_box": safe_bx, "atoms": [], "bonds": [],
-                "brackets": [], "position_variations": [], "smiles": "", "cxsmiles": "",
+                "brackets": [], "position_variations": [], "repeat_units": [], "smiles": "", "cxsmiles": "",
                 "score": 0.0, "status": "error", "has_scaffold": False,
                 "warning": f"OCSR recognition error: {str(e)}", "role": "general", "is_scaffold": False,
-            }
+            })

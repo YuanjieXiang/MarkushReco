@@ -65,6 +65,7 @@ scripts/_archive/
 work/
 scratch/
 Microsoft/
+mol_crops/
 
 # ===== 测试截图与导出临时文件 =====
 tools/pipeline_annotator/tests/e2e_screenshots/

@@ -9,7 +9,7 @@ from markushreco.vision.document.text_protection import TextProtectionEngine
 from markushreco.vision.models import model_loader
 from markushreco.vision.models.MolExtraction import MolExtraction
 from markushreco.core.utils.image_loader import ImageLoader
-from .common import PROJECT_ROOT, _MOLSCRIBE_PARENT
+from .common import PROJECT_ROOT, _MOLSCRIBE_PARENT, _GPU_INFERENCE_LOCK
 
 try:
     from tools.pipeline_annotator.backend.pdf_utils import ensure_page_image_ready
@@ -32,34 +32,30 @@ class SeparatorAdapter:
 
     def __init__(self):
         self.image_loader = ImageLoader()
-        self._doc_parsing = None
-        self._text_det = None
-        self._text_rec = None
         self.text_protection = TextProtectionEngine(default_safe_padding=3)
 
+    # Model handles are resolved on every call: a cached handle dies after a VRAM
+    # eviction (is_ready=False / engine=None) and then raises on every predict().
     def _get_doc_parsing(self):
-        if self._doc_parsing is None:
-            try:
-                self._doc_parsing = model_loader.get_doc_parsing()
-            except Exception as e:
-                log.debug(f"DocParsing not available for separator: {e}")
-        return self._doc_parsing
+        try:
+            return model_loader.get_doc_parsing()
+        except Exception as e:
+            log.debug(f"DocParsing not available for separator: {e}")
+            return None
 
     def _get_text_det(self):
-        if self._text_det is None:
-            try:
-                self._text_det = model_loader.get_text_det()
-            except Exception as e:
-                log.debug(f"TextDetection not available for separator: {e}")
-        return self._text_det
+        try:
+            return model_loader.get_text_det()
+        except Exception as e:
+            log.debug(f"TextDetection not available for separator: {e}")
+            return None
 
     def _get_text_rec(self):
-        if self._text_rec is None:
-            try:
-                self._text_rec = model_loader.get_text_rec()
-            except Exception as e:
-                log.debug(f"TextRecognition not available for separator: {e}")
-        return self._text_rec
+        try:
+            return model_loader.get_text_rec()
+        except Exception as e:
+            log.debug(f"TextRecognition not available for separator: {e}")
+            return None
 
     def run_batch(self, items: List[Any]) -> List[Dict[str, Any]]:
         """Batch process molecule segmentation and document placeholder synthesis."""
@@ -110,12 +106,13 @@ class SeparatorAdapter:
             if valid_entries:
                 try:
                     valid_imgs = [img for _, _, img in valid_entries]
-                    batch_detections = detect_molecules_batch(
-                        valid_imgs,
-                        conf_threshold=0.25,
-                        safe_padding=4,
-                        allow_full_image_fallback=False,
-                    )
+                    with _GPU_INFERENCE_LOCK:
+                        batch_detections = detect_molecules_batch(
+                            valid_imgs,
+                            conf_threshold=0.25,
+                            safe_padding=4,
+                            allow_full_image_fallback=False,
+                        )
                 except Exception as e:
                     log.warning(f"Batch molecule detection failed ({e}): falling back to per-image detector.")
 

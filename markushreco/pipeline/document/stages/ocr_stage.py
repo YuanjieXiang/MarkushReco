@@ -52,7 +52,8 @@ class OcrStage(BasePipelineStage):
         raw_text_boxes: List[Dict[str, Any]] = list(ctx.text_boxes)
         tables: List[StructuredTable] = []
 
-        if not raw_text_boxes and self.recognizer is None and image_to_ocr is not None:
+        layout_already_parsed = bool(ctx.meta.get("layout_parsed", False)) or bool(ctx.placeholders) or bool(ctx.mol_results)
+        if not layout_already_parsed and not raw_text_boxes and self.recognizer is None and image_to_ocr is not None:
             try:
                 from markushreco.vision.document.recognizer import MinerUDocumentRecognizer
                 from markushreco.vision.models import model_loader
@@ -60,7 +61,7 @@ class OcrStage(BasePipelineStage):
             except Exception as e:
                 log.debug("[OcrStage] Could not load fallback DocumentRecognizer: %s", e)
 
-        if not raw_text_boxes and self.recognizer is not None and image_to_ocr is not None:
+        if not layout_already_parsed and not raw_text_boxes and self.recognizer is not None and image_to_ocr is not None:
             try:
                 raw_regions = self.recognizer.parse_document(image_to_ocr)
                 ctx.raw_ocr_regions = raw_regions
@@ -89,7 +90,9 @@ class OcrStage(BasePipelineStage):
                 ctx.errors[self.name] = str(e)
 
         # Fine-grained OCR scan for inline text/labels inside chemical figures
-        if not raw_text_boxes and not tables and not ctx.tables and image_to_ocr is not None:
+        # Only run full-page text detection if NO molecules exist (neither placeholders nor mol_results) and NO tables exist
+        has_molecules = bool(ctx.placeholders) or bool(ctx.mol_results)
+        if not raw_text_boxes and not tables and not ctx.tables and not has_molecules and image_to_ocr is not None:
             try:
                 from markushreco.vision.models import model_loader
                 text_det = model_loader.get_text_det()

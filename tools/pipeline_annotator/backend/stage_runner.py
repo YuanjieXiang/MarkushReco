@@ -2,7 +2,11 @@ import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from tools.pipeline_annotator.backend.pdf_utils import ensure_page_image_ready
+from tools.pipeline_annotator.backend.pdf_utils import resolve_source_pdf
+from tools.pipeline_annotator.backend.page_readiness import (
+    page_source_coordinates,
+    require_page_image,
+)
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus
 
 log = logging.getLogger(__name__)
@@ -29,39 +33,28 @@ class StageRunner:
         for it in items:
             ip = it.get("image_path")
             if ip:
-                ensure_page_image_ready(str(ip), timeout=5.0)
+                require_page_image(
+                    str(ip),
+                    pdf_path=it.get("pdf_path"),
+                    page_num=it.get("page_num"),
+                )
         return self.separator_adapter.run_batch(items)
 
     def run_mol_batch(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return self.mol_adapter.run_batch(items)
 
     def _resolve_source_pdf(self, task: Dict[str, Any]) -> Optional[str]:
-        src_doc = task.get("source_doc") or ""
-        if not src_doc.lower().endswith(".pdf"):
-            return None
-        direct_path = task.get("source_doc_path")
-        if direct_path and Path(direct_path).exists():
-            return str(Path(direct_path).resolve())
-        session_id = task.get("session_id")
-        if not session_id:
-            return None
-        session = self.storage.get_session(session_id)
-        if not session:
-            return None
-        if getattr(session, "input_path", None):
-            cand = Path(session.input_path)
-            if cand.is_file() and (cand.name == src_doc or cand.suffix.lower() == ".pdf") and cand.exists():
-                return str(cand.resolve())
-            if cand.is_dir() and (cand / src_doc).exists():
-                return str((cand / src_doc).resolve())
-        if getattr(session, "input_paths", None):
-            for p in session.input_paths:
-                cand = Path(p)
-                if cand.name == src_doc and cand.exists():
-                    return str(cand.resolve())
-        return None
+        return resolve_source_pdf(self.storage, task)
 
-    def _ensure_separator_data_if_active(self, task_id: str, task: Dict[str, Any], image_path: str, task_dir: Path) -> Optional[Dict[str, Any]]:
+    def _ensure_separator_data_if_active(
+        self,
+        task_id: str,
+        task: Dict[str, Any],
+        image_path: str,
+        task_dir: Path,
+        pdf_path: Optional[str] = None,
+        page_num: int = 1,
+    ) -> Optional[Dict[str, Any]]:
         sep_data = self.storage.load_stage_data(task_id, StageName.SEPARATOR.value, prefer_confirmed=True)
         if sep_data is not None:
             return sep_data
@@ -69,7 +62,7 @@ class StageRunner:
         session = self.storage.get_session(session_id) if session_id else None
         active_stages = session.active_stages if session else []
         if StageName.SEPARATOR.value in active_stages:
-            ensure_page_image_ready(image_path, timeout=5.0)
+            require_page_image(image_path, pdf_path=pdf_path, page_num=page_num)
             sep_data = self.separator_adapter.run(image_path, task_dir)
             self.storage.save_stage_data(task_id, StageName.SEPARATOR.value, sep_data, is_confirmed=False)
             self.storage.update_stage_status(task_id, StageName.SEPARATOR.value, StageStatus.AWAITING_REVIEW)
@@ -85,7 +78,11 @@ class StageRunner:
     ) -> Dict[str, Any]:
         task_dir = Path(task["task_dir"])
         image_path = task["image_path"]
-        ensure_page_image_ready(image_path, timeout=5.0)
+        pdf_path, page_num = page_source_coordinates(task)
+        pdf_path = self._resolve_source_pdf(task) or pdf_path
+        # A page whose raster never materialised is a *source* problem: raise so
+        # the engine records an explicit failure instead of "zero boxes".
+        require_page_image(image_path, pdf_path=pdf_path, page_num=page_num)
 
         def emit(pct: int, msg: str):
             if progress_callback:
@@ -103,7 +100,7 @@ class StageRunner:
 
         elif stage_name == StageName.MOL.value:
             emit(15, "Extracting and normalizing molecular bounding boxes...")
-            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir)
+            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir, pdf_path, page_num)
             if sep_data is None:
                 # mol_only mode (separator not in active_stages)
                 sep_data = {"boxes": [{"id": 0, "bbox": [0, 0, 0, 0], "crop_path": image_path, "label": "MOL_00"}]}
@@ -119,7 +116,7 @@ class StageRunner:
 
         elif stage_name == StageName.DOC_LAYOUT.value:
             emit(15, "Analyzing document geometry and paragraph distribution...")
-            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir)
+            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir, pdf_path, page_num)
             doc_img_path = sep_data.get("doc_image_path") if sep_data else None
             if not doc_img_path or not Path(doc_img_path).exists():
                 doc_img_path = image_path
@@ -131,7 +128,7 @@ class StageRunner:
 
         elif stage_name == StageName.DOC_OCR.value:
             emit(20, "Locating table cells and chemical caption texts...")
-            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir)
+            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir, pdf_path, page_num)
             doc_img_path = sep_data.get("doc_image_path") if sep_data else None
             if not doc_img_path or not Path(doc_img_path).exists():
                 doc_img_path = image_path
@@ -144,13 +141,12 @@ class StageRunner:
 
         elif stage_name == StageName.DOC.value:
             emit(15, "Parsing patent document and extracting figures...")
-            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir)
+            sep_data = self._ensure_separator_data_if_active(task_id, task, image_path, task_dir, pdf_path, page_num)
             doc_img_path = sep_data.get("doc_image_path") if sep_data else None
             if not doc_img_path or not Path(doc_img_path).exists():
                 doc_img_path = image_path
             mol_data = self.storage.load_stage_data(task_id, StageName.MOL.value, prefer_confirmed=True)
-            pdf_path = self._resolve_source_pdf(task)
-            page_index = int(task.get("page_index", 1))
+            page_index = page_num
             emit(50, "Executing layout-guided pruning and batch table/label recognition...")
             emit(80, "Associating molecular scaffold with substituent variables...")
             res = self.doc_adapter.run(

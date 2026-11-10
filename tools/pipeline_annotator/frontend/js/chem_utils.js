@@ -5,7 +5,10 @@
 
 const ChemUtils = {
   isDarkTheme() {
-    return !document.body.classList.contains('theme-light');
+    if (document.documentElement.getAttribute('data-theme') === 'dark') return true;
+    if (document.body && document.body.classList.contains('theme-dark')) return true;
+    if (document.body && document.body.classList.contains('theme-light')) return false;
+    return false;
   },
 
   getPeriodicElement(sym) {

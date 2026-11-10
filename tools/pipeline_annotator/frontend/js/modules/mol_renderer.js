@@ -23,12 +23,14 @@
         containedAtomIndices = window.MolBrackets.getContainedAtomsForBracketGroup(
           editor.brackets,
           editor.atoms,
-          activeBracketGid
+          activeBracketGid,
+          editor.repeat_units,
+          editor.bonds
         );
       }
 
       const glowColor = (activeBracketGid % 2 === 1) ? '#8b5cf6' : '#06b6d4';
-      const isDark = document.body.classList.contains('theme-dark');
+      const isDark = (window.ChemUtils && window.ChemUtils.isDarkTheme) ? window.ChemUtils.isDarkTheme() : document.body.classList.contains('theme-dark');
 
       // 动态逆缩放：无论放大到 200% 还是 500%，尺寸保持屏幕固定像素
       const fontSize = 12 / scale;

@@ -62,6 +62,11 @@
       if (!this.translations[lang]) return;
       this.currentLang = lang;
       localStorage.setItem('mr_lang', lang);
+      try {
+        localStorage.setItem('mr_demo_lang', lang === 'zh-CN' ? 'zh' : 'en');
+      } catch (e) {
+        /* ignore */
+      }
       document.documentElement.lang = lang;
       this.applyTranslations();
       for (const fn of this.listeners) {

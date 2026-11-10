@@ -50,13 +50,25 @@ def _resolve_initialdir(raw: Optional[str]) -> str:
 @router.post("/api/system/pick-directory")
 async def pick_directory(req: Optional[DirectoryPickRequest] = None):
     initialdir = _resolve_initialdir(req.initialdir if req else None)
-    return await asyncio.to_thread(pick_directory_native, initialdir, "Select Workspace Directory with Images")
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(pick_directory_native, initialdir, "Select Workspace Directory with Images"),
+            timeout=8.0,
+        )
+    except (asyncio.TimeoutError, TimeoutError):
+        return {"path": "", "cancelled": True, "error": "Folder picker dialog timed out"}
 
 
 @router.post("/api/system/pick-files")
 async def pick_files(req: Optional[FilesPickRequest] = None):
     initialdir = _resolve_initialdir(req.initialdir if req else None)
-    return await asyncio.to_thread(pick_files_native, initialdir, "Select Document or Image Files (PDF & Multi-Image Supported)")
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(pick_files_native, initialdir, "Select Document or Image Files (PDF & Multi-Image Supported)"),
+            timeout=8.0,
+        )
+    except (asyncio.TimeoutError, TimeoutError):
+        return {"paths": [], "files": [], "count": 0, "cancelled": True, "error": "File picker dialog timed out"}
 
 
 @router.get("/api/events")
@@ -300,3 +312,22 @@ def clean_system_cache(mode: str = Query("orphans", description="Cleanup mode: '
     active_ids = {s.id for s in storage._session_repo.list_sessions()}
     res = cleanup_orphan_sessions(storage.cache_root, active_ids)
     return {"status": "ok", "mode": mode, **res}
+
+
+@router.post("/api/system/shutdown")
+def shutdown_system():
+    """Trigger graceful shutdown of the backend server via API."""
+    log.info("Shutdown request received via API.")
+
+    def _delayed_exit():
+        import time, signal
+        time.sleep(0.3)
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0)
+        else:
+            os.kill(os.getpid(), signal.SIGINT)
+
+    threading.Thread(target=_delayed_exit, daemon=True, name="api_shutdown").start()
+    return {"status": "shutting_down", "message": "Server is shutting down cleanly."}
+

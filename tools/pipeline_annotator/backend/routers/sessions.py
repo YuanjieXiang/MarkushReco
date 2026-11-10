@@ -155,7 +155,7 @@ async def upload_session(
     upload_dir = storage.cache_root / "uploads" / upload_id
     upload_dir.mkdir(parents=True, exist_ok=True)
 
-    valid_exts = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+    valid_exts = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".pdf"}
     saved_count = 0
     for f in files:
         if not f.filename:

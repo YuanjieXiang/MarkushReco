@@ -15,10 +15,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from markushreco.vision.document.table_detector import TableRegion
-from markushreco.vision.models import model_loader
+from markushreco.core.utils.geometry import box_iou as _compute_box_iou
 from markushreco.pipeline.document.context import DocumentPipelineContext
 from markushreco.pipeline.document.stages.base import BasePipelineStage, StageError
+from markushreco.vision.document.table_detector import TableRegion
+from markushreco.vision.models import model_loader
 
 log = logging.getLogger(__name__)
 
@@ -26,22 +27,15 @@ log = logging.getLogger(__name__)
 def _normalize_image_input(image: Union[np.ndarray, str, Path, Image.Image]) -> np.ndarray:
     """Ensure image input is converted to a valid BGR numpy array."""
     if isinstance(image, (str, Path)):
-        img_path = str(image)
-        loaded = cv2.imread(img_path)
+        loaded = cv2.imread(str(image))
         if loaded is None:
-            raise StageError(f"Cannot load image from file path: {img_path}", "preprocess")
+            raise StageError(f"Cannot load image from file path: {image}", "preprocess")
         return loaded
-    elif isinstance(image, Image.Image):
-        rgb = np.array(image.convert("RGB"))
-        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-    elif isinstance(image, np.ndarray):
+    if isinstance(image, Image.Image):
+        return cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2BGR)
+    if isinstance(image, np.ndarray):
         return image.copy()
-    else:
-        raise StageError(f"Unsupported image type: {type(image)}", "preprocess")
-
-
-from markushreco.core.utils.geometry import box_iou
-_compute_box_iou = box_iou
+    raise StageError(f"Unsupported image type: {type(image)}", "preprocess")
 
 
 class PreprocessStage(BasePipelineStage):
@@ -148,8 +142,49 @@ class PreprocessStage(BasePipelineStage):
             except Exception as e_fast:
                 log.warning("[PreprocessStage] Fast Path failed (%s), falling back to standard pipeline.", e_fast)
 
-        # 3. Standard multimodal document parsing (MinerU 4.0 ONNX-GPU)
+        # 3. Modern OXR D-FINE Layout Detection + TopoPruner + Tri-Branch Router
+        tri_branch_succeeded = False
         if self.use_doc_parsing:
+            try:
+                oxr_model = model_loader.get_oxr_layout()
+                if oxr_model is not None and getattr(oxr_model, "is_ready", False):
+                    raw_oxr = oxr_model.predict([img])[0]
+                    from markushreco.api import (
+                        TriBranchMolecularRouter,
+                        prune_layout_boxes,
+                        route_document_molecules,
+                    )
+
+                    retained_oxr = prune_layout_boxes(raw_oxr, w, h) if raw_oxr else []
+                    route_res = route_document_molecules(
+                        image=img,
+                        retained_boxes=retained_oxr,
+                        mol_det_model=model_loader.get_mol_extract() if self.use_mol_det else None,
+                        unified_obb_model=model_loader.get_unified_obb_det(),
+                        mol_rec_model=model_loader.get_mol_rec(),
+                        text_rec_model=model_loader.get_text_rec(),
+                        text_det_model=model_loader.get_text_det(),
+                        router=TriBranchMolecularRouter(safe_padding=self.safe_padding),
+                    )
+                    placeholders = route_res.placeholders
+                    raw_text_boxes = route_res.text_boxes
+                    for tb in route_res.tables:
+                        tables.append(TableRegion(
+                            bbox=tb["bbox"],
+                            score=float(tb.get("score", 0.95)),
+                            is_wireless=False,
+                            source="oxr_dfine",
+                            html=str(tb.get("html", "")),
+                            content=str(tb.get("content", "")),
+                        ))
+                    tri_branch_succeeded = True
+                    ctx.meta["layout_parsed"] = True
+            except Exception as e_tri:
+                log.warning("[PreprocessStage] OXR D-FINE tri-branch routing failed (%s). Falling back.", e_tri)
+                tri_branch_succeeded = False
+
+        # 4. Fallback multimodal document parsing (MinerU 4.0 ONNX-GPU)
+        if not tri_branch_succeeded and self.use_doc_parsing:
             try:
                 doc_parser = model_loader.get_doc_parsing()
                 res = doc_parser.predict([img])
@@ -206,8 +241,8 @@ class PreprocessStage(BasePipelineStage):
                 log.warning("[PreprocessStage] DocParsing inference failed (%s). Falling back.", e)
                 ctx.errors[f"{self.name}:doc_parsing"] = str(e)
 
-        # 3. Augment with MolDetV2 to ensure multi-instance molecular recall
-        if self.use_mol_det:
+        # 5. Augment with MolDetV2 to ensure multi-instance molecular recall (fallback)
+        if not tri_branch_succeeded and self.use_mol_det:
             try:
                 mol_det = model_loader.get_mol_extract()
                 det_res = mol_det.predict([img])

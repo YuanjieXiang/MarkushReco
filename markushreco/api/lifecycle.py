@@ -86,18 +86,46 @@ def get_free_vram_bytes() -> Tuple[int, int]:
     return 0, 0
 
 
+def _evict_models_under_pressure(min_free_gb: float) -> None:
+    """Idle-only eviction path: auxiliary models first, everything under critical pressure."""
+    free_bytes, total_bytes = get_free_vram_bytes()
+    if total_bytes <= 0 or (free_bytes / (1024 ** 3)) >= min_free_gb:
+        return
+    check_and_manage_vram(threshold_gb=min_free_gb)
+
+
 def smart_clean_gpu_memory(is_idle: bool = False, min_free_gb: float = 3.0) -> None:
     """
-    Intelligent idle and watermarked memory cleanup strategy:
-    Only performs heavy memory cleanup when queue transitions to idle or free VRAM drops below threshold,
-    preventing spillover into Windows Shared GPU Memory while avoiding per-image allocator thrashing.
+    Idle/watermark GPU maintenance that never invalidates a model another stage may use.
+
+    Eviction is allowed only while the queue is idle. Unloading ``DOC_PARSING`` / ``TEXT_DET``
+    (or everything, under critical pressure) mid-flight hands the running stage a released
+    handle whose ``predict`` raises ``RuntimeError`` -- which upstream code swallows as an
+    empty result, i.e. a silently blank document page. Under load this function therefore
+    only compacts allocator caches and reports the remaining headroom; batch sizes already
+    adapt to free VRAM via :func:`get_dynamic_batch_size`.
     """
     if is_idle:
         clean_gpu_memory()
+        _evict_models_under_pressure(min_free_gb)
         return
+
     free_bytes, total_bytes = get_free_vram_bytes()
-    if total_bytes > 0 and (free_bytes / (1024 ** 3)) < min_free_gb:
-        check_and_manage_vram(threshold_gb=min_free_gb)
+    if total_bytes <= 0:
+        return
+    free_gb = free_bytes / (1024 ** 3)
+    if free_gb >= min_free_gb:
+        return
+
+    cleanup_memory()
+    after_gb = get_free_vram_bytes()[0] / (1024 ** 3)
+    if after_gb >= min_free_gb:
+        log.info(f"[Lifecycle] Soft cache compaction recovered VRAM to {after_gb:.2f} GB while running.")
+        return
+    log.warning(
+        f"[Lifecycle] Free VRAM {after_gb:.2f} GB < {min_free_gb:.2f} GB while stages are running; "
+        "deferring model eviction until the queue is idle."
+    )
 
 
 def get_dynamic_batch_size(stage: str = "separator", min_batch: int = 1, max_batch: int = 6) -> int:

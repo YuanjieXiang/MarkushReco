@@ -108,10 +108,16 @@ class DatabaseManager:
                 data_path TEXT,
                 confirmed_data_path TEXT,
                 updated_at REAL,
+                error TEXT,
                 PRIMARY KEY (task_id, stage_name),
                 FOREIGN KEY (task_id) REFERENCES tasks (id)
             )
             """)
+
+            try:
+                conn.execute("ALTER TABLE stage_records ADD COLUMN error TEXT;")
+            except Exception:
+                pass
 
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_session ON tasks (session_id);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);")

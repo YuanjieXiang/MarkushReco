@@ -27,6 +27,16 @@ from .schema import (
     get_atom_coords,
     get_bond_endpoints,
 )
+from .atom_space import (
+    ATOM_SPACE_CROP_PX,
+    ATOM_SPACE_KEY,
+    ATOM_SPACE_NORMALIZED,
+    atom_space_of,
+    atoms_crop_px,
+    crop_origin,
+    crop_size,
+    mark_crop_px,
+)
 from .detection import (
     detect_molecules,
     detect_molecules_batch,
@@ -48,6 +58,16 @@ from .layout import (
     detect_layout_boxes_batch,
     parse_document_layout,
     parse_document_layout_batch,
+)
+from .document import (
+    TriBranchMolecularRouter,
+    TriBranchRoutingResult,
+    bind_directional_proximity,
+    discriminate_atom_labels,
+    filter_candidate_label_boxes,
+    merge_adjacent_text_boxes,
+    prune_layout_boxes,
+    route_document_molecules,
 )
 from .pdf_text import (
     extract_pdf_digital_text,
@@ -109,6 +129,15 @@ __all__ = [
     "get_atom_symbol",
     "get_atom_coords",
     "get_bond_endpoints",
+    # Atom Coordinate Space Contract
+    "ATOM_SPACE_KEY",
+    "ATOM_SPACE_CROP_PX",
+    "ATOM_SPACE_NORMALIZED",
+    "atom_space_of",
+    "atoms_crop_px",
+    "crop_origin",
+    "crop_size",
+    "mark_crop_px",
     # Detection
     "detect_molecules",
     "detect_molecules_batch",
@@ -130,6 +159,15 @@ __all__ = [
     "detect_layout_boxes_batch",
     "parse_document_layout",
     "parse_document_layout_batch",
+    # Document Pruning & Tri-Branch Routing
+    "prune_layout_boxes",
+    "discriminate_atom_labels",
+    "filter_candidate_label_boxes",
+    "merge_adjacent_text_boxes",
+    "bind_directional_proximity",
+    "route_document_molecules",
+    "TriBranchMolecularRouter",
+    "TriBranchRoutingResult",
     # PDF Digital Text
     "extract_pdf_digital_text",
     "extract_pdf_digital_text_batch",

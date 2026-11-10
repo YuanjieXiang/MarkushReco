@@ -26,6 +26,11 @@ from .task_stage_io import load_stage_data_file, save_stage_data_file
 
 log = logging.getLogger(__name__)
 
+# Moving into one of these statuses means the stage is healthy again, so any
+# previously recorded failure reason must be dropped (otherwise the UI would
+# keep showing an error long after the retry succeeded).
+_ERROR_CLEARING_STATUSES = ("pending", "running", "awaiting_review", "confirmed", "skipped")
+
 
 def _parse_active_stages(raw: Any) -> Optional[set]:
     if not raw:
@@ -225,19 +230,25 @@ class TaskRepository:
         stage_name: str,
         status: Any,
         is_modified: bool = False,
+        error: Optional[str] = None,
     ):
+        """Persist a stage status plus its failure reason (cleared on healthy states)."""
         now = time.time()
         val = status.value if hasattr(status, "value") else str(status)
+        if error is not None:
+            err_sql, err_params = ", error = ?", (str(error)[:2000],)
+        elif val in _ERROR_CLEARING_STATUSES:
+            err_sql, err_params = ", error = NULL", ()
+        else:
+            err_sql, err_params = "", ()
         with self.db._lock, self.db.get_conn() as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
-                    """
-                    UPDATE stage_records
-                    SET status = ?, is_modified = ?, updated_at = ?
-                    WHERE task_id = ? AND stage_name = ?
-                    """,
-                    (val, 1 if is_modified else 0, now, task_id, stage_name),
+                    "UPDATE stage_records SET status = ?, is_modified = ?, updated_at = ?"
+                    + err_sql
+                    + " WHERE task_id = ? AND stage_name = ?",
+                    (val, 1 if is_modified else 0, now, *err_params, task_id, stage_name),
                 )
                 conn.execute("COMMIT")
             except Exception:

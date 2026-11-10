@@ -95,11 +95,15 @@
       const count = this.selectedManageSessions ? this.selectedManageSessions.size : 0;
       const countEl = document.getElementById('manage-selected-count');
       const t = (k, fb, enFb) => (window.MRI18n ? window.MRI18n.t(k, fb, enFb) : (enFb || fb));
-      if (countEl) countEl.textContent = `${t('common.selected', '已选')} ${count} ${t('common.items', '项')}`;
+      if (countEl) countEl.textContent = `${t('common.selected', '已选', 'Selected')} ${count} ${t('common.items', '项', 'items')}`;
       const btnBatch = document.getElementById('btn-batch-delete-sessions');
       if (btnBatch) {
         btnBatch.disabled = count === 0;
-        btnBatch.innerHTML = `${window.MRIcons ? window.MRIcons.get('trash', { class: 'mr-icon-sm' }) : ''} ${count > 0 ? `批量删除选中的 ${count} 个会话及缓存` : '批量删除选中会话及缓存'}`;
+        const isEn = window.MRI18n ? window.MRI18n.currentLang !== 'zh-CN' : true;
+        const btnLabel = isEn
+          ? (count > 0 ? `Delete ${count} Selected Sessions & Cache` : 'Delete Selected Sessions & Cache')
+          : (count > 0 ? `批量删除选中的 ${count} 个会话及缓存` : '批量删除选中会话及缓存');
+        btnBatch.innerHTML = `${window.MRIcons ? window.MRIcons.get('trash', { class: 'mr-icon-sm' }) : ''} ${btnLabel}`;
       }
     },
 

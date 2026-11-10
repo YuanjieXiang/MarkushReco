@@ -305,11 +305,12 @@
             }
           }
           if (useVlm && hadVlmFallback) {
+            const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
             app?.showErrorDialog?.({
               title: t('inspector.vlmMissingTitle', 'MinerU VLM 视觉大模型未就绪', 'MinerU VLM Engine Unavailable'),
               code: 'VLM_NOT_CONFIGURED',
               message: t('inspector.vlmMissingDesc', '当前服务器尚未安装 MinerU VLM 视觉模型权重或运行依赖，已为您自动降级至标准轻量 OCR 引擎。', 'MinerU VLM weights not found; fell back to standard OCR.'),
-              suggestion: '1. 若需启用 MinerU Standard Tier 视觉大模型，请确保服务器已下载完整权重；\n2. 轻量版纯 ONNX 引擎已为您正常完成本次识别。',
+              suggestion: isEn ? '1. To enable MinerU Standard Tier VLM, ensure full weights are downloaded;\n2. Lightweight ONNX OCR has successfully processed this recognition.' : '1. 若需启用 MinerU Standard Tier 视觉大模型，请确保服务器已下载完整权重；\n2. 轻量版纯 ONNX 引擎已为您正常完成本次识别。',
               details: lastVlmDetails || null,
             });
           }
@@ -320,17 +321,16 @@
           window.API.saveStageData(taskId, 'doc', { regions: editor.getBoxes() }, false).catch(() => {});
         }
         editor.render?.();
-        if (app?._stopProgressTracker) {
-          app._stopProgressTracker(t('workbench.reRecognizeDone', '✅ 选区增量重新识别已完成', '✅ Incremental re-recognition completed'), true);
-        }
+        if (app?._stopProgressTracker) app._stopProgressTracker(t('workbench.reRecognizeDone', '✅ 选区增量重新识别已完成', '✅ Incremental re-recognition completed'), true);
         if (typeof onComplete === 'function') onComplete();
       } catch (err) {
+        const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
         const errText = `${t('workbench.reRecognizeError', '重新识别失败:', 'Re-recognition failed:')} ${err.message || err}`;
         if (app?._stopProgressTracker) app._stopProgressTracker(errText, false);
         app?.showErrorDialog?.({
           title: t('workbench.reRecognizeError', '选区重新识别失败', 'Re-recognition Failed'),
           code: 'OCR_ERROR', message: err.message || String(err),
-          suggestion: '请检查后端服务日志与网络连接。', details: err.stack,
+          suggestion: isEn ? 'Please check backend service logs and network connectivity.' : '请检查后端服务日志与网络连接。', details: err.stack,
         });
       } finally {
         setTimeout(() => { if (app) app._isInPlaceReRecognizing = false; }, 800);

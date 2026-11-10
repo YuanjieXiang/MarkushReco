@@ -76,48 +76,7 @@ def is_box_duplicate(b1: List[int], b2: List[int], iou_thresh: float = 0.35) -> 
     return (box_iou(b1, b2) >= iou_thresh) or (box_containment(b1, b2, mode="min") >= 0.65)
 
 
-def merge_adjacent_text_boxes(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Merge horizontally or vertically touching/aligned text boxes before classification."""
-    if len(items) <= 1:
-        return items
-    merged = [dict(it) for it in items if len(it.get("bbox", [])) == 4]
-    changed = True
-    while changed:
-        changed = False
-        i = 0
-        while i < len(merged):
-            b1 = merged[i].get("bbox", [])
-            w1, h1 = b1[2] - b1[0], b1[3] - b1[1]
-            txt1 = (merged[i].get("text") or "").strip()
-            j = i + 1
-            merged_pair = False
-            while j < len(merged):
-                b2 = merged[j].get("bbox", [])
-                w2, h2 = b2[2] - b2[0], b2[3] - b2[1]
-                txt2 = (merged[j].get("text") or "").strip()
-                if is_box_duplicate(b1, b2, iou_thresh=0.35):
-                    j += 1
-                    continue
-                h_ov, min_w = min(b1[2], b2[2]) - max(b1[0], b2[0]), min(w1, w2)
-                v_gap = max(0, max(b1[1], b2[1]) - min(b1[3], b2[3]))
-                is_vert = min_w > 0 and (h_ov / min_w) >= 0.50 and v_gap <= max(10, int(min(h1, h2) * 1.3))
-                v_ov, min_h = min(b1[3], b2[3]) - max(b1[1], b2[1]), min(h1, h2)
-                h_gap = max(0, max(b1[0], b2[0]) - min(b1[2], b2[2]))
-                is_horiz = min_h > 0 and (v_ov / min_h) >= 0.60 and h_gap <= max(14, int(min_h * 1.4))
-                if is_vert or is_horiz:
-                    nbx = [min(b1[0], b2[0]), min(b1[1], b2[1]), max(b1[2], b2[2]), max(b1[3], b2[3])]
-                    comb_txt = (f"{txt1} {txt2}" if is_horiz else (f"{txt1}\n{txt2}" if b1[1] <= b2[1] else f"{txt2}\n{txt1}")).strip()
-                    merged[i]["bbox"] = nbx
-                    merged[i]["polygon"] = [[nbx[0], nbx[1]], [nbx[2], nbx[1]], [nbx[2], nbx[3]], [nbx[0], nbx[3]]]
-                    merged[i]["text"] = comb_txt
-                    merged.pop(j)
-                    changed = merged_pair = True
-                    break
-                j += 1
-            if merged_pair:
-                break
-            i += 1
-    return merged
+from markushreco.vision.document.directional_merger import merge_adjacent_text_boxes
 
 
 def dedup_text_regions(items: List[Dict[str, Any]], iou_thresh: float = 0.40) -> List[Dict[str, Any]]:
@@ -328,10 +287,16 @@ def bind_relations(regions: List[Dict[str, Any]], mols: List[Dict[str, Any]], w:
                         reg.update({k: cls_info[k] for k in ("markush_entries", "markush_r_groups") if cls_info.get(k)})
                         reg["text_type"] = "label_text" if is_ident else (cls_info.get("text_type") or "other_text")
                 reg["is_label"] = is_ident
+                is_valid_assay_or_text = (
+                    reg.get("is_preassigned")
+                    or reg.get("text_type") in ("supplementary_text", "substituent_text", "label_text")
+                    or any(kw in (reg.get("text") or "").lower() for kw in ("ic50", "ec50", "ki", "kd", "inhibition", "arrestin", "inactive"))
+                    or len((reg.get("text") or "").strip()) > 3
+                )
                 if is_inside_mol_bboxes(reg.get("bbox", []), mol_boxes, min_overlap=0.35):
                     if is_ident:
                         txt_indices.append(orig_idx)
-                    else:
+                    elif not is_valid_assay_or_text:
                         discard_indices.add(orig_idx)
                 elif is_ident:
                     txt_indices.append(orig_idx)
@@ -370,10 +335,47 @@ def bind_relations(regions: List[Dict[str, Any]], mols: List[Dict[str, Any]], w:
                 target_mol = target_mols[m_idx]
                 mid = target_mol.get("mol_id") or target_mol.get("label") or str(target_mol.get("id", f"MOL_{m_idx:02d}"))
                 reg_t = regions[txt_indices[lbl_idx]]
+                if reg_t.get("is_preassigned") and reg_t.get("linked_mol_id"):
+                    continue
                 reg_t["linked_mol_id"] = mid
                 reg_t["linked_mol_ids"] = [mid] if mid else []
+                reg_t["is_label"] = True
+                if not reg_t.get("text_type") or reg_t.get("text_type") == "other_text":
+                    reg_t["text_type"] = "label_text"
     except Exception as e_rel:
         log.warning(f"resolve_scaffold_relations warning: {e_rel}")
+
+
+def bind_preassigned_labels(regions: List[Dict[str, Any]], mols: List[Dict[str, Any]]) -> None:
+    """Geometrically bind Branch 1 preassigned text labels to molecules inside their chemical crop."""
+    for r in regions:
+        if r.get("category") == "text" and (r.get("preassigned_mol_id") or r.get("is_preassigned")):
+            chem_box = r.get("chem_bbox")
+            target_box = chem_box if (chem_box and len(chem_box) == 4) else r.get("bbox", [])
+            best_mid = None
+            best_score = -1.0
+            for m in mols:
+                mb = m.get("bbox", [])
+                if len(mb) != 4:
+                    continue
+                mid = str(m.get("mol_id") or m.get("label") or m.get("id"))
+                if r.get("preassigned_mol_id") and mid == str(r["preassigned_mol_id"]):
+                    best_mid = mid
+                    break
+                if target_box and len(target_box) == 4:
+                    mcx, mcy = (mb[0] + mb[2]) / 2.0, (mb[1] + mb[3]) / 2.0
+                    in_box = (target_box[0] <= mcx <= target_box[2] and target_box[1] <= mcy <= target_box[3])
+                    cov = box_containment(mb, target_box, mode="a")
+                    iou = box_iou(mb, target_box)
+                    score = cov + (1.0 if in_box else 0.0) + iou
+                    if (in_box or cov >= 0.35 or iou >= 0.20) and score > best_score:
+                        best_score = score
+                        best_mid = mid
+            if best_mid:
+                r["linked_mol_id"] = best_mid
+                r["linked_mol_ids"] = [best_mid]
+                r["is_label"] = True
+                r["text_type"] = "label_text"
 
 
 def load_image(path: str) -> Tuple[np.ndarray, int, int]:

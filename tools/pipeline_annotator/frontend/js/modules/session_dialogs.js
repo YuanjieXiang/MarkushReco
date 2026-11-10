@@ -250,7 +250,9 @@
           const sid = item.dataset.id;
           this.closeRecentSessionsModal();
           await this.selectSession(sid);
-          this.showToast(`已加载会话: ${item.querySelector('.recent-palette-title span')?.textContent}`, 'success', 2000);
+          const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+          const sTitle = item.querySelector('.recent-palette-title span')?.textContent || sid;
+          this.showToast(isEn ? `Loaded session: ${sTitle}` : `已加载会话: ${sTitle}`, 'success', 2000);
         });
       });
     }

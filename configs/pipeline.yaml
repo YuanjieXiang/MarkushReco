@@ -25,6 +25,13 @@ pipeline:
   filter_noise_fragments: true         # Filter disconnected small aliphatic noise fragments
   b_as_element: false                  # Force boron element interpretation for 'B' (false allows Markush label B)
 
+  # Document stage (Stage 3) pipeline. Explicit on purpose: the two flows produce
+  # different regions, so the selection must never depend on runtime VRAM/model state.
+  #   tri    : OXR D-FINE layout -> topological pruning -> TriBranchMolecularRouter
+  #   legacy : MinerU layout + "tables/figures must cover every molecule" gate
+  # Override for experiments: MARKUSHRECO_DOC_PIPELINE=legacy
+  doc_pipeline: "tri"
+
   # Cache configuration
   cache_dir: "experiments/pred_cache"
   cache_enabled: true

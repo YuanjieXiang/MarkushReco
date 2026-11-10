@@ -7,6 +7,7 @@ Design Philosophy:
 """
 import logging
 import os
+import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import cv2
@@ -22,6 +23,7 @@ from markushreco.core.utils.visualize import PALETTE as _PALETTE
 from .common import BaseModel, ModelConfig
 
 log = logging.getLogger(__name__)
+_MOLDET_LOCK = threading.RLock()
 
 
 def _reading_order_key(item: Dict[str, Any]) -> Tuple[float, float]:
@@ -127,17 +129,18 @@ class MolDetV2Extractor:
         do_mask = generate_mask if generate_mask is not None else self.generate_mask
 
         all_results = []
-        for i in range(0, len(images), bs):
-            chunk = images[i : i + bs]
-            preds = self.model.predict(
-                chunk,
-                imgsz=self.imgsz,
-                conf=conf_thresh,
-                iou=iou_thresh,
-                device=self.device,
-                verbose=False,
-            )
-            all_results.extend(preds)
+        with _MOLDET_LOCK:
+            for i in range(0, len(images), bs):
+                chunk = images[i : i + bs]
+                preds = self.model.predict(
+                    chunk,
+                    imgsz=self.imgsz,
+                    conf=conf_thresh,
+                    iou=iou_thresh,
+                    device=self.device,
+                    verbose=False,
+                )
+                all_results.extend(preds)
 
         predictions: List[Dict[str, Any]] = []
         for img, res in zip(images, all_results):
@@ -190,6 +193,7 @@ from .common import BaseDetectionModel, ModelConfig
 from .registry import register_detection_model
 
 log = logging.getLogger(__name__)
+_MOLDET_LOCK = threading.RLock()
 
 
 @register_detection_model("moldetv2", "moldet_v2", "moldet", "mol_extract", "mol_extraction")

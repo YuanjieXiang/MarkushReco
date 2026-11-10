@@ -30,7 +30,7 @@ from markushreco.api import (
 )
 from tools.pipeline_annotator.backend.deps import get_engine, get_storage
 from tools.pipeline_annotator.backend.path_utils import safe_imread, safe_imwrite
-from tools.pipeline_annotator.backend.pdf_utils import ensure_page_image_ready
+from tools.pipeline_annotator.backend.pdf_utils import ensure_page_image_ready, resolve_source_pdf
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
 
 router = APIRouter()
@@ -138,12 +138,17 @@ def run_batch_moldet(session_id: str):
     if not pending_tasks:
         return {"status": "ok", "total": len(tasks), "processed": 0, "active": 0, "archived": 0}
 
-    # Ensure all image paths exist (waits for background rasterizer if needed)
+    # Pages are rasterized on demand: with streaming ingestion the PNG does not
+    # exist yet, so hand the renderer the source PDF instead of waiting 5 s for a
+    # file that will never appear.
     valid_tasks = []
     valid_paths = []
     for t in pending_tasks:
         p = Path(t.image_path)
-        if ensure_page_image_ready(p, timeout=5.0):
+        task_dict = storage.get_task(t.id) or {}
+        pdf_path = resolve_source_pdf(storage, task_dict)
+        page_num = int(task_dict.get("page_index") or 1)
+        if ensure_page_image_ready(p, timeout=5.0, pdf_path=pdf_path, page_num=page_num):
             valid_tasks.append(t)
             valid_paths.append(str(p.resolve()))
         else:

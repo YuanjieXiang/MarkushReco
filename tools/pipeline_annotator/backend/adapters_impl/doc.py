@@ -19,10 +19,12 @@ from markushreco.vision.document.recognizer import create_document_recognizer
 from markushreco.vision.document.schema import TextBlock
 from markushreco.vision.models import model_loader
 from .common import _DOC_INFERENCE_LOCK
+from .doc_pipeline import DocPipelineUnavailable, DocStageError, resolve_doc_pipeline
 from .doc_pruning import extract_pruned_doc_regions, recognize_crops_batch
+from .doc_scope_binding import apply_doc_bindings, scope_graph_enabled
 from .doc_table import apply_table_molecule_exclusion, build_table_region, re_ocr_table
 from .doc_utils import (
-    bind_relations, classify_single_text_region, dedup_text_regions, extract_mol_regions,
+    classify_single_text_region, dedup_text_regions, extract_mol_regions,
     is_box_duplicate, is_ignorable_bbox, is_inside_mol_bboxes, is_table_mostly_molecules, load_image, resolve_input_mols,
 )
 
@@ -37,47 +39,30 @@ _is_inside_mol_bboxes = is_inside_mol_bboxes
 _is_table_mostly_molecules = is_table_mostly_molecules
 _resolve_input_mols = resolve_input_mols
 _extract_mol_regions = extract_mol_regions
-_bind_relations = bind_relations
 _load_image = load_image
 
 
 class DocAdapter:
-    """版面引导剪枝与批量文本/表格 OCR 结合适配器"""
+    """版面引导剪枝与批量文本/表格 OCR 结合适配器
 
-    def __init__(self):
-        self._doc_recognizer = None
-        self._text_rec = None
-        self._text_det = None
-        self._table_rec = None
+    Model handles are resolved through ``model_loader`` on every call. Caching them on
+    this adapter kept *released* instances alive after a VRAM eviction (``is_ready`` is
+    False and ``DocParsing.engine`` is None), so every later ``predict`` raised and the
+    caller swallowed it as "no text". The loader memoises loaded models, so a fresh
+    lookup is a dict hit in the common case.
+    """
 
     def _get_recognizer(self):
-        if self._doc_recognizer is None:
-            self._doc_recognizer = create_document_recognizer(model_loader)
-        return self._doc_recognizer
+        return create_document_recognizer(model_loader)
 
     def _get_text_det(self):
-        if self._text_det is None:
-            try:
-                self._text_det = model_loader.get_text_det()
-            except Exception as e:
-                log.warning(f"TextDetection model init warning: {e}")
-        return self._text_det
+        return getattr(model_loader, "get_text_det", lambda: None)()
 
     def _get_text_rec(self):
-        if self._text_rec is None:
-            try:
-                self._text_rec = model_loader.get_text_rec()
-            except Exception as e:
-                log.warning(f"TextRecognition model init warning: {e}")
-        return self._text_rec
+        return getattr(model_loader, "get_text_rec", lambda: None)()
 
     def _get_table_rec(self):
-        if self._table_rec is None:
-            try:
-                self._table_rec = model_loader.get_table_rec()
-            except Exception as e:
-                log.warning(f"TableStructureRecognition init warning: {e}")
-        return self._table_rec
+        return getattr(model_loader, "get_table_rec", lambda: None)()
 
     def _recognize_crop_text(self, crop: np.ndarray) -> str:
         res = recognize_crops_batch([crop], self._get_text_rec)
@@ -88,6 +73,7 @@ class DocAdapter:
             doc_image_path="", img=img, w=w, h=h, mol_bboxes=mol_bboxes,
             pdf_path=None, page_index=None, text_det_getter=self._get_text_det,
             text_rec_getter=self._get_text_rec, corrector=ChemOcrCorrector(),
+            pipeline=resolve_doc_pipeline(),
         )
         return [r for r in regions if r.get("category") == "text"]
 
@@ -97,13 +83,15 @@ class DocAdapter:
     ) -> Dict[str, Any]:
         """运行版面引导剪枝与批量文本/表格识别 (Stage 3)"""
         img, w, h = _load_image(doc_image_path)
+        pipeline = resolve_doc_pipeline()
         try:
             mols = _resolve_input_mols(mol_data, sep_data)
             mol_regions, mol_bboxes = _extract_mol_regions(mols, w, h, 0)
             regions = extract_pruned_doc_regions(
                 doc_image_path=doc_image_path, img=img, w=w, h=h, mol_bboxes=mol_bboxes,
                 pdf_path=pdf_path, page_index=page_index, text_det_getter=self._get_text_det,
-                text_rec_getter=self._get_text_rec, corrector=ChemOcrCorrector(),
+                text_rec_getter=self._get_text_rec, corrector=ChemOcrCorrector(), pipeline=pipeline,
+                molecules=mols,
             )
             for idx, mr in enumerate(mol_regions, start=len(regions)):
                 mr["id"] = idx
@@ -112,33 +100,46 @@ class DocAdapter:
                 if r.get("category") == "table":
                     apply_table_molecule_exclusion(r, mols)
             if mols:
-                _bind_relations(regions, mols, w, h)
+                # Legacy pass types the text (and dedups table/scaffold pairs); the scope
+                # graph owns every geometric link, so a label can never attach to a
+                # molecule in another layout region.
+                apply_doc_bindings(regions, mols, w, h)
             full_text = "\n".join([r.get("text", "") for r in regions if r.get("text")])
-            return {"image_path": doc_image_path, "image_size": [w, h], "regions": regions, "full_text": full_text, "is_confirmed": False}
+            return {
+                "image_path": doc_image_path, "image_size": [w, h], "regions": regions, "full_text": full_text,
+                "is_confirmed": False, "doc_pipeline": pipeline,
+                "link_mode": "scope" if scope_graph_enabled() else "legacy",
+            }
+        except (DocPipelineUnavailable, DocStageError):
+            raise
         except Exception as e:
-            log.warning(f"Doc recognition failed: {e}. Falling back to empty regions.")
-            return {"image_path": doc_image_path, "image_size": [w, h], "regions": [], "full_text": "", "is_confirmed": False}
+            log.exception("Doc stage failed for %s (pipeline=%s)", doc_image_path, pipeline)
+            raise DocStageError(f"document stage failed (pipeline={pipeline}): {e}") from e
 
     def run_layout(
         self, doc_image_path: str, mol_data: Optional[Dict[str, Any]] = None, sep_data: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """阶段 3a: 快速版面分析与分块检测（遵循表格+图片分子全覆盖门控）"""
         img, w, h = _load_image(doc_image_path)
+        pipeline = resolve_doc_pipeline()
         try:
             mols = _resolve_input_mols(mol_data, sep_data)
             mol_regions, mol_bboxes = _extract_mol_regions(mols, w, h, 0)
             regions = extract_pruned_doc_regions(
                 doc_image_path=doc_image_path, img=img, w=w, h=h, mol_bboxes=mol_bboxes,
                 pdf_path=None, page_index=None, text_det_getter=self._get_text_det,
-                text_rec_getter=self._get_text_rec, corrector=ChemOcrCorrector(),
+                text_rec_getter=self._get_text_rec, corrector=ChemOcrCorrector(), pipeline=pipeline,
+                molecules=mols,
             )
             for idx, mr in enumerate(mol_regions, start=len(regions)):
                 mr["id"] = idx
                 regions.append(mr)
-            return {"image_path": doc_image_path, "image_size": [w, h], "regions": regions, "is_confirmed": False}
+            return {"image_path": doc_image_path, "image_size": [w, h], "regions": regions, "is_confirmed": False, "doc_pipeline": pipeline}
+        except (DocPipelineUnavailable, DocStageError):
+            raise
         except Exception as e:
-            log.warning(f"DocAdapter.run_layout failed: {e}")
-            return {"image_path": doc_image_path, "image_size": [w, h], "regions": [], "is_confirmed": False}
+            log.exception("Doc layout stage failed for %s (pipeline=%s)", doc_image_path, pipeline)
+            raise DocStageError(f"document layout stage failed (pipeline={pipeline}): {e}") from e
 
     def run_ocr(
         self, doc_image_path: str, layout_regions: List[Dict[str, Any]], mol_data: Optional[Dict[str, Any]] = None
@@ -160,7 +161,7 @@ class DocAdapter:
             if r.get("category") == "table":
                 apply_table_molecule_exclusion(r, mols_list)
         if mols_list:
-            _bind_relations(regions, mols_list, w, h)
+            apply_doc_bindings(regions, mols_list, w, h)
         full_text = "\n".join([r.get("text", "") for r in regions if r.get("text")])
         return {"image_path": doc_image_path, "image_size": [w, h], "regions": regions, "full_text": full_text, "is_confirmed": False}
 
@@ -197,6 +198,7 @@ class DocAdapter:
                 vlm_error_msg = str(e_vlm)
                 log.warning(f"_re_ocr_text VLM attempt failed, falling back to basic: {e_vlm}")
         line_bboxes, line_crops = [], []
+        pad = 4
         try:
             td = self._get_text_det()
             if td is not None:
@@ -204,7 +206,7 @@ class DocAdapter:
                 with _DOC_INFERENCE_LOCK:
                     det_items = td.predict([padded])[0] or []
                 for item in det_items:
-                    bx = item.get("bbox")
+                    bx = item.get("bbox") if isinstance(item, dict) else None
                     if bx and len(bx) == 4:
                         x1, y1 = max(0, int(round(float(bx[0]))) - pad), max(0, int(round(float(bx[1]))) - pad)
                         x2, y2 = min(crop_w, int(round(float(bx[2]))) - pad), min(crop_h, int(round(float(bx[3]))) - pad)
@@ -234,14 +236,9 @@ class DocAdapter:
             except Exception as e_proj:
                 log.debug(f"_re_ocr_text projection split fallback error: {e_proj}")
 
-        if line_crops:
-            try:
-                for bx, txt in zip(line_bboxes, recognize_crops_batch(line_crops, self._get_text_rec)):
-                    if txt and txt.strip():
-                        blocks.append(TextBlock(text=txt.strip(), bbox=bx))
-            except Exception as e_rec:
-                log.warning(f"_re_ocr_text batch rec error: {e_rec}")
-
+        for bx, txt in zip(line_bboxes, recognize_crops_batch(line_crops, self._get_text_rec)):
+            if txt and txt.strip():
+                blocks.append(TextBlock(text=txt.strip(), bbox=bx))
         if not blocks:
             txt = self._recognize_crop_text(crop)
             if txt:
@@ -249,9 +246,7 @@ class DocAdapter:
         full_text = "\n".join(merge_row_texts(sort_text_blocks(blocks, y_threshold=10.0))).strip() if blocks else ""
         res = {"category": "text", "text": correct_chemical_text(full_text) if full_text else "", "table_html": "", "table_md": "", "score": 1.0}
         if use_vlm:
-            res["vlm_failed"] = True
-            res["vlm_warning"] = "未检测到 MinerU VLM 模型权重或运行环境，已降级为标准轻量 OCR 引擎。"
-            res["vlm_error_details"] = vlm_error_msg or "VLM returned no text or standard tier unconfigured"
+            res.update({"vlm_failed": True, "vlm_warning": "未检测到 MinerU VLM 模型权重或运行环境，已降级为标准轻量 OCR 引擎。", "vlm_error_details": vlm_error_msg or "VLM returned no text or standard tier unconfigured"})
         return res
 
     def re_ocr_region(self, doc_image: Union[str, np.ndarray], bbox: List[int], category: str = "text",
@@ -292,7 +287,9 @@ class DocAdapter:
             if txt_res and txt_res.get("text"):
                 txt_res.update(classify_single_text_region(txt_res["text"], abs_bbox, (h, w), mols=mols))
             return txt_res
+        except (DocPipelineUnavailable, DocStageError):
+            raise
         except Exception as e:
-            log.exception(f"Unexpected error in re_ocr_region: {e}")
-            return empty_res
+            log.exception("Re-OCR failed for category=%s bbox=%s", category, bbox)
+            raise DocStageError(f"re-OCR failed for {category} region {bbox}: {e}") from e
 

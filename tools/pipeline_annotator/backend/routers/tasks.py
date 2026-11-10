@@ -5,14 +5,18 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
 
 try:
+    from tools.pipeline_annotator.backend.adapters_impl.doc_pipeline import DocPipelineUnavailable, DocStageError
     from tools.pipeline_annotator.backend.deps import get_doc_adapter, get_engine, get_storage
+    from tools.pipeline_annotator.backend.stage_graph import explain_task
     from tools.pipeline_annotator.backend.schemas import (
         BatchArchiveRequest, CompoundConfirmRequest, DocConfirmRequest, MolConfirmRequest,
         RegionReOCRRequest, SeparatorConfirmRequest, StageName, TaskArchiveRequest,
         TaskReviewStatusRequest, TaskSummary,
     )
 except ImportError:
+    from adapters_impl.doc_pipeline import DocPipelineUnavailable, DocStageError
     from deps import get_doc_adapter, get_engine, get_storage
+    from stage_graph import explain_task
     from schemas import (
         BatchArchiveRequest, CompoundConfirmRequest, DocConfirmRequest, MolConfirmRequest,
         RegionReOCRRequest, SeparatorConfirmRequest, StageName, TaskArchiveRequest,
@@ -244,6 +248,8 @@ def re_ocr_region(task_id: str, req: RegionReOCRRequest):
         )
     except TypeError:
         return doc_adapter.re_ocr_region(doc_img_path, req.bbox, req.category)
+    except (DocStageError, DocPipelineUnavailable) as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/api/tasks/{task_id}/queue-status")
@@ -252,6 +258,23 @@ def get_task_queue_status(task_id: str, stage: Optional[str] = None):
     if not engine:
         raise HTTPException(status_code=500, detail="Engine not initialized")
     return engine.get_queue_status(task_id, stage)
+
+
+@router.get("/api/tasks/{task_id}/why-not-ready")
+def why_task_not_ready(task_id: str):
+    """Explain in database terms why this page has not advanced to its next stage.
+
+    Before this endpoint existed, "stuck page" was only diagnosable by attaching a
+    debugger or by reading three scheduling implementations and guessing which one
+    had run. It answers: which stages are active, their status, whether a stage is
+    queued, and what (if anything) may run next.
+    """
+    engine = get_engine()
+    if not engine:
+        raise HTTPException(status_code=500, detail="Engine not initialized")
+    if not get_storage().get_task(task_id):
+        raise HTTPException(status_code=404, detail="Task not found")
+    return explain_task(engine, task_id)
 
 
 @router.post("/api/tasks/{task_id}/prioritize")

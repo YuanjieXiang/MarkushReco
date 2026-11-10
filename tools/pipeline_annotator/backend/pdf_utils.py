@@ -117,6 +117,35 @@ def ensure_page_image_ready(
     return p.exists() and p.stat().st_size > 0
 
 
+
+def resolve_source_pdf(storage: Any, task: Dict[str, Any]) -> Optional[str]:
+    """Return the source PDF that produced this page task, if it can be found."""
+    src_doc = str(task.get("source_doc") or "")
+    if not src_doc.lower().endswith(".pdf"):
+        return None
+    direct_path = task.get("source_doc_path")
+    if direct_path and Path(direct_path).exists():
+        return str(Path(direct_path).resolve())
+    session_id = task.get("session_id")
+    if not session_id or storage is None:
+        return None
+    session = storage.get_session(session_id)
+    if not session:
+        return None
+    input_path = getattr(session, "input_path", None)
+    if input_path:
+        cand = Path(input_path)
+        if cand.is_file() and (cand.name == src_doc or cand.suffix.lower() == ".pdf") and cand.exists():
+            return str(cand.resolve())
+        if cand.is_dir() and (cand / src_doc).exists():
+            return str((cand / src_doc).resolve())
+    for p in (getattr(session, "input_paths", None) or []):
+        cand = Path(p)
+        if cand.name == src_doc and cand.exists():
+            return str(cand.resolve())
+    return None
+
+
 def _render_page_chunk(p: Path, out_dir: Path, pages: List[int], dpi: int = 150, on_page_rendered: Optional[Any] = None):
     """Render a subset of 1-based PDF pages in a single PyMuPDF handle."""
     if not pages:
@@ -189,6 +218,36 @@ def prepare_pdf_page_items(
                 f.result()
 
     return items
+
+
+def plan_pdf_page_items(
+    pdf_path: Union[str, Path],
+    output_dir: Union[str, Path],
+) -> List[dict]:
+    """Describe every page of a PDF *without rasterizing it*.
+
+    The page images are produced later, on demand, by
+    :func:`render_single_pdf_page` (see ``page_readiness.resolve_page_image``).
+    Creating a session therefore costs one page-count query instead of a full
+    render pass: on 24 PDFs / 418 pages that is ~1 s instead of ~48 s of dead
+    time before the first molecule is detected.
+    """
+    p = Path(pdf_path)
+    out_dir = Path(output_dir)
+    page_count = get_pdf_info(p).get("page_count", 0)
+    if page_count <= 0:
+        return []
+    stem = p.stem
+    return [
+        {
+            "path": (out_dir / f"{stem}_p{page_num:02d}.png").resolve(),
+            "source_doc": p.name,
+            "source_doc_path": str(p.resolve()),
+            "page_index": page_num,
+            "is_pdf": True,
+        }
+        for page_num in range(1, page_count + 1)
+    ]
 
 
 def iter_pdf_page_batches(

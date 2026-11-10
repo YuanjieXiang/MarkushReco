@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MarkushReco Space - Chemical Markush Structure Recognition</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/demo_tokens.css">
+  <link rel="stylesheet" href="/css/demo_layout.css">
+  <link rel="stylesheet" href="/css/demo_components.css">
+  <link rel="stylesheet" href="/css/demo_canvas.css">
+</head>
+<body>
+  <!-- Space Top Bar -->
+  <header class="space-bar">
+    <a class="space-id" href="/demo">
+      <img src="/favicon.svg" alt="MarkushReco Logo" width="22" height="22">
+      <span class="owner" data-i18n="owner">MarkushReco</span>
+      <span class="sep">/</span>
+      <strong data-i18n="space_name">markush-ocsr</strong>
+    </a>
+    <span class="run-pill" id="run-pill" data-state="unknown">
+      <span class="status-dot"></span>
+      <span id="status-text" data-i18n="status.checking">Checking...</span>
+    </span>
+    <nav class="space-nav">
+      <a class="active" href="/demo" data-i18n="nav.app">App</a>
+      <button type="button" id="open-api" data-i18n="nav.api">API</button>
+      <a href="/index.html" id="open-workbench" data-i18n="nav.workbench">Workbench ↗</a>
+    </nav>
+  </header>
+
+  <!-- Main Container -->
+  <main class="app-container">
+    <section class="prose-header">
+      <h1 data-i18n="header.title">MarkushReco</h1>
+      <p data-i18n="header.desc">End-to-end topological recognition of chemical Markush representations and core scaffolds.</p>
+    </section>
+
+    <!-- Two-column Gradio Grid -->
+    <div class="space-row">
+      <!-- Left Column: Input & Examples -->
+      <div class="space-col">
+        <div class="block" id="input-block">
+          <span class="block-label">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+              <circle cx="9" cy="9" r="2"/>
+              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+            </svg>
+            <span data-i18n="input.label">Input Image</span>
+          </span>
+
+          <div class="upload-zone" id="dropzone" tabindex="0" role="button" aria-label="Upload chemical structure image">
+            <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
+            
+            <div id="upload-prompt-wrap">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" x2="12" y1="3" y2="15"/>
+              </svg>
+              <div class="upload-prompt-text" data-i18n="input.drop_prompt">Drop Image Here - or - Click to Upload</div>
+              <div class="upload-hint" data-i18n="input.hint">Supports PNG, JPG, WEBP, or Ctrl+V clipboard paste</div>
+            </div>
+
+            <div id="upload-preview-wrap" class="upload-preview-wrap" style="display: none;">
+              <img id="upload-preview" class="upload-preview" alt="Input Preview">
+              <button type="button" class="btn-remove-img" id="btn-remove-img" title="Remove Image" aria-label="Remove Image" data-i18n-title="btn.remove_img_title">✕</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" id="btn-clear" style="flex: 1;" data-i18n="btn.clear">Clear</button>
+          <button type="button" class="btn btn-primary" id="btn-submit" style="flex: 2;" data-i18n="btn.submit" disabled>Submit</button>
+        </div>
+
+        <div class="examples-block" id="examples-block">
+          <div class="examples-title" data-i18n="examples.title">Examples</div>
+          <table class="examples-table" id="examples-table">
+            <tbody id="examples-tbody">
+              <!-- Populated by demo_space.js -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Right Column: Results & Visualizer -->
+      <div class="space-col">
+        <div class="block" id="out-block">
+          <span class="block-label">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+            <span data-i18n="out.label">Output</span>
+          </span>
+          <span class="block-eta" id="block-eta"></span>
+
+          <!-- Tab Navigation -->
+          <div class="tabs-nav" role="tablist">
+            <button type="button" class="tab-btn" data-tab="mol" role="tab" aria-selected="true" data-i18n="tab.mol">Interactive Canvas</button>
+            <button type="button" class="tab-btn" data-tab="svg" role="tab" aria-selected="false" data-i18n="tab.svg">Standard Markush (SVG)</button>
+            <button type="button" class="tab-btn" data-tab="annot" role="tab" aria-selected="false" data-i18n="tab.annot">Detection Overlay</button>
+          </div>
+
+          <!-- Tab 1: Interactive Mol Canvas -->
+          <div class="tab-panel active" id="tab-mol">
+            <div class="mol-edit-toolbar" id="mol-edit-toolbar">
+              <div class="toolbar-group">
+                <button type="button" class="tbar-btn active" data-tool="select" title="Select / Move Atoms (Click / Marquee)" data-i18n-title="tool.select_title">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="m3 3 7 18 3-7 7-3L3 3z"/>
+                  </svg>
+                  <span data-i18n="tool.select">Select</span>
+                </button>
+                <button type="button" class="tbar-btn" id="btn-tbar-delete" title="Delete Selected Atoms/Bonds (Del / Backspace)" data-i18n-title="tool.delete_title">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M3 6h18m-2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                  </svg>
+                  <span data-i18n="tool.delete">Del</span>
+                </button>
+              </div>
+
+              <div class="toolbar-divider"></div>
+
+              <div class="toolbar-group" id="tbar-bond-group">
+                <button type="button" class="tbar-btn" data-bond="1" title="Single Bond (Hotkey 1)" data-i18n-title="bond.single">━ 1</button>
+                <button type="button" class="tbar-btn" data-bond="2" title="Double Bond (Hotkey 2)" data-i18n-title="bond.double">═ 2</button>
+                <button type="button" class="tbar-btn" data-bond="3" title="Triple Bond (Hotkey 3)" data-i18n-title="bond.triple">≡ 3</button>
+                <button type="button" class="tbar-btn" data-bond="4" title="Aromatic Bond (Hotkey 4)" data-i18n-title="bond.aromatic">┄ 4</button>
+              </div>
+
+              <div class="toolbar-divider"></div>
+
+              <div class="toolbar-group" id="tbar-elem-group">
+                <button type="button" class="tbar-chip" data-symbol="C" title="Carbon (C)">C</button>
+                <button type="button" class="tbar-chip" data-symbol="N" title="Nitrogen (N)">N</button>
+                <button type="button" class="tbar-chip" data-symbol="O" title="Oxygen (O)">O</button>
+                <button type="button" class="tbar-chip" data-symbol="S" title="Sulfur (S)">S</button>
+                <button type="button" class="tbar-chip" data-symbol="P" title="Phosphorus (P)">P</button>
+                <button type="button" class="tbar-chip" data-symbol="F" title="Fluorine (F)">F</button>
+                <button type="button" class="tbar-chip" data-symbol="Cl" title="Chlorine (Cl / L)">Cl</button>
+                <button type="button" class="tbar-chip" data-symbol="Br" title="Bromine (Br)">Br</button>
+                <button type="button" class="tbar-chip" data-symbol="I" title="Iodine (I)">I</button>
+                <button type="button" class="tbar-chip" data-symbol="H" title="Hydrogen (H)">H</button>
+              </div>
+
+              <div class="toolbar-divider"></div>
+
+              <div class="toolbar-group" id="tbar-sa-group">
+                <button type="button" class="tbar-chip special" data-superatom="*" title="Wildcard / Attachment Point (*)">*</button>
+                <button type="button" class="tbar-chip special" data-superatom="_AP" title="Attachment Point (_AP)">_AP</button>
+                <button type="button" class="tbar-chip special" data-superatom="R1" title="Markush Group R1">R1</button>
+                <button type="button" class="tbar-chip special" data-superatom="R2" title="Markush Group R2">R2</button>
+                <button type="button" class="tbar-chip special" data-superatom="R3" title="Markush Group R3">R3</button>
+                <button type="button" class="tbar-chip special" data-superatom="R4" title="Markush Group R4">R4</button>
+              </div>
+
+              <div class="toolbar-divider"></div>
+
+              <div class="toolbar-group" id="tbar-custom-group">
+                <input type="text" id="mol-input-custom" class="tbar-input" data-i18n-placeholder="input.custom_placeholder" data-i18n-title="input.custom_title" placeholder="Custom (e.g. CF3, R5, COOH)" title="Input atom or group (e.g. CF3, R5, COOH, NO2) and press Enter or click Apply" autocomplete="off" spellcheck="false" />
+                <button type="button" class="tbar-btn btn-accent" id="btn-tbar-apply-custom" data-i18n-title="btn.apply_custom_title" title="Apply custom text to selected atom" data-i18n="tool.apply">＋ Apply</button>
+              </div>
+
+              <div class="toolbar-group" style="margin-left: auto;">
+                <button type="button" class="tbar-btn" id="btn-tbar-undo" title="Undo (Ctrl+Z)" data-i18n-title="tool.undo_title">↶</button>
+                <button type="button" class="tbar-btn" id="btn-tbar-redo" title="Redo (Ctrl+Y)" data-i18n-title="tool.redo_title">↷</button>
+              </div>
+            </div>
+
+            <div class="mol-canvas-container" id="mol-canvas-container">
+              <canvas id="canvas-mol-bottom" class="mol-canvas-bottom"></canvas>
+              <canvas id="canvas-mol-top" class="mol-canvas-top"></canvas>
+              <div class="canvas-floating-toolbar">
+                <button type="button" class="canvas-tool-btn" id="btn-mol-zoom-out" title="Zoom Out" data-i18n-title="canvas.zoom_out">−</button>
+                <span class="mol-zoom-badge" id="mol-zoom-badge">100%</span>
+                <button type="button" class="canvas-tool-btn" id="btn-mol-zoom-in" title="Zoom In" data-i18n-title="canvas.zoom_in">+</button>
+                <button type="button" class="canvas-tool-btn" id="btn-mol-zoom-fit" title="Fit to Screen" data-i18n-title="canvas.fit_title" data-i18n="canvas.fit">Fit</button>
+              </div>
+            </div>
+            <div class="canvas-tip-banner" data-i18n="canvas.tip">
+              💡 Select atoms to apply elements (C, N, O, R1...) or bonds (1~4); hover & press hotkeys; drag to pan or move atoms; scroll to zoom.
+            </div>
+          </div>
+
+          <!-- Tab 2: Standard Markush 2D SVG -->
+          <div class="tab-panel" id="tab-svg">
+            <div class="svg-display" id="svg-display"></div>
+          </div>
+
+          <!-- Tab 3: Visual Detection Canvas -->
+          <div class="tab-panel" id="tab-annot">
+            <div class="annot-canvas-wrap">
+              <canvas id="annot-canvas"></canvas>
+            </div>
+          </div>
+
+          <!-- CXSMILES Display -->
+          <div style="margin-top: 14px;">
+            <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-subdued); margin-bottom: 4px;" data-i18n="tab.cxsmiles">
+              CXSMILES
+            </div>
+            <div class="code-wrapper">
+              <code id="cxsmiles-text">-</code>
+              <button type="button" class="btn-copy" data-copy-target="cxsmiles-text" data-i18n="btn.copy">Copy</button>
+            </div>
+          </div>
+
+          <!-- Substituents & Position Variations Chips -->
+          <div style="margin-top: 10px;">
+            <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-subdued); margin-bottom: 4px;" data-i18n="rgroups.title">
+              Markush Substituents & Variations
+            </div>
+            <div class="rgroup-chips-container" id="rgroup-chips-container"></div>
+          </div>
+
+          <!-- Statistics Bar -->
+          <div class="demo-stats-row" id="demo-stats-bar">
+            <div class="demo-stat-item">
+              <span data-i18n="stats.atoms">Atoms</span>:
+              <span class="demo-stat-val" id="stat-atoms-val">-</span>
+            </div>
+            <div class="demo-stat-item">
+              <span data-i18n="stats.bonds">Bonds</span>:
+              <span class="demo-stat-val" id="stat-bonds-val">-</span>
+            </div>
+            <div class="demo-stat-item">
+              <span data-i18n="stats.r_groups">R-groups</span>:
+              <span class="demo-stat-val" id="stat-rgroups-val">-</span>
+            </div>
+            <div class="demo-stat-item" style="margin-left: auto;">
+              <span data-i18n="stats.latency">Inference</span>:
+              <span class="demo-stat-val" id="stat-latency-val">-</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Accordion: How it works & Limitations -->
+    <details class="accordion">
+      <summary data-i18n="about.title">How it works & Limitations</summary>
+      <div class="accordion-body" data-i18n="about.body">
+        MarkushReco employs multi-task deep learning: YOLO-OBB detects oriented text locants and core brackets; MolScribe-Markush performs autoregressive structural formula parsing. Works best on clear high-resolution scanned patent literature.
+      </div>
+    </details>
+  </main>
+
+  <!-- Space Footer -->
+  <footer class="space-footer">
+    <button type="button" id="open-api-footer" data-i18n="footer.api">Use via API</button>
+    <span>•</span>
+    <span>Built with MarkushReco</span>
+    <span>•</span>
+    <button type="button" id="open-settings" data-i18n="footer.settings">Settings</button>
+  </footer>
+
+  <!-- API Dialog -->
+  <dialog class="space-dialog" id="api-dialog">
+    <div class="dialog-header">
+      <div class="dialog-title" data-i18n="dialog.api_title">Use MarkushReco via API</div>
+      <button type="button" class="btn-dialog-close" aria-label="Close">✕</button>
+    </div>
+    <div style="font-size: 13px; color: var(--text-subdued); margin-bottom: 12px;">
+      Send a multipart HTTP POST request with an image file:
+    </div>
+    <div class="code-wrapper" style="margin-bottom: 12px;">
+      <code>curl -X POST -F "file=@structure.png" http://localhost:8788/api/demo/upload</code>
+      <button type="button" class="btn-copy" data-copy-target="api-curl-code" data-i18n="btn.copy">Copy</button>
+      <span id="api-curl-code" style="display:none;">curl -X POST -F "file=@structure.png" http://localhost:8788/api/demo/upload</span>
+    </div>
+    <div class="code-wrapper">
+      <pre><code>import requests
+
+res = requests.post(
+    "http://localhost:8788/api/demo/upload",
+    files={"file": open("structure.png", "rb")}
+)
+data = res.json()
+print("CXSMILES:", data["cxsmiles"])</code></pre>
+    </div>
+  </dialog>
+
+  <!-- Settings Dialog -->
+  <dialog class="space-dialog" id="settings-dialog">
+    <div class="dialog-header">
+      <div class="dialog-title" data-i18n="dialog.settings_title">Preferences</div>
+      <button type="button" class="btn-dialog-close" aria-label="Close">✕</button>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 14px; font-size: 13px;">
+      <label style="display: flex; justify-content: space-between; align-items: center;">
+        <span data-i18n="settings.theme">Theme</span>
+        <select id="select-theme" style="padding: 4px 8px; border-radius: 4px; border: 1px solid var(--block-border); background: var(--block-bg); color: var(--text-main);">
+          <option value="system" data-i18n="settings.theme_system">System Default</option>
+          <option value="light" data-i18n="settings.theme_light">Light</option>
+          <option value="dark" data-i18n="settings.theme_dark">Dark</option>
+        </select>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center;">
+        <span data-i18n="settings.lang">Language</span>
+        <select id="select-lang" style="padding: 4px 8px; border-radius: 4px; border: 1px solid var(--block-border); background: var(--block-bg); color: var(--text-main);">
+          <option value="en">English</option>
+          <option value="zh">中文</option>
+        </select>
+      </label>
+    </div>
+  </dialog>
+
+  <!-- Core Chem & Workbench Modules -->
+  <script src="/js/chem_constants.js"></script>
+  <script src="/js/chem_valence.js"></script>
+  <script src="/js/chem_utils.js"></script>
+  <script src="/js/canvas.js"></script>
+  <script src="/js/modules/mol_brackets.js"></script>
+  <script src="/js/modules/mol_position_variation.js"></script>
+  <script src="/js/modules/mol_geometry.js"></script>
+  <script src="/js/modules/mol_renderer.js"></script>
+  <script src="/js/modules/mol_interactions.js"></script>
+  <script src="/js/modules/mol_valence_watchdog.js"></script>
+  <script src="/js/mol_editor.js"></script>
+  <!-- Demo Modules -->
+  <script src="/js/demo/dom.js"></script>
+  <script src="/js/demo/i18n.js"></script>
+  <script src="/js/demo/input.js"></script>
+  <script src="/js/demo/overlay.js"></script>
+  <script src="/js/demo/mol_canvas_view.js"></script>
+  <script src="/js/demo/render.js"></script>
+  <script src="/js/demo_space.js"></script>
+</body>
+</html>

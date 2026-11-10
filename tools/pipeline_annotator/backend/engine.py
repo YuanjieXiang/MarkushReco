@@ -16,14 +16,19 @@ if str(BACKEND_DIR) not in sys.path:
 
 from tools.pipeline_annotator.backend.adapters import CompoundAdapter, DocAdapter, MolAdapter, SeparatorAdapter
 from tools.pipeline_annotator.backend.batch_executor import BatchExecutor
+from tools.pipeline_annotator.backend.batch_policy import collection_limit
 from tools.pipeline_annotator.backend.dag import DAGResolver
 from tools.pipeline_annotator.backend.event_broker import EventBroker
-from tools.pipeline_annotator.backend.gpu_memory import clean_gpu_memory, get_dynamic_batch_size, smart_clean_gpu_memory
+from tools.pipeline_annotator.backend.gpu_memory import clean_gpu_memory, smart_clean_gpu_memory
 from tools.pipeline_annotator.backend.orchestrator import TaskOrchestrator
+from tools.pipeline_annotator.backend.page_readiness import PageImageUnavailable
 from tools.pipeline_annotator.backend.scheduler import (
     GPUPriorityScheduler, PipelinePriorityQueue, PRIORITY_FOCUS, PRIORITY_NORMAL, PRIORITY_PREEMPT
 )
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
+from tools.pipeline_annotator.backend.stage_outcomes import (
+    persist_stage_failure, record_superseded_result
+)
 from tools.pipeline_annotator.backend.stage_runner import StageRunner
 from tools.pipeline_annotator.backend.storage import StorageManager
 
@@ -66,7 +71,9 @@ class PipelineEngine:
         self.auto_archive_empty: bool = bool(saved.get("auto_archive_empty", True))
         self.auto_save_props: bool = bool(saved.get("auto_save_props", True))
         self.max_prefetch_pages: int = max(0, int(saved.get("max_prefetch_pages", 3)))
-        self.pre_infer_limit: int = max(1, int(saved.get("pre_infer_limit", 10)))
+        self.pre_infer_limit: int = max(
+            1, int(saved.get("detection_batch_pages", saved.get("pre_infer_limit", 10)))
+        )
         self.cpu_cores: int = max(1, int(saved.get("cpu_cores", 4)))
         self.event_broker = EventBroker()
         self.gpu_scheduler = GPUPriorityScheduler()
@@ -102,13 +109,14 @@ class PipelineEngine:
             return False
         return True if self.gpu_scheduler.is_active_session(session_id) else bool(self.idle_background_inference)
 
+    @property
+    def detection_batch_pages(self) -> int:
+        """Pages one detection micro-batch may hold (see ``batch_policy``)."""
+        return self.pre_infer_limit
+
     def _get_stage_batch_limit(self, stage_name: str) -> int:
-        if not self.dynamic_batching:
-            return 1
-        return get_dynamic_batch_size(
-            "mol" if stage_name == StageName.MOL.value else "separator",
-            min_batch=1, max_batch=4,
-        )
+        """Pages per micro-batch: throughput decides, VRAM only bounds forwards."""
+        return collection_limit(self, stage_name, dynamic=self.dynamic_batching)
 
     def _queue_worker_loop(self):
         while self._worker_running:
@@ -388,6 +396,7 @@ class PipelineEngine:
             if not self.storage.get_task(task_id):
                 return
             if self.storage.get_stage_run_version(task_id, stage_name) != expected_version:
+                record_superseded_result(task_id, stage_name, expected_version)
                 return
             rec_after = self.storage.get_stage_record(task_id, stage_name)
             if rec_after and rec_after.get("status") == StageStatus.CONFIRMED.value:
@@ -397,13 +406,11 @@ class PipelineEngine:
             if stage_name == StageName.MOL.value:
                 mols = output.get("molecules", [])
                 if mols and all(not m.get("atoms") for m in mols):
-                    err_msg = "OCSR scaffold extraction failed: no chemical atoms recognized across all slices (brackets alone are not valid molecules)"
-                    self.storage.update_stage_status(task_id, stage_name, StageStatus.FAILED)
-                    self.storage.update_task_status(task_id, TaskStatus.FAILED)
-                    self.broadcast_event("stage_status", {
-                        "task_id": task_id, "stage": stage_name,
-                        "status": StageStatus.FAILED.value, "error": err_msg, "version": expected_version,
-                    })
+                    persist_stage_failure(
+                        self, task_id, stage_name,
+                        "OCSR scaffold extraction failed: no chemical atoms recognized "
+                        "across all slices (brackets alone are not valid molecules)",
+                    )
                     return
 
             if stage_name == StageName.SEPARATOR.value and not output.get("boxes"):
@@ -419,13 +426,13 @@ class PipelineEngine:
             if stage_name != StageName.SEPARATOR.value or bool(output.get("boxes")):
                 DAGResolver.schedule_downstream_in_background_mode(self, task_id, stage_name)
             DAGResolver.feed_next_downstream_tasks(self, session_id)
+        except PageImageUnavailable as e:
+            # Distinct from a model failure: the page raster never became readable.
+            log.error(f"Engine: page image unavailable for {task_id} stage {stage_name}: {e}")
+            persist_stage_failure(self, task_id, stage_name, str(e), error_code="page_image_unavailable")
         except Exception as e:
             log.exception(f"Engine: Error executing {task_id} stage {stage_name}: {e}")
-            self.storage.update_stage_status(task_id, stage_name, StageStatus.FAILED)
-            self.storage.update_task_status(task_id, TaskStatus.FAILED)
-            self.broadcast_event("stage_status", {
-                "task_id": task_id, "stage": stage_name, "status": StageStatus.FAILED.value, "error": str(e),
-            })
+            persist_stage_failure(self, task_id, stage_name, str(e))
         finally:
             with self._running_lock:
                 self._running_tasks.discard(task_key)

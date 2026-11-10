@@ -56,3 +56,13 @@ mol_extract:
   model_path: "${MOLDET_CKPT_PATH:experiments/ckpts/moldet_v2_yolo11n_640_general.pt}"
   device: "cuda"
   model_name: "moldetv2"
+
+# 7. Document Layout Analysis: OXR D-FINE Stage-2 B2 (12-class Layout Detector)
+oxr_layout:
+  model_path: "${OXR_DFINE_PATH:E:/Desktop/WorkPlace/external_projects/OXR/models/OXR-1.0/layout_analysis/last.pth}"
+  device: "cuda"
+  model_name: "oxr_dfine"
+  extra_params:
+    oxr_repo_path: "E:/Desktop/WorkPlace/external_projects/OXR/services/layout_analyze"
+    conf_threshold: 0.25
+    image_size: 960

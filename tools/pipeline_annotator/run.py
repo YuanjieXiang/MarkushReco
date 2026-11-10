@@ -48,6 +48,62 @@ def get_lan_ip() -> str:
             return "127.0.0.1"
 
 
+def setup_shutdown_handler():
+    """
+    Register dual-mode graceful & forceful shutdown handlers across platforms:
+    - 1st Ctrl+C: Request graceful shutdown, clean memory, cancel active streaming SSE, and release port.
+    - 2nd Ctrl+C: Immediate forceful termination without hanging.
+    - Watchdog: 3.0s safety timer ensures unhangable exit even on obstinate threads.
+    """
+    press_count = 0
+    lock = threading.Lock()
+
+    def handle_signal(sig_name: str = ""):
+        nonlocal press_count
+        with lock:
+            press_count += 1
+            current = press_count
+
+        if current >= 2:
+            print("\n🚨 [强制退出] 收到多次退出信号，正在立即强行终止进程！", flush=True)
+            os._exit(0)
+
+        print("\n🛑 [退出中] 正在安全停止流水线工作台 (释放显存、终止后台任务并释放端口)...", flush=True)
+        print("💡 提示: 再次按下 Ctrl+C 可立即强行退出。", flush=True)
+
+        def _watchdog():
+            time.sleep(3.0)
+            print("\n⏱️  [超时保护] 平滑关机超时 (3s)，正在执行安全强制终止...", flush=True)
+            os._exit(0)
+
+        threading.Thread(target=_watchdog, daemon=True, name="shutdown_watchdog").start()
+
+    import signal
+    signal.signal(signal.SIGINT, lambda s, f: handle_signal("SIGINT"))
+    signal.signal(signal.SIGTERM, lambda s, f: handle_signal("SIGTERM"))
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, lambda s, f: handle_signal("SIGBREAK"))
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            HandlerRoutine = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+
+            def _win_ctrl_handler(ctrl_type):
+                if ctrl_type in (0, 1, 2):  # 0: CTRL_C, 1: CTRL_BREAK, 2: CTRL_CLOSE
+                    handle_signal(f"win_ctrl_{ctrl_type}")
+                    return False
+                return False
+
+            _cb = HandlerRoutine(_win_ctrl_handler)
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(_cb, True)
+            setup_shutdown_handler._win_cb = _cb
+        except Exception:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="Start MarkushReco Pipeline Annotator Workbench")
     parser.add_argument("--host", default="0.0.0.0", help="Binding host (e.g. 0.0.0.0 for LAN, 127.0.0.1 for local only)")
@@ -107,7 +163,17 @@ def main():
 
         threading.Thread(target=_open_browser_when_ready, daemon=True).start()
 
-    uvicorn.run("tools.pipeline_annotator.backend.app:app", host=host, port=port, reload=args.reload)
+    setup_shutdown_handler()
+
+    uvicorn.run(
+        "tools.pipeline_annotator.backend.app:app",
+        host=host,
+        port=port,
+        reload=args.reload,
+        timeout_graceful_shutdown=1.5,
+        timeout_keep_alive=2,
+        log_level="info",
+    )
 
 
 if __name__ == "__main__":

@@ -69,45 +69,87 @@
 
     /**
      * 计算某括号组所涵盖的内含原子集合 (Contained Atoms)
-     * 基于 frequency_variation.py 的双门跨度与包围空间判定
+     * 优先复用后端/拓扑已识别的 repeat_units 连通图；若无则通过双门跨度与连通子图广度搜索确定完整片段
      */
-    getContainedAtomsForBracketGroup(brackets, atoms, groupId) {
+    getContainedAtomsForBracketGroup(brackets, atoms, groupId, repeatUnits = null, bonds = null) {
       const contained = new Set();
-      if (!brackets || !atoms || atoms.length === 0) return contained;
+      if (!atoms || atoms.length === 0) return contained;
+
+      // 1. 优先使用语义层已判定的完整连通重复单元 (Ground Truth / Topological Inside Atoms)
+      if (Array.isArray(repeatUnits) && repeatUnits.length > 0) {
+        const ru = repeatUnits.find(u => (u.group_id || 1) === groupId) || repeatUnits[0];
+        const insideList = ru ? (ru.inside_atoms || ru.atom_indices) : null;
+        if (Array.isArray(insideList) && insideList.length > 0) {
+          insideList.forEach(idx => {
+            const num = parseInt(idx, 10);
+            if (!isNaN(num) && num >= 0 && num < atoms.length) contained.add(num);
+          });
+          if (contained.size > 0) return contained;
+        }
+      }
+
+      if (!brackets || brackets.length === 0) return contained;
 
       const left = brackets.find(b => (b.group_id || 1) === groupId && b.type === 'left');
       const right = brackets.find(b => (b.group_id || 1) === groupId && b.type === 'right');
 
       if (!left || !right || !left.polygon || !right.polygon) {
-        // 若仅有单个括号，退化检查其周边紧邻原子
         return contained;
       }
 
       const bboxL = getPolygonBBox(left.polygon);
       const bboxR = getPolygonBBox(right.polygon);
-
-      const spanMinX = Math.min(bboxL.minX, bboxR.minX) - 2;
-      const spanMaxX = Math.max(bboxL.maxX, bboxR.maxX) + 2;
-      const spanMinY = Math.min(bboxL.minY, bboxR.minY) - 8;
-      const spanMaxY = Math.max(bboxL.maxY, bboxR.maxY) + 8;
-
       const isHoriz = Math.abs(bboxR.cx - bboxL.cx) >= Math.abs(bboxR.cy - bboxL.cy);
+
+      // 2. 种子节点判定 (门跨度内切点)
+      const seedAtoms = [];
+      const leftBound = Math.min(bboxL.cx, bboxR.cx) - 15;
+      const rightBound = Math.max(bboxL.cx, bboxR.cx) + 15;
+      const topBound = Math.min(bboxL.cy, bboxR.cy) - 15;
+      const bottomBound = Math.max(bboxL.cy, bboxR.cy) + 15;
 
       for (let i = 0; i < atoms.length; i++) {
         const a = atoms[i];
         if (!a) continue;
+        const inGate = isHoriz
+          ? (a.x >= leftBound && a.x <= rightBound)
+          : (a.y >= topBound && a.y <= bottomBound);
+        if (inGate) {
+          seedAtoms.push(i);
+          contained.add(i);
+        }
+      }
 
-        if (isHoriz) {
-          const leftBound = Math.min(bboxL.cx, bboxR.cx) - 4;
-          const rightBound = Math.max(bboxL.cx, bboxR.cx) + 4;
-          if (a.x >= leftBound && a.x <= rightBound && a.y >= spanMinY && a.y <= spanMaxY) {
-            contained.add(i);
-          }
-        } else {
-          const topBound = Math.min(bboxL.cy, bboxR.cy) - 4;
-          const bottomBound = Math.max(bboxL.cy, bboxR.cy) + 4;
-          if (a.y >= topBound && a.y <= bottomBound && a.x >= spanMinX && a.x <= spanMaxX) {
-            contained.add(i);
+      // 3. 沿连通图扩展，保证完整连通子图段全部高亮
+      if (Array.isArray(bonds) && seedAtoms.length > 0) {
+        const adj = new Map();
+        for (const b of bonds) {
+          const u = Array.isArray(b) ? b[0] : (b.u !== undefined ? b.u : b.atom1);
+          const v = Array.isArray(b) ? b[1] : (b.v !== undefined ? b.v : b.atom2);
+          if (u === undefined || v === undefined) continue;
+          if (!adj.has(u)) adj.set(u, []);
+          if (!adj.has(v)) adj.set(v, []);
+          adj.get(u).push(v);
+          adj.get(v).push(u);
+        }
+
+        const queue = [...seedAtoms];
+        const visited = new Set(seedAtoms);
+        while (queue.length > 0) {
+          const curr = queue.shift();
+          const neighbors = adj.get(curr) || [];
+          for (const nb of neighbors) {
+            if (visited.has(nb)) continue;
+            const nbAtom = atoms[nb];
+            if (!nbAtom) continue;
+            const beyondOuter = isHoriz
+              ? (nbAtom.x < Math.min(bboxL.minX, bboxR.minX) - 25 || nbAtom.x > Math.max(bboxL.maxX, bboxR.maxX) + 25)
+              : (nbAtom.y < Math.min(bboxL.minY, bboxR.minY) - 25 || nbAtom.y > Math.max(bboxL.maxY, bboxR.maxY) + 25);
+            if (!beyondOuter) {
+              visited.add(nb);
+              contained.add(nb);
+              queue.push(nb);
+            }
           }
         }
       }

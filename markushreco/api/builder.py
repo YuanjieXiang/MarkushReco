@@ -106,11 +106,14 @@ def pred_to_molgraph(
         ay = float(a.get("y", 0.0))
         px = ax * w if (0.0 <= ax <= 1.0 and w > 1) else ax
         py = ay * h if (0.0 <= ay <= 1.0 and h > 1) else ay
-        sym = str(a.get("atom_symbol", a.get("symbol", "C"))).strip()
+        sym = str(a.get("symbol") or a.get("atom_symbol") or "C").strip()
         if sym in ("[_AP]", "_AP", "[*]"):
             sym = "*"
         raw_lab = a.get("label")
         lab_str = str(raw_lab).strip() if raw_lab is not None else ""
+        if lab_str and lab_str not in ("C", "N", "O", "S", "H", "F", "P", "Cl", "Br", "I"):
+            if sym.startswith("[") and sym.endswith("]"):
+                sym = "*"
         is_ap = bool(
             a.get("attachment_point", False)
             or a.get("is_attachment_point", False)

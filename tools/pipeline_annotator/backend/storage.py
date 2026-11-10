@@ -217,8 +217,11 @@ class StorageManager:
         stage_name: str,
         status: StageStatus,
         is_modified: bool = False,
+        error: Optional[str] = None,
     ):
-        self._task_repo.update_stage_status(task_id, stage_name, status, is_modified=is_modified)
+        self._task_repo.update_stage_status(
+            task_id, stage_name, status, is_modified=is_modified, error=error
+        )
 
     def bump_stage_run_version(self, task_id: str, stage_name: str) -> int:
         return self._task_repo.bump_stage_run_version(task_id, stage_name)
@@ -256,6 +259,31 @@ class StorageManager:
 
     def reconcile_unsettled_tasks(self) -> int:
         return self._task_repo.reconcile_unsettled_tasks()
+
+    def reopen_unproduced_doc_confirmations(self) -> int:
+        from .task_reconcile import reopen_unproduced_doc_confirmations
+
+        return reopen_unproduced_doc_confirmations(self.db)
+
+    def strip_legacy_table_links(self) -> int:
+        from .doc_payload_heal import strip_legacy_table_links
+
+        return strip_legacy_table_links(self.db)
+
+    def strip_retired_text_links(self) -> int:
+        from .doc_payload_heal import strip_retired_text_links
+
+        return strip_retired_text_links(self.db)
+
+    def relink_stored_doc_tables(self) -> int:
+        from .doc_payload_heal import relink_stored_doc_tables
+
+        return relink_stored_doc_tables(self.db)
+
+    def rebind_stored_doc_labels(self) -> int:
+        from .doc_payload_heal import rebind_stored_doc_labels
+
+        return rebind_stored_doc_labels(self.db)
 
     def cleanup_task_cache(self, task_id: str) -> dict:
         """Post-review garbage collection for a confirmed task."""

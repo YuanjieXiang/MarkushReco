@@ -14,8 +14,13 @@ PRIORITY_NORMAL = 2   # 普通后台批处理排队
 
 
 def get_stage_slot(stage_name: Optional[str]) -> str:
-    """将阶段映射至独立的硬件执行槽位，支持 mol (PyTorch) 与 doc (ONNX/CPU) 菱形并行。"""
-    return "doc" if stage_name in ("doc", "doc_layout", "doc_ocr", "compound") else "mol"
+    """将阶段映射至独立的硬件执行槽位。
+    包含 PyTorch / YOLO GPU 调用的阶段 (separator, mol, doc, doc_layout) 统一映射至 gpu 槽位，
+    避免多工作线程在单 GPU 下并发争抢显存与内核上下文。纯 CPU/ONNX 阶段可独立并行调度。
+    """
+    if stage_name in ("separator", "mol", "doc", "doc_layout"):
+        return "gpu"
+    return "cpu"
 
 
 def get_stage_rank(stage_name: str) -> int:

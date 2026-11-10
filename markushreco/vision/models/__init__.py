@@ -18,6 +18,7 @@ from .MolRecognition import (
 from .MolExtraction import MolExtraction
 from .TextDetection import TextDetectionModel
 from .UnifiedOBBDetection import UnifiedOBBDetection, BracketTextOBBDetection
+from .oxr_layout import OXRLayoutModel
 from .common import (
     BaseModel,
     BaseDetectionModel,
@@ -58,6 +59,7 @@ class ModelType(str, Enum):
     # Standardized naming aliases (BracketText-OBB & MolScribe-Markush)
     BRACKET_TEXT_OBB = "bracket_text_obb"
     MOLSCRIBE_MARKUSH = "molscribe_markush"
+    OXR_LAYOUT = "oxr_layout"
 
 
 _LOADER_INSTANCE_LOCK = threading.Lock()
@@ -77,6 +79,7 @@ class ModelLoader:
         ModelType.UNIFIED_OBB_DET: UnifiedOBBDetection,
         ModelType.BRACKET_TEXT_OBB: UnifiedOBBDetection,
         ModelType.MOLSCRIBE_MARKUSH: MolRecognition,
+        ModelType.OXR_LAYOUT: OXRLayoutModel,
     }
 
     def __new__(cls):
@@ -163,6 +166,10 @@ class ModelLoader:
     def get_table_rec(self):
         """Get table structure recognition model (accessed via get_doc_parsing in MinerU architecture)."""
         return self.get_doc_parsing()
+
+    def get_oxr_layout(self) -> OXRLayoutModel:
+        """Get OXR D-FINE layout analysis model (Chemical Structure, Table, Picture, etc.)"""
+        return cast(OXRLayoutModel, self._get_or_load(ModelType.OXR_LAYOUT))
 
     # ---------------------------------------------------------
 

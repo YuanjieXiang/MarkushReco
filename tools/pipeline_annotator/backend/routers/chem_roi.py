@@ -20,6 +20,7 @@ from tools.pipeline_annotator.backend.adapters_impl.common import normalize_atom
 
 from markushreco.api import (
     MolGraph,
+    mark_crop_px,
     molgraph_to_cxsmiles,
     molgraph_to_smiles,
     recognize_molecule,
@@ -121,10 +122,11 @@ def re_recognize_roi(task_id: str, req: ReRecognizeRoiRequest) -> Dict[str, Any]
         brackets_list = [br.to_dict() for br in mol_graph.brackets]
         pv_list = [pv.to_dict() for pv in mol_graph.position_variations]
 
-        mol_dict = {
+        mol_dict = mark_crop_px({
             "mol_id": assigned_id,
             "crop_path": str(crop_file_path),
             "bbox": [x1, y1, x2, y2],
+            "crop_box": [x1, y1, x2, y2],
             "atoms": atoms_list,
             "bonds": bonds_list,
             "brackets": brackets_list if len(atoms_list) > 0 else [],
@@ -135,7 +137,7 @@ def re_recognize_roi(task_id: str, req: ReRecognizeRoiRequest) -> Dict[str, Any]
             "status": "success" if atoms_list else "failed_no_atoms",
             "has_scaffold": len(atoms_list) > 0,
             "warning": None if len(atoms_list) > 0 else "Failed to recognize chemical atoms/scaffold in specified ROI",
-        }
+        })
         role = classify_molecule_role(mol_dict)
         mol_dict["role"] = role
         mol_dict["is_scaffold"] = (role == "scaffold")

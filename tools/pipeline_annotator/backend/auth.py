@@ -26,7 +26,6 @@ log = logging.getLogger(__name__)
 DEFAULT_OPERATOR_PASSWORD = os.environ.get("ANNOTATOR_PASSWORD", "markush2026")
 DEFAULT_ALLOWED_SUBNETS = os.environ.get("ANNOTATOR_ALLOWED_SUBNETS", "")
 
-
 def _idle_timeout_seconds() -> float:
     """Operator lease inactivity timeout in seconds (default: 480s / 8 min)."""
     try:
@@ -35,9 +34,7 @@ def _idle_timeout_seconds() -> float:
     except ValueError:
         return 480.0
 
-
 HEARTBEAT_TIMEOUT_SECONDS = _idle_timeout_seconds()
-
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 
 
@@ -252,11 +249,9 @@ class AuthManager:
 # Global singleton
 auth_manager = AuthManager()
 
-
 def _trust_forwarded_for() -> bool:
     """是否采信 X-Forwarded-For (仅在可信反向代理之后才应开启)。"""
     return os.environ.get("ANNOTATOR_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
-
 
 def extract_client_ip(request: Request) -> str:
     """Extract real client IP; only trust X-Forwarded-For if ANNOTATOR_TRUST_PROXY is enabled."""
@@ -265,7 +260,6 @@ def extract_client_ip(request: Request) -> str:
         if forwarded:
             return forwarded.split(",")[0].strip()
     return request.client.host if request.client else "127.0.0.1"
-
 
 def extract_token(request: Request) -> Optional[str]:
     """Extract auth token from headers or cookies."""
@@ -284,9 +278,9 @@ def verify_operator_permission(request: Request):
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return True
 
-    # Exclude login and status check endpoints
+    # Exclude login, status check, and demo endpoints
     path = request.url.path
-    if path.startswith("/api/auth/"):
+    if path.startswith("/api/auth/") or path.startswith("/api/demo/"):
         return True
 
     client_ip = extract_client_ip(request)

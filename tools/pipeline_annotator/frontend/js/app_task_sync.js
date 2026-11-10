@@ -96,28 +96,31 @@
           const sepData = await API.getStageData(taskId, 'separator').catch(() => null);
           if (sepData) this.renderSeparatorStage(sepData);
         }
+        const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
         const msg = isArchived
-          ? (window.MRI18n ? window.MRI18n.t('storageBox.toastArchived', '已移入收纳箱') : '已移入收纳箱')
-          : (window.MRI18n ? window.MRI18n.t('storageBox.toastUnarchived', '已移出收纳箱并设为有用页面') : '已移出收纳箱并设为有用页面');
+          ? (window.MRI18n ? window.MRI18n.t('storageBox.toastArchived', '已移入收纳箱', 'Moved to storage box') : 'Moved to storage box')
+          : (window.MRI18n ? window.MRI18n.t('storageBox.toastUnarchived', '已移出收纳箱并设为有用页面', 'Restored from storage box as active page') : 'Restored from storage box as active page');
         this.showToast(msg, 'success', 2000);
       } catch (err) {
-        this.showToast(`更新收纳箱状态失败: ${err.message}`, 'error', 3000);
+        const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+        this.showToast(isEn ? `Failed to update storage box: ${err.message}` : `更新收纳箱状态失败: ${err.message}`, 'error', 3000);
       }
     },
 
     async deleteTask(taskId) {
       const task = this.tasks.find(t => t.id === taskId);
       const taskName = task ? task.image_name : taskId;
-      if (!confirm(`确定彻底移除并丢弃任务 [${taskName}]？`)) return;
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+      if (!confirm(isEn ? `Permanently remove and discard task [${taskName}]?` : `确定彻底移除并丢弃任务 [${taskName}]？`)) return;
       try {
         await API.deleteTask(taskId);
-        this.showToast(`已移除任务 [${taskName}]`, 'success', 2000);
+        this.showToast(isEn ? `Removed task [${taskName}]` : `已移除任务 [${taskName}]`, 'success', 2000);
         if (this.taskMolecules) delete this.taskMolecules[taskId];
         await this.refreshTaskList();
         if (this.tasks.length === 0) this.showWelcomeView();
         else if (this.currentTaskIndex >= this.tasks.length) this.selectTask(this.tasks.length - 1);
       } catch (err) {
-        this.showToast(`移除任务失败: ${err.message}`, 'error', 3000);
+        this.showToast(isEn ? `Failed to remove task: ${err.message}` : `移除任务失败: ${err.message}`, 'error', 3000);
       }
     },
 
@@ -202,19 +205,16 @@
 
       const confirmedCount = counts.confirmed;
       const predictedCount = counts.predicted;
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
       if (textEl) {
         if (predictedCount > 0 && confirmedCount < total) {
-          textEl.textContent = tr(
-            'progress.statsWithPredicted',
-            `${confirmedCount} / ${total} 已复核 (已预测 ${confirmedCount + predictedCount})`,
-            `${confirmedCount} / ${total} Approved (${confirmedCount + predictedCount} Predicted)`
-          );
+          textEl.textContent = isEn
+            ? `${confirmedCount} / ${total} Approved (${confirmedCount + predictedCount} Predicted)`
+            : `${confirmedCount} / ${total} 已复核 (已预测 ${confirmedCount + predictedCount})`;
         } else {
-          textEl.textContent = tr(
-            'progress.statsCompleted',
-            `${confirmedCount} / ${total} 已复核`,
-            `${confirmedCount} / ${total} Completed`
-          );
+          textEl.textContent = isEn
+            ? `${confirmedCount} / ${total} Completed`
+            : `${confirmedCount} / ${total} 已复核`;
         }
       }
       if (pctBadge) {
@@ -222,11 +222,11 @@
         if (reviewPct === 0 && predictedCount > 0) {
           const predPct = Math.round(((confirmedCount + predictedCount) / total) * 100);
           pctBadge.textContent = `${predPct}%`;
-          pctBadge.title = tr('prog.predictedRatio', `预测完成度: ${predPct}%`, `Prediction: ${predPct}%`);
+          pctBadge.title = isEn ? `Prediction: ${predPct}%` : `预测完成度: ${predPct}%`;
           pctBadge.classList.add('badge-predicted');
         } else {
           pctBadge.textContent = `${reviewPct}%`;
-          pctBadge.title = tr('prog.reviewRatio', `复核完成度: ${reviewPct}%`, `Review: ${reviewPct}%`);
+          pctBadge.title = isEn ? `Review: ${reviewPct}%` : `复核完成度: ${reviewPct}%`;
           pctBadge.classList.remove('badge-predicted');
         }
       }
@@ -362,20 +362,22 @@
     },
 
     prevTask() {
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
       if (this.currentTaskIndex > 0) {
         this.selectTask(this.currentTaskIndex - 1);
-        this.showToast(`切换至上一任务: ${this.getCurrentTask()?.image_name}`, 'info', 1800);
+        this.showToast(isEn ? `Switched to previous task: ${this.getCurrentTask()?.image_name}` : `切换至上一任务: ${this.getCurrentTask()?.image_name}`, 'info', 1800);
       } else {
-        this.showToast('已是第一张待审图片', 'warning', 1800);
+        this.showToast(isEn ? 'Already at the first task' : '已是第一张待审图片', 'warning', 1800);
       }
     },
 
     nextTask() {
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
       if (this.currentTaskIndex < this.tasks.length - 1) {
         this.selectTask(this.currentTaskIndex + 1);
-        this.showToast(`切换至下一任务: ${this.getCurrentTask()?.image_name}`, 'info', 1800);
+        this.showToast(isEn ? `Switched to next task: ${this.getCurrentTask()?.image_name}` : `切换至下一任务: ${this.getCurrentTask()?.image_name}`, 'info', 1800);
       } else {
-        this.showToast('已是最后一张待审图片', 'warning', 1800);
+        this.showToast(isEn ? 'Already at the last task' : '已是最后一张待审图片', 'warning', 1800);
       }
     },
 

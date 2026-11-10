@@ -4,12 +4,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from markushreco.core.utils.geometry import box_iou
+from tools.pipeline_annotator.backend.batch_items import build_mol_items, build_separator_items
+from tools.pipeline_annotator.backend.confirm_guard import ConfirmationRejected, ensure_stage_produced_data
 from tools.pipeline_annotator.backend.dag import DAG_DOWNSTREAM_ALL, DAGResolver
 from tools.pipeline_annotator.backend.gpu_memory import smart_clean_gpu_memory
 from tools.pipeline_annotator.backend.orchestrator import TaskOrchestrator
-from tools.pipeline_annotator.backend.pdf_utils import ensure_page_image_ready
 from tools.pipeline_annotator.backend.scheduler import PRIORITY_PREEMPT
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
+from tools.pipeline_annotator.backend.stage_merge import merge_confirm_payload
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,11 @@ class BatchExecutor:
                         "stage": stage_name, "status": StageStatus.RUNNING.value, "version": exp_ver,
                     })
                 outputs = run_batch_fn(items)
+                if len(outputs) != len(items):
+                    # Unaligned results would silently leave the tail tasks in RUNNING.
+                    raise RuntimeError(
+                        f"batch stage {stage_name} returned {len(outputs)} results for {len(items)} inputs"
+                    )
 
             for (t, exp_ver), output in zip(valid_tasks, outputs):
                 task_id = getattr(t, "id", None) or t["id"]
@@ -93,7 +100,7 @@ class BatchExecutor:
                         postprocess_fn(task_id, exp_ver, output, session_id)
                 except Exception as item_err:
                     log.error(f"Task {task_id} failed in isolated fallback: {item_err}")
-                    engine.storage.update_stage_status(task_id, stage_name, StageStatus.FAILED)
+                    engine.storage.update_stage_status(task_id, stage_name, StageStatus.FAILED, error=str(item_err))
                     engine.storage.update_task_status(task_id, TaskStatus.FAILED)
                     engine.broadcast_event("stage_status", {
                         "task_id": task_id, "stage": stage_name,
@@ -109,15 +116,9 @@ class BatchExecutor:
     def run_separator_batch_sync(cls, engine: Any, valid_tasks: List[Tuple[Any, int]]):
         if not valid_tasks:
             return
-        items = []
-        for t, _ in valid_tasks:
-            tid = getattr(t, "id", None) or (t["id"] if hasattr(t, "__getitem__") else str(t))
-            tdict = engine.storage.get_task(tid) or {}
-            td = Path(tdict.get("task_dir") or getattr(t, "task_dir", "."))
-            ip = tdict.get("image_path") or getattr(t, "image_path", "")
-            if ip:
-                ensure_page_image_ready(str(ip), timeout=5.0)
-            items.append({"task_dir": td, "image_path": ip})
+        items, runnable = build_separator_items(engine, valid_tasks)
+        if not runnable:
+            return
 
         def _post(task_id: str, exp_ver: int, output: dict, session_id: str):
             engine.storage.update_stage_status(task_id, StageName.SEPARATOR.value, StageStatus.AWAITING_REVIEW)
@@ -134,24 +135,15 @@ class BatchExecutor:
                 DAGResolver.schedule_downstream_in_background_mode(engine, task_id, StageName.SEPARATOR.value)
             DAGResolver.feed_next_downstream_tasks(engine, session_id)
 
-        cls._execute_batch_stage(engine, valid_tasks, StageName.SEPARATOR.value, items, engine.runner.run_separator_batch, _post)
+        cls._execute_batch_stage(engine, runnable, StageName.SEPARATOR.value, items, engine.runner.run_separator_batch, _post)
 
     @classmethod
     def run_mol_batch_sync(cls, engine: Any, valid_tasks: List[Tuple[Any, int]]):
         if not valid_tasks:
             return
-        items = []
-        for t, _ in valid_tasks:
-            tid = getattr(t, "id", None) or (t["id"] if hasattr(t, "__getitem__") else str(t))
-            tdict = engine.storage.get_task(tid) or {}
-            td = Path(tdict.get("task_dir") or getattr(t, "task_dir", "."))
-            ip = tdict.get("image_path") or getattr(t, "image_path", "")
-            sd = engine.runner._ensure_separator_data_if_active(tid, tdict, ip, td)
-            if sd is None:
-                sd = {"boxes": [{"id": 0, "bbox": [0, 0, 0, 0], "crop_path": ip, "label": "MOL_00"}]}
-            if not sd.get("image_path"):
-                sd["image_path"] = ip
-            items.append({"task_dir": td, "separator_data": sd, "image_path": ip})
+        items, runnable = build_mol_items(engine, valid_tasks)
+        if not runnable:
+            return
 
         def _post(task_id: str, exp_ver: int, output: dict, session_id: str):
             mols = output.get("molecules", [])
@@ -173,7 +165,7 @@ class BatchExecutor:
                 DAGResolver.schedule_downstream_in_background_mode(engine, task_id, StageName.MOL.value)
                 DAGResolver.feed_next_downstream_tasks(engine, session_id)
 
-        cls._execute_batch_stage(engine, valid_tasks, StageName.MOL.value, items, engine.runner.run_mol_batch, _post)
+        cls._execute_batch_stage(engine, runnable, StageName.MOL.value, items, engine.runner.run_mol_batch, _post)
 
     @staticmethod
     def _calc_bbox_iou(b1: List[float], b2: List[float]) -> float:
@@ -350,6 +342,20 @@ class BatchExecutor:
         session = engine.storage.get_session(task["session_id"])
         active_stages = session.active_stages if session else []
 
+        if modified_data is not None:
+            # Confirming a stage that is still running makes engine._run_stage_sync drop the
+            # freshly computed output (it skips saving once the record is CONFIRMED), so the
+            # page keeps the workbench view and silently loses the inference.
+            record = engine.storage.get_stage_record(task_id, stage_name) or {}
+            if str(record.get("status") or "") == StageStatus.RUNNING.value:
+                raise ConfirmationRejected(
+                    f"{stage_name} is still running for task {task_id}; saving now would discard the "
+                    "inference result. Wait for the stage to finish, then review it."
+                )
+            # The workbench view of an unrun doc stage is built from molecule boxes;
+            # confirming that view would freeze "done" onto a stage that never ran.
+            ensure_stage_produced_data(engine, task_id, stage_name, modified_data)
+
         recalc_compound = True
         if isinstance(modified_data, dict) and "recalc_compound" in modified_data:
             recalc_compound = bool(modified_data.pop("recalc_compound"))
@@ -366,6 +372,11 @@ class BatchExecutor:
         data_to_save = modified_data
         if data_to_save is None:
             data_to_save = engine.storage.load_stage_data(task_id, stage_name, prefer_confirmed=False) or {}
+        else:
+            # The editor posts only the list it owns; merge so the stage keeps the
+            # rest of what it produced (image_path, doc_pipeline, full_text, ...).
+            existing = engine.storage.load_stage_data(task_id, stage_name, prefer_confirmed=False) or {}
+            data_to_save = merge_confirm_payload(stage_name, existing, data_to_save)
 
         data_to_save["is_confirmed"] = True
         engine.storage.save_stage_data(task_id, stage_name, data_to_save, is_confirmed=True)
@@ -390,7 +401,9 @@ class BatchExecutor:
                 doc_rec = engine.storage.get_stage_record(task_id, StageName.DOC.value)
                 if doc_rec and doc_rec.get("confirmed_data_path"):
                     synced_doc = engine.storage.load_stage_data(task_id, StageName.DOC.value, prefer_confirmed=False)
-                    if synced_doc:
+                    # Only re-confirm data the document stage actually produced; a doc
+                    # record with run_version 0 holds a synthesised workbench view.
+                    if synced_doc and int(doc_rec.get("run_version") or 0) > 0 and synced_doc.get("doc_pipeline"):
                         synced_doc["is_confirmed"] = True
                         engine.storage.save_stage_data(task_id, StageName.DOC.value, synced_doc, is_confirmed=True)
             if stage_name in (StageName.MOL.value, StageName.DOC.value, StageName.DOC_OCR.value) and is_modified:

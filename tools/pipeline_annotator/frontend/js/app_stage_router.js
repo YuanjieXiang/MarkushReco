@@ -25,13 +25,17 @@
 
     async buildUnifiedWorkbenchData(taskId) {
       const task = this.tasks?.find(t => t.id === taskId) || this.getCurrentTask();
+      const sepSt = task?.stage_statuses?.separator;
+      const sepStageReady = !sepSt || ['awaiting_review', 'confirmed'].includes(sepSt);
       const molSt = task?.stage_statuses?.mol;
       const molStageReady = !molSt || ['awaiting_review', 'confirmed'].includes(molSt);
+      const docSt = task?.stage_statuses?.doc || task?.stage_statuses?.doc_ocr || task?.stage_statuses?.doc_layout;
+      const docStageReady = !docSt || ['awaiting_review', 'confirmed'].includes(docSt);
       const active = this.currentSession ? (this.currentSession.active_stages || []) : ['separator', 'mol', 'doc', 'compound'];
       const hasDoc = active.includes('doc') || active.includes('doc_ocr') || active.includes('doc_layout');
       const [docData, sepData, molData] = await Promise.all([
-        hasDoc ? API.getStageData(taskId, 'doc').catch(() => null) : Promise.resolve(null),
-        active.includes('separator') ? API.getStageData(taskId, 'separator').catch(() => null) : Promise.resolve(null),
+        (hasDoc && docStageReady) ? API.getStageData(taskId, 'doc').catch(() => null) : Promise.resolve(null),
+        (active.includes('separator') && sepStageReady) ? API.getStageData(taskId, 'separator').catch(() => null) : Promise.resolve(null),
         (active.includes('mol') && molStageReady) ? API.getStageData(taskId, 'mol').catch(() => null) : Promise.resolve(null),
       ]);
       this.stageData = {

@@ -162,24 +162,53 @@ def resolve_scaffold_relations(
                 cand_scaffolds.append(m)
     # Note: ordinary molecules never link to tables; if page lacks backbone, tables remain unlinked
 
-    # Hungarian Coreference Matching for in-figure text labels
+    # Coreference Matching for in-figure text labels (Directional Proximity + Hungarian Fallback)
     links: List[CoreferenceLink] = []
     text_to_scaffold: Dict[int, int] = {}
 
     if cand_mols and norm_texts:
         try:
-            extractor = _get_relation_extractor(min_match_prob=0.30)
-            links = extractor.match_structures_and_labels(
-                mol_boxes=[{"bbox": m["bbox"], "idx": m["idx"]} for m in cand_mols],
-                label_boxes=[{"bbox": t["bbox"], "text": t["text"], "idx": t["idx"]} for t in norm_texts],
+            from markushreco.vision.document.directional_coref import bind_directional_proximity
+
+            dir_links = bind_directional_proximity(
+                molecules=cand_mols,
+                text_boxes=norm_texts,
                 img_shape=(int(h), int(w)),
+                allow_1_to_n_scaffolds=True,
             )
-            for link in links:
-                orig_mol_idx = cand_mols[link.mol_idx]["idx"]
-                orig_lbl_idx = norm_texts[link.label_idx]["idx"]
+            for dl in dir_links:
+                orig_mol_idx = cand_mols[dl["mol_idx"]]["idx"]
+                orig_lbl_idx = norm_texts[dl["label_idx"]]["idx"]
                 text_to_scaffold[orig_lbl_idx] = orig_mol_idx
-        except Exception as e_hungarian:
-            log.warning("Hungarian bipartite matching error: %s", e_hungarian)
+                links.append(
+                    CoreferenceLink(
+                        mol_idx=dl["mol_idx"],
+                        label_idx=dl["label_idx"],
+                        mol_bbox=dl["mol_bbox"],
+                        label_bbox=dl["label_bbox"],
+                        label_text=dl["label_text"],
+                        confidence=dl["confidence"],
+                        status=dl.get("status", "MATCHED"),
+                    )
+                )
+
+            # Fallback to ML ChemicalRelationExtractor for remaining unlinked text items
+            unmatched_texts = [t for t in norm_texts if t["idx"] not in text_to_scaffold]
+            if unmatched_texts:
+                extractor = _get_relation_extractor(min_match_prob=0.30)
+                ml_links = extractor.match_structures_and_labels(
+                    mol_boxes=[{"bbox": m["bbox"], "idx": m["idx"]} for m in cand_mols],
+                    label_boxes=[{"bbox": t["bbox"], "text": t["text"], "idx": t["idx"]} for t in unmatched_texts],
+                    img_shape=(int(h), int(w)),
+                )
+                for link in ml_links:
+                    orig_mol_idx = cand_mols[link.mol_idx]["idx"]
+                    orig_lbl_idx = unmatched_texts[link.label_idx]["idx"]
+                    if orig_lbl_idx not in text_to_scaffold:
+                        text_to_scaffold[orig_lbl_idx] = orig_mol_idx
+                        links.append(link)
+        except Exception as e_coref:
+            log.warning("Coreference matching error: %s", e_coref)
 
     # 6. Map tables to candidate Markush scaffolds using chemical domain prior (1-to-many supported)
     table_to_scaffold: Dict[int, int] = {}

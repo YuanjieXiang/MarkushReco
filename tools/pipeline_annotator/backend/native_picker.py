@@ -43,7 +43,7 @@ except Exception as e:
             [sys.executable, "-c", script],
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode == 0 and proc.stdout.strip():
@@ -76,7 +76,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{
             ["powershell", "-STA", "-NoProfile", "-Command", ps_cmd],
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         out = proc.stdout.strip()
@@ -136,7 +136,7 @@ except Exception as e:
             [sys.executable, "-c", script],
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode == 0 and proc.stdout.strip():
@@ -180,7 +180,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{
             ["powershell", "-STA", "-NoProfile", "-Command", ps_cmd],
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]

@@ -393,7 +393,6 @@
           this.stageData.mol = { molecules: mols };
           this.taskMolecules[task.id] = mols;
           await window.API.confirmStage(task.id, 'mol', { molecules: mols });
-          if (Array.isArray(this.stageData?.doc?.regions)) await window.API.confirmStage(task.id, 'doc', { regions: this.stageData.doc.regions }).catch(() => {});
           this.updateTaskPill?.(task.id, 'mol', 'confirmed');
         } catch (err) { console.warn('Auto-save on molecule lock failed:', err); }
       }

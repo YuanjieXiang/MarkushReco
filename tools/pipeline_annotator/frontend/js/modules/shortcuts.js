@@ -184,28 +184,32 @@
     },
 
     fitScreen() {
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+      const msg = isEn ? 'Fitted canvas to view' : '已自适应画布视野';
       if (this.currentStage === 'separator' && this.boxEditor) {
         this.boxEditor.fitToScreen();
-        this.showToast('已自适应画布视野', 'info', 1000);
+        this.showToast(msg, 'info', 1000);
       } else if (this.currentStage === 'mol' && this.canvasEngine) {
         this.canvasEngine.fitToScreen();
-        this.showToast('已自适应画布视野', 'info', 1000);
+        this.showToast(msg, 'info', 1000);
       } else if ((this.currentStage === 'doc' || this.currentStage === 'doc_layout' || this.currentStage === 'doc_ocr') && this.docBoxEditor) {
         this.docBoxEditor.fitToScreen();
-        this.showToast('已自适应画布视野', 'info', 1000);
+        this.showToast(msg, 'info', 1000);
       }
     },
 
     actualSize() {
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+      const msg = isEn ? 'Reset to 1:1 actual pixels' : '已重置为 1:1 实际物理像素';
       if (this.currentStage === 'separator' && this.boxEditor) {
         this.boxEditor.resetZoom();
-        this.showToast('已重置为 1:1 实际物理像素', 'info', 1000);
+        this.showToast(msg, 'info', 1000);
       } else if (this.currentStage === 'mol' && this.canvasEngine) {
         this.canvasEngine.resetZoom();
-        this.showToast('已重置为 1:1 实际物理像素', 'info', 1000);
+        this.showToast(msg, 'info', 1000);
       } else if ((this.currentStage === 'doc' || this.currentStage === 'doc_layout' || this.currentStage === 'doc_ocr') && this.docBoxEditor) {
         this.docBoxEditor.resetZoom();
-        this.showToast('已重置为 1:1 实际物理像素', 'info', 1000);
+        this.showToast(msg, 'info', 1000);
       }
     },
 

@@ -275,11 +275,13 @@ class CompoundAdapter:
                         sub_sym = str(ru.get("subscript") or "n").strip()
                         if sub_sym and sub_sym not in var_symbols:
                             var_symbols.append(sub_sym)
-                        ru_tag = f"[{ru['fragment_str']}]_{sub_sym}"
+                        frag_lbl = ru.get("fragment_str") or f"RU{ru.get('unit_index', 1)}"
+                        ru_tag = f"[{frag_lbl}]_{sub_sym}"
                         if ru_tag not in var_symbols:
                             var_symbols.append(ru_tag)
-                        if ru["summary"] not in supp_texts:
-                            supp_texts.append(ru["summary"])
+                        sum_txt = ru.get("summary")
+                        if sum_txt and sum_txt not in supp_texts:
+                            supp_texts.append(sum_txt)
 
                     scaffold_tables = [t for t in tables if m_id in _region_linked_ids(t)]
                     entries: List[SubstituentTableEntry] = []

@@ -194,6 +194,7 @@
       </div>
 
       <div id="auth-role-container" style="display:inline-flex; align-items:center; margin-right:6px;"></div>
+      <a href="/demo" class="btn btn-secondary btn-sm" style="text-decoration:none; display:inline-flex; align-items:center; gap:5px; height:24px; padding:0 8px; font-size:11px; margin-right:6px;" data-i18n-title="topbar.guestDemoTip" title="Open Guest Experience Space (HuggingFace Space Style)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 2v7.31L4.14 20a2 2 0 0 0 1.72 3h12.28a2 2 0 0 0 1.72-3L14 9.31V2"/><path d="M8.5 2h7M7 16h10"/></svg><span data-i18n="topbar.guestDemo">Guest Space</span></a>
       <span class="topbar-tag font-mono" id="topbar-session-name" data-i18n="topbar.noSession" data-i18n-title="topbar.sessionTitle" title="Currently Loaded Session">No Active Session</span>
       <span class="topbar-badge" id="topbar-mode-badge" data-i18n="topbar.noMode">No Mode Selected</span>
       <button type="button" class="btn-topbar-icon" id="topbar-btn-theme" data-i18n-title="topbar.themeTip" title="Toggle Dark / Light Theme"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
@@ -496,7 +497,9 @@
           </label>
           <div class="input-with-button">
             <input type="text" id="modal-input-path" class="form-input font-mono" data-i18n-placeholder="modal.newSession.pathPlaceholder" placeholder="Click to browse folder/files, or paste local path..." autocomplete="off" spellcheck="false">
+            <input type="file" id="modal-dir-picker" webkitdirectory directory multiple style="display:none;">
             <button type="button" class="btn btn-primary btn-sm" id="modal-btn-browse-dir" data-i18n="modal.newSession.browseDir" data-i18n-title="modal.newSession.browseDirTip" title="Open system folder picker">📁 Open Folder</button>
+            <input type="file" id="modal-file-picker" accept="image/png,image/jpeg,image/bmp,image/webp,image/tiff,.pdf" multiple style="display:none;">
             <button type="button" class="btn btn-secondary btn-sm" id="modal-btn-browse-files" data-i18n="modal.newSession.browseFiles" data-i18n-title="modal.newSession.browseFilesTip" title="Select PDF documents or images">📄 Select Files</button>
           </div>
 
@@ -878,9 +881,9 @@
             <div class="form-group" style="margin-top:12px; margin-bottom:12px;">
               <label class="form-check-label" style="display:flex; align-items:center; gap:8px; cursor:pointer;">
                 <input type="checkbox" id="settings-auto-save-nav" checked style="accent-color:var(--accent-blue);">
-                <span data-i18n="modal.settings.autoSaveNav">💾 切换页面/分子时自动保存 (Auto-save on Q/E navigation)</span>
+                <span data-i18n="modal.settings.autoSaveNav">💾 Auto-save on Navigation (Q/E navigation)</span>
               </label>
-              <div class="settings-hint-box" data-i18n="modal.settings.autoSaveNavDesc" style="margin-left:24px; font-size:11px; color:var(--text-dim);">按 Q/E 或切换页面时自动保存当前标注结果。</div>
+              <div class="settings-hint-box" data-i18n="modal.settings.autoSaveNavDesc" style="margin-left:24px; font-size:11px; color:var(--text-dim);">Auto-save current annotations when navigating with Q/E or switching pages.</div>
             </div>
             <div class="form-group" style="margin-top:12px; margin-bottom:0;">
               <label class="form-label" data-i18n="modal.settings.theme">🎨 Theme</label>

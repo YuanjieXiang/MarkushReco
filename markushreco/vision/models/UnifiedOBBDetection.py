@@ -4,6 +4,7 @@ Unified detection across 3 tasks: bracket_det (brackets/subscripts), attach_det 
 Shared single-weight instance saves ~2/3 VRAM, avoiding redundant forward passes via image hash cache.
 """
 
+import threading
 from pathlib import Path
 from typing import Any, List, Tuple, Union
 
@@ -26,6 +27,8 @@ from .obb_utils import (  # noqa: F401
     deduplicate_cross_class, deduplicate_same_class, get_class_priority,
 )
 from .registry import register_detection_model
+
+_OBB_LOCK = threading.RLock()
 
 BRACKET_CLASSES = ["left_bracket", "right_bracket", "bracket_subscript"]
 ATTACH_CLASSES = ["attach", "cut", "star"]
@@ -100,49 +103,50 @@ class UnifiedOBBDetection(BaseDetectionModel):
 
     def _predict_all(self, images):
         """Execute single unified forward pass and cache predictions by image identity."""
-        img_list = images if isinstance(images, list) else [images]
-        img_ids = [id(img) for img in img_list]
-        if hasattr(self, '_cached_obb_data') and hasattr(self, '_cached_img_ids') and self._cached_img_ids == img_ids:
-            return self._cached_obb_data
-
-        norm_imgs = [_normalize_image_bgr(img) for img in img_list]
-
-        super().predict(norm_imgs)
-        use_half = bool(getattr(self.config, "use_fp16", False) and torch.cuda.is_available() and "cuda" in str(self.config.device).lower())
-        raw = self.model.predict(
-            source=norm_imgs,
-            conf=min(self.bracket_conf, self.attach_conf, self.text_conf),
-            iou=min(self.bracket_iou, self.attach_iou, self.text_iou),
-            imgsz=self.imgsz,
-            agnostic_nms=self.agnostic_nms,
-            augment=self.augment,
-            verbose=self.verbose,
-            device=self.config.device,
-            half=use_half,
-        )
-
-        obb_data: List[dict] = []
-        for r in raw:
-            if r.obb is not None and len(r.obb) > 0:
-                obb_data.append({
-                    'corners': r.obb.xyxyxyxy.cpu().numpy().copy(),
-                    'cls': r.obb.cls.cpu().numpy().astype(int).copy(),
-                    'conf': r.obb.conf.cpu().numpy().copy(),
-                })
-            else:
-                obb_data.append({
-                    'corners': np.empty((0, 4, 2), dtype=np.float32),
-                    'cls': np.empty((0,), dtype=int),
-                    'conf': np.empty((0,), dtype=np.float32),
-                })
-
-        _deduplicate_same_class(obb_data, iou_threshold=self.same_class_iou, containment_threshold=self.same_class_containment)
-        _deduplicate_cross_class(obb_data, iou_threshold=self.cross_class_iou)
-
-        self._cached_obb_data = obb_data
-        self._cached_img_ids = img_ids
-        return obb_data
-
+        with _OBB_LOCK:
+            img_list = images if isinstance(images, list) else [images]
+            img_ids = [id(img) for img in img_list]
+            if hasattr(self, '_cached_obb_data') and hasattr(self, '_cached_img_ids') and self._cached_img_ids == img_ids:
+                return self._cached_obb_data
+    
+            norm_imgs = [_normalize_image_bgr(img) for img in img_list]
+    
+            super().predict(norm_imgs)
+            use_half = bool(getattr(self.config, "use_fp16", False) and torch.cuda.is_available() and "cuda" in str(self.config.device).lower())
+            raw = self.model.predict(
+                source=norm_imgs,
+                conf=min(self.bracket_conf, self.attach_conf, self.text_conf),
+                iou=min(self.bracket_iou, self.attach_iou, self.text_iou),
+                imgsz=self.imgsz,
+                agnostic_nms=self.agnostic_nms,
+                augment=self.augment,
+                verbose=self.verbose,
+                device=self.config.device,
+                half=use_half,
+            )
+    
+            obb_data: List[dict] = []
+            for r in raw:
+                if r.obb is not None and len(r.obb) > 0:
+                    obb_data.append({
+                        'corners': r.obb.xyxyxyxy.cpu().numpy().copy(),
+                        'cls': r.obb.cls.cpu().numpy().astype(int).copy(),
+                        'conf': r.obb.conf.cpu().numpy().copy(),
+                    })
+                else:
+                    obb_data.append({
+                        'corners': np.empty((0, 4, 2), dtype=np.float32),
+                        'cls': np.empty((0,), dtype=int),
+                        'conf': np.empty((0,), dtype=np.float32),
+                    })
+    
+            _deduplicate_same_class(obb_data, iou_threshold=self.same_class_iou, containment_threshold=self.same_class_containment)
+            _deduplicate_cross_class(obb_data, iou_threshold=self.cross_class_iou)
+    
+            self._cached_obb_data = obb_data
+            self._cached_img_ids = img_ids
+            return obb_data
+    
     def predict_all_unified(self, images) -> Tuple[List[SimpleResults], List[List[dict]], List[SimpleResults]]:
         """Predict brackets, attachment points, and text in a single unified pass."""
         obb_data_list = self._predict_all(images if isinstance(images, list) else [images])

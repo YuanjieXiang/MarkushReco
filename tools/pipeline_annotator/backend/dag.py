@@ -4,8 +4,8 @@ from typing import Any, Dict, List
 from tools.pipeline_annotator.backend.orchestrator import (
     SPECULATIVE_WINDOW_SIZE,
     TaskOrchestrator,
-    _READY_STATUSES,
 )
+from tools.pipeline_annotator.backend.stage_graph import READY_STAGE_STATUSES, advance_task
 from tools.pipeline_annotator.backend.scheduler import PRIORITY_FOCUS
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
 
@@ -71,35 +71,18 @@ class DAGResolver:
                         engine.storage.update_stage_status(task_id, s, StageStatus.SKIPPED)
                 DAGResolver.check_task_completed(engine, task_id, active_stages)
                 return
-            TaskOrchestrator.unlock_after_separator(
-                engine, task_id, active_stages, priority=PRIORITY_FOCUS, force=True
-            )
 
-        elif completed_stage == StageName.DOC_LAYOUT.value:
-            if StageName.DOC_OCR.value in active_stages:
-                engine.schedule_stage(task_id, StageName.DOC_OCR.value, priority=PRIORITY_FOCUS, force=True)
-            elif StageName.COMPOUND.value in active_stages:
-                if TaskOrchestrator.is_compound_ready(engine, task_id, active_stages, require_confirmed=not auto_advance):
-                    engine.schedule_stage(task_id, StageName.COMPOUND.value, priority=PRIORITY_FOCUS, force=True)
+        # 数据合并侧效应（不是调度）：doc 需要 mol 的分子/原子信息才能绑定文本。
+        if completed_stage in (StageName.MOL.value, StageName.DOC.value, StageName.DOC_OCR.value):
+            TaskOrchestrator.sync_mol_doc_relations(engine, task_id, active_stages)
 
-        elif completed_stage in (StageName.MOL.value, StageName.DOC.value, StageName.DOC_OCR.value):
-            if completed_stage == StageName.MOL.value:
-                doc_target = (
-                    StageName.DOC_LAYOUT.value if StageName.DOC_LAYOUT.value in active_stages
-                    else (StageName.DOC.value if StageName.DOC.value in active_stages else None)
-                )
-                if doc_target:
-                    rec_doc = engine.storage.get_stage_record(task_id, doc_target)
-                    if not rec_doc or rec_doc.get("status") not in _READY_STATUSES:
-                        engine.schedule_stage(task_id, doc_target, priority=PRIORITY_FOCUS, force=True)
-                TaskOrchestrator.sync_mol_doc_relations(engine, task_id, active_stages)
-            if StageName.COMPOUND.value in active_stages:
-                if TaskOrchestrator.is_compound_ready(engine, task_id, active_stages, require_confirmed=not auto_advance):
-                    cmpd_rec = engine.storage.get_stage_record(task_id, StageName.COMPOUND.value)
-                    if not cmpd_rec or cmpd_rec.get("status") not in (
-                        StageStatus.CONFIRMED.value, StageStatus.AWAITING_REVIEW.value
-                    ):
-                        engine.schedule_stage(task_id, StageName.COMPOUND.value, priority=PRIORITY_FOCUS, force=True)
+        # 调度决策只有一处：stage_graph.next_stages / advance_task。
+        advance_task(
+            engine, task_id, active_stages,
+            priority=PRIORITY_FOCUS, force=True,
+            compound_require_confirmed=not auto_advance,
+            before_compound=lambda: TaskOrchestrator.sync_mol_doc_relations(engine, task_id, active_stages),
+        )
 
         DAGResolver.check_task_completed(engine, task_id, active_stages)
         if auto_advance and session_id:
@@ -181,7 +164,7 @@ class DAGResolver:
             return
 
         all_ready = all(
-            t.stage_statuses.get(s) in (StageStatus.AWAITING_REVIEW, StageStatus.CONFIRMED, StageStatus.SKIPPED)
+            t.stage_statuses.get(s) in READY_STAGE_STATUSES
             for s in active_stages
         )
         if all_ready:
