@@ -10,8 +10,11 @@ Includes:
 
 from __future__ import annotations
 
+import logging
 import re
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 # Trailing H patterns: [NH] / [NH2] / [CH3] / [OH] / [SH] ... (element + explicit H, without charge/isotope/radical)
 _EXPLICIT_H_TAIL_RE = re.compile(r"^\[([A-Z][a-z]?)(H\d?)\]$")
@@ -20,6 +23,8 @@ _EXPLICIT_H_HEAD_RE = re.compile(r"^\[H\d*([A-Z])\]$")
 
 from markushreco.core.constants import (
     COMMON_ORGANIC_ELEMENTS as _H_NORMALIZABLE_ELEMENTS,
+    EXCLUDED_HEAVY_RADIOACTIVE_ELEMENTS,
+    is_markush_rgroup_label,
     get_max_heavy_degree,
 )
 
@@ -189,9 +194,45 @@ def normalize_chirality(mol_pred: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
     return mol_pred, changed
 
 
+def prune_excluded_heavy_elements(mol_pred: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
+    """Prune and remap impossible radioactive/actinide/lanthanide elements in drug Markush scaffolds.
+
+    Rules:
+    1. If symbol is 'Ra', 'U', etc., representing Markush variables (R_a, U),
+       normalize to Markush placeholders to prevent RDKit parser failure on Radium/Uranium;
+    2. Otherwise restore unparseable radioactive heavy atoms to base carbon 'C'.
+    """
+    atoms = mol_pred.get("atoms", [])
+    if not atoms:
+        return mol_pred, 0
+
+    count = 0
+    for a in atoms:
+        raw_sym = str(a.get("atom_symbol", a.get("symbol", ""))).strip("[]").strip()
+        raw_lbl = str(a.get("label", "")).strip("[]").strip()
+        target_sym = raw_lbl or raw_sym
+
+        if target_sym in EXCLUDED_HEAVY_RADIOACTIVE_ELEMENTS:
+            count += 1
+            if is_markush_rgroup_label(target_sym):
+                a["atom_symbol"] = "*"
+                a["label"] = target_sym
+                a["attachment_point"] = True
+                logger.debug("Heavy element pruning: remap %s to Markush variable (*, label=%s)", target_sym, target_sym)
+            else:
+                a["atom_symbol"] = "C"
+                if "symbol" in a:
+                    a["symbol"] = "C"
+                a["label"] = ""
+                logger.debug("Heavy element pruning: fallback impossible heavy element %s to C", target_sym)
+
+    return mol_pred, count
+
+
 __all__ = [
     "dedup_coincident_atoms",
     "normalize_explicit_hydrogen",
+    "prune_excluded_heavy_elements",
     "normalize_chirality",
     "_H_NORMALIZABLE_ELEMENTS",
 ]

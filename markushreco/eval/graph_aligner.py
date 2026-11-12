@@ -185,68 +185,69 @@ def align_markush_graphs(
     g_rings = [list(r) for r in g_mol.GetRingInfo().AtomRings()]
     p_rings = [list(r) for r in p_mol.GetRingInfo().AtomRings()]
 
-    for r_g in g_rings:
-        sz = len(r_g)
-        bound_in_rg = {idx: g_matched[idx] for idx in r_g if idx in g_matched}
-        cand_p_rings = [r_p for r_p in p_rings if len(r_p) == sz]
-        if not cand_p_rings:
-            continue
+    if len(p_rings) <= 30 and len(g_rings) <= 30:
+        for r_g in g_rings:
+            sz = len(r_g)
+            bound_in_rg = {idx: g_matched[idx] for idx in r_g if idx in g_matched}
+            cand_p_rings = [r_p for r_p in p_rings if len(r_p) == sz][:10]
+            if not cand_p_rings:
+                continue
 
-        best_score = -1e9
-        best_perm_map: Optional[Dict[int, int]] = None
+            best_score = -1e9
+            best_perm_map: Optional[Dict[int, int]] = None
 
-        for r_p in cand_p_rings:
-            perms = _get_ring_permutations(r_p)
-            for perm in perms:
-                # Check consistency with already bound ring atoms
-                consistent = True
-                for g_idx, p_idx in bound_in_rg.items():
-                    pos_in_rg = r_g.index(g_idx)
-                    if perm[pos_in_rg] != p_idx:
-                        consistent = False
-                        break
-                if not consistent:
-                    continue
+            for r_p in cand_p_rings:
+                perms = _get_ring_permutations(r_p)
+                for perm in perms:
+                    # Check consistency with already bound ring atoms
+                    consistent = True
+                    for g_idx, p_idx in bound_in_rg.items():
+                        pos_in_rg = r_g.index(g_idx)
+                        if perm[pos_in_rg] != p_idx:
+                            consistent = False
+                            break
+                    if not consistent:
+                        continue
 
-                score = 0
-                for i_pos in range(sz):
-                    ag = g_mol.GetAtomWithIdx(r_g[i_pos])
-                    ap = p_mol.GetAtomWithIdx(perm[i_pos])
-                    if ag.GetSymbol() == ap.GetSymbol():
-                        score += 6
-                    if ag.GetDegree() == ap.GetDegree():
-                        score += 3
+                    score = 0
+                    for i_pos in range(sz):
+                        ag = g_mol.GetAtomWithIdx(r_g[i_pos])
+                        ap = p_mol.GetAtomWithIdx(perm[i_pos])
+                        if ag.GetSymbol() == ap.GetSymbol():
+                            score += 6
+                        if ag.GetDegree() == ap.GetDegree():
+                            score += 3
 
-                    # Compare attached substituents (outside the ring)
-                    nbrs_g = [
-                        b.GetOtherAtomIdx(r_g[i_pos]) for b in ag.GetBonds()
-                        if b.GetOtherAtomIdx(r_g[i_pos]) not in r_g
-                    ]
-                    nbrs_p = [
-                        b.GetOtherAtomIdx(perm[i_pos]) for b in ap.GetBonds()
-                        if b.GetOtherAtomIdx(perm[i_pos]) not in perm
-                    ]
-                    if len(nbrs_g) == len(nbrs_p) and len(nbrs_g) > 0:
-                        score += 2
+                        # Compare attached substituents (outside the ring)
+                        nbrs_g = [
+                            b.GetOtherAtomIdx(r_g[i_pos]) for b in ag.GetBonds()
+                            if b.GetOtherAtomIdx(r_g[i_pos]) not in r_g
+                        ]
+                        nbrs_p = [
+                            b.GetOtherAtomIdx(perm[i_pos]) for b in ap.GetBonds()
+                            if b.GetOtherAtomIdx(perm[i_pos]) not in perm
+                        ]
+                        if len(nbrs_g) == len(nbrs_p) and len(nbrs_g) > 0:
+                            score += 2
 
-                    for ng in nbrs_g:
-                        sym_ng = g_mol.GetAtomWithIdx(ng).GetSymbol()
-                        lbl_ng = _normalize_label(g_labels.get(ng, ""))
-                        for np_idx in nbrs_p:
-                            sym_np = p_mol.GetAtomWithIdx(np_idx).GetSymbol()
-                            lbl_np = _normalize_label(p_labels.get(np_idx, ""))
-                            if lbl_ng and lbl_ng == lbl_np:
-                                score += 12
-                            elif sym_ng == sym_np:
-                                score += 5
+                        for ng in nbrs_g:
+                            sym_ng = g_mol.GetAtomWithIdx(ng).GetSymbol()
+                            lbl_ng = _normalize_label(g_labels.get(ng, ""))
+                            for np_idx in nbrs_p:
+                                sym_np = p_mol.GetAtomWithIdx(np_idx).GetSymbol()
+                                lbl_np = _normalize_label(p_labels.get(np_idx, ""))
+                                if lbl_ng and lbl_ng == lbl_np:
+                                    score += 12
+                                elif sym_ng == sym_np:
+                                    score += 5
 
-                if score > best_score:
-                    best_score = score
-                    best_perm_map = {r_g[i]: perm[i] for i in range(sz)}
+                    if score > best_score:
+                        best_score = score
+                        best_perm_map = {r_g[i]: perm[i] for i in range(sz)}
 
-        if best_perm_map:
-            for g_i, p_i in best_perm_map.items():
-                bind(g_i, p_i)
+            if best_perm_map:
+                for g_i, p_i in best_perm_map.items():
+                    bind(g_i, p_i)
 
     # -------------------------------------------------------------
     # Stage 4: BFS Neighbor Expansion from Confirmed Anchors

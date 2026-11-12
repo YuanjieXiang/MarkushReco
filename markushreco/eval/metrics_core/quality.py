@@ -10,6 +10,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+from markushreco.eval.degenerate_guard import is_degenerate_mol
 from markushreco.eval.metrics_core.alignment import _align_fragments_by_mcs
 from markushreco.eval.metrics_core.backbone import (
     _aromatize_via_carbon,
@@ -51,7 +52,7 @@ def compute_molecule_prediction_quality(
     }
     pred_mol = _copy_with_wildcards_as_carbon(predicted_smiles, remove_stereo=remove_stereo)
     gt_mol = _copy_with_wildcards_as_carbon(gt_smiles, remove_stereo=remove_stereo)
-    if pred_mol is None or gt_mol is None:
+    if pred_mol is None or gt_mol is None or is_degenerate_mol(pred_mol) or is_degenerate_mol(gt_mol):
         return scores
     scores["valid"] = True
     if rdMolDraw2D is not None:

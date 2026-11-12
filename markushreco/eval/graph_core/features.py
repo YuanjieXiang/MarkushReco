@@ -29,14 +29,37 @@ def _atom_feature(
     assert parsed.mol is not None
     atom = parsed.mol.GetAtomWithIdx(atom_idx)
     chiral = str(atom.GetChiralTag()) if include_stereo else ""
+    label = parsed.atom_labels.get(atom_idx, "")
+
+    if label:
+        # In a Markush graph, a labeled atom's elemental identity is its label.
+        # Placeholder atomic numbers (6 for C, 0 for *) and implicit hydrogens
+        # added by RDKit to placeholder C are unified under the label.
+        atomic_num = 0
+        h_count = 0
+    else:
+        # An unlabeled degree-1 stick anchor for an m: section (e.g. *C vs CC with m:0:...)
+        # is an attachment anchor point, whether serialized as '*' (0) or 'C' (6).
+        is_m_stick_anchor = False
+        for sec in parsed.m_sections:
+            if sec.connector == atom_idx and atom.GetDegree() == 1 and atom.GetAtomicNum() in (0, 6):
+                is_m_stick_anchor = True
+                break
+        if is_m_stick_anchor:
+            atomic_num = 0
+            h_count = 0
+        else:
+            atomic_num = atom.GetAtomicNum()
+            h_count = atom.GetTotalNumHs()
+
     return (
-        atom.GetAtomicNum(),
+        atomic_num,
         atom.GetIsAromatic(),
         atom.GetFormalCharge(),
         atom.GetIsotope(),
-        atom.GetTotalNumHs(),
+        h_count,
         chiral,
-        parsed.atom_labels.get(atom_idx, ""),
+        label,
     )
 
 

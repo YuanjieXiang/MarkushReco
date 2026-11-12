@@ -20,7 +20,14 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-WORKSPACE = Path(__file__).resolve().parents[1]
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True, errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", line_buffering=True, errors="replace")
+    except Exception:
+        pass
+
+WORKSPACE = Path(__file__).resolve().parents[2]
 if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 
@@ -29,8 +36,8 @@ ensure_molscribe_available(required=True)
 
 from markushreco.eval.evaluator import MarkushEvaluator
 from markushreco.vision.models import model_loader
-from tools.stage_gallery_processor import process_single_gallery_sample
-from tools.stage_gallery_template import render_stage_gallery_html
+from tools.stage_gallery.processor import process_single_gallery_sample
+from tools.stage_gallery.template import render_stage_gallery_html
 
 GALLERY_DIR = Path(r"E:\Desktop\planing statistics\周总结\2026.1017_stage_analysis_gallery")
 GALLERY_IMG_DIR = GALLERY_DIR / "images"
@@ -226,7 +233,7 @@ def run_stage_analysis_gallery(
     print("=" * 70, flush=True)
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description="Build 4-stage slice analysis gallery with unified chemistry depiction")
     parser.add_argument("--max_samples", type=int, default=0, help="Max samples (0 = all)")
     parser.add_argument("--dataset", type=str, default=None, help="Filter by dataset (journal, uspto_markush, ip5)")
@@ -242,3 +249,7 @@ if __name__ == "__main__":
         force=args.force,
         force_model=args.force_model,
     )
+
+
+if __name__ == "__main__":
+    main()

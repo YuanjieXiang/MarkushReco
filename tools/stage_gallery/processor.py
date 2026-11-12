@@ -31,7 +31,7 @@ from markushreco.pipeline.postprocessor import (
 )
 from markushreco.chemistry.variations.fragment_filter import filter_noise_fragments as _filter_noise_fragments
 from markushreco.pipeline.universal_repair import apply_universal_repairs
-from tools.stage_gallery_triage import classify_triage, compute_stage_diffs
+from tools.stage_gallery.triage import classify_triage, compute_stage_diffs
 
 
 def find_sample_image_path(dataset: str, name: str, workspace: Path) -> Optional[Path]:
@@ -244,6 +244,7 @@ def process_single_gallery_sample(
 
     # Stage 1: 原生预测
     s1 = copy.deepcopy(raw_pred)
+    s1 = mol_model.align_stereo_bonds_and_smiles(s1)
     col4_p = gallery_img_dir / f"{stem}_col4_stage1_raw.png"
     if force or not col4_p.exists():
         col4_overlay = visualize_mol_graph(vis_img, s1, alpha=0.70)
@@ -258,7 +259,7 @@ def process_single_gallery_sample(
         dedup_coincident_atoms_flag=True,
         filter_noise_fragments_flag=False,
         normalize_explicit_hydrogen_flag=True,
-        normalize_chiral=True,
+        normalize_chiral=False,
         prune_heavy_elements_flag=True,
     )
     col5_p = gallery_img_dir / f"{stem}_col5_stage2_universal.png"
@@ -326,7 +327,7 @@ def process_single_gallery_sample(
     )
 
     # Col 3: 最终结果 (Final) -> 标准美学 2D 布局 (优先复用已有图片)
-    col3_p = local_img_dir / f"{stem}_col3_final.png"
+    col3_p = gallery_img_dir / f"{stem}_col3_final.png"
     if force or not col3_p.exists():
         for d in [gallery_img_dir, local_img_dir]:
             try:

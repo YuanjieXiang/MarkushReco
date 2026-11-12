@@ -117,6 +117,22 @@ _ACTIVE_JOB_HANDLE = None
 def enforce_process_memory_limit(max_mb: int = 2048) -> bool:
     """Enforce a hard OS-level per-process virtual memory cap (Windows Job Object / POSIX RLIMIT_AS)."""
     global _ACTIVE_JOB_HANDLE
+    if max_mb <= 0:
+        return True
+
+    # Do not clamp test runners running multiple heavy model suites in a single process
+    if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+
+    # If CUDA is available, cuDNN and PyTorch allocate pinned host memory arenas;
+    # ensure a safe minimum of 6144 MB (6 GB) to prevent cuDNN HOST_ALLOCATION_FAILED.
+    try:
+        import torch
+        if torch.cuda.is_available():
+            max_mb = max(max_mb, 6144)
+    except Exception:
+        pass
+
     limit_bytes = int(max_mb) * 1024 * 1024
     if sys.platform == "win32":
         try:

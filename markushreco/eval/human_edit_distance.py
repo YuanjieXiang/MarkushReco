@@ -16,9 +16,9 @@ Operation Costs:
 - Position Variations (M-sections):
     - Floating bond reconnect / add / remove: 1 edit each.
 - Repeat Variations (Sg-sections):
-    - Subscript text error only: 1 edit.
-    - Bracket crossing-bonds boundary adjustment: 2 edits.
-    - Completely missing or hallucinated polymer bracket: 3 edits (2 bracket lines + 1 subscript label).
+    - Subscript text error only: 1 edit (typing / editing subscript).
+    - Bracket boundary / scope adjustment only: 1 edit (adjusting bracket scope).
+    - Completely missing or extra repeat unit: 2 edits (1 bracket scope + 1 subscript label).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from rdkit import Chem
 import logging
 logger = logging.getLogger(__name__)
 
+from markushreco.eval.degenerate_guard import is_degenerate_cxsmiles
 from markushreco.eval.graph_aligner import align_markush_graphs
 from markushreco.eval.markush_graph import parse_markush_graph, ParsedMarkushGraph
 from markushreco.eval.superatom_helper import (
@@ -156,12 +157,12 @@ def _score_mapping_edits(
             elif not scope_ok and label_ok and len(atoms_p.intersection(sg_pred.atoms)) > 0:
                 matched_g_sg.add(g_idx)
                 matched_p_sg.add(p_idx)
-                sg_edits += 2
+                sg_edits += 1  # Bracket boundary/scope adjustment: 1 edit
                 break
 
     rem_g_sg = len(g_graph.sg_sections) - len(matched_g_sg)
     rem_p_sg = len(p_graph.sg_sections) - len(matched_p_sg)
-    sg_edits += 3 * max(rem_g_sg, rem_p_sg)
+    sg_edits += 2 * max(rem_g_sg, rem_p_sg)  # 2 edits: 1 for scope + 1 for subscript
 
     total_hed = atom_edits + bond_edits + m_edits + sg_edits
     return {
@@ -199,6 +200,23 @@ def compute_human_edit_distance(
             "is_within_3_edits": False,
             "is_severe_failure": False,
             "is_outlier": False,
+        }
+
+    if is_degenerate_cxsmiles(p_raw):
+        full_cost = g_graph.mol.GetNumAtoms() + len(g_graph.m_sections) + 2 * len(g_graph.sg_sections)
+        return {
+            "hed": full_cost,
+            "atom_edits": g_graph.mol.GetNumAtoms(),
+            "bond_edits": 0,
+            "m_edits": len(g_graph.m_sections),
+            "sg_edits": 2 * len(g_graph.sg_sections),
+            "status": "invalid_pred",
+            "is_exact": False,
+            "is_within_1_edit": False,
+            "is_within_2_edits": False,
+            "is_within_3_edits": False,
+            "is_severe_failure": True,
+            "is_outlier": True,
         }
 
     # Case 1: Identical CXSMILES string
@@ -251,14 +269,14 @@ def compute_human_edit_distance(
         full_cost = (
             g_mol.GetNumAtoms()
             + len(g_graph.m_sections)
-            + 3 * len(g_graph.sg_sections)
+            + 2 * len(g_graph.sg_sections)
         )
         return {
             "hed": full_cost,
             "atom_edits": g_mol.GetNumAtoms(),
             "bond_edits": 0,
             "m_edits": len(g_graph.m_sections),
-            "sg_edits": 3 * len(g_graph.sg_sections),
+            "sg_edits": 2 * len(g_graph.sg_sections),
             "status": "invalid_pred",
             "is_exact": False,
             "is_within_1_edit": full_cost <= 1,

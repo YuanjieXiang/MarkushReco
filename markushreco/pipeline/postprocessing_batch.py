@@ -91,6 +91,11 @@ def _process_batch_postprocess(
     prune_placeholders, connect_position_variations = options.prune_placeholders, options.connect_position_variations
     include_occupied_ring_atoms = options.include_occupied_ring_atoms
 
+    corr_cfg = options.correction_config
+    if corr_cfg is None and options.correction_preset:
+        from markushreco.corrections.presets import get_preset
+        corr_cfg = get_preset(options.correction_preset)
+
     batch_len = batch_end - batch_start
     b_cxsmi: List[str] = [None] * batch_len  # type: ignore
     b_carbon: List[MolRecBenchCarbonDict] = [None] * batch_len  # type: ignore
@@ -133,6 +138,7 @@ def _process_batch_postprocess(
                 dedup_coincident_atoms=dedup_coincident_atoms,
                 normalize_explicit_hydrogen=normalize_explicit_hydrogen,
                 dedup_thr_px=dedup_thr_px,
+                correction_config=corr_cfg,
             )
         except Exception as e:
             cxsmi = f"ERROR: {str(e)}"
@@ -155,6 +161,7 @@ def _process_batch_postprocess(
                     include_occupied_ring_atoms=include_occupied_ring_atoms,
                     dedup_coincident_atoms=False,
                     normalize_explicit_hydrogen=False,
+                    correction_config=corr_cfg,
                 )
                 if _c2 and not _c2.startswith("ERROR"):
                     print(f"[INFO] {cur_img_id} Failed to serialize normalized graph; fell back to raw prediction")

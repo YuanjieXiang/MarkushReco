@@ -64,7 +64,7 @@ def _atom_prop_labels(sections: list[str]) -> dict[int, str]:
     for section in sections:
         if not section.startswith("atomProp:"):
             continue
-        for entry in section.removeprefix("atomProp:").split(":"):
+        for entry in section[len("atomProp:"):].split(":"):
             try:
                 atom_idx_text, prop, value = entry.split(".", 2)
                 atom_idx = int(atom_idx_text)
@@ -80,7 +80,7 @@ def _atom_prop_connection_points(sections: list[str]) -> tuple[int, ...]:
     for section in sections:
         if not section.startswith("atomProp:"):
             continue
-        for entry in section.removeprefix("atomProp:").split(":"):
+        for entry in section[len("atomProp:"):].split(":"):
             try:
                 atom_idx_text, prop, value = entry.split(".", 2)
                 atom_idx = int(atom_idx_text)
@@ -215,7 +215,7 @@ def _parse_component_groups(
     for section in sections:
         if not section.startswith("f:"):
             continue
-        payload = section.removeprefix("f:")
+        payload = section[len("f:"):]
         for group_text in payload.split(","):
             component_sets: list[frozenset[int]] = []
             for token in group_text.split("."):
@@ -247,7 +247,7 @@ def _parse_link_nodes(sections: list[str]) -> tuple[LinkNodeSection, ...]:
     for section in sections:
         if not section.startswith("LN:"):
             continue
-        parts = section.removeprefix("LN:").split(":", 1)
+        parts = section[len("LN:"):].split(":", 1)
         if len(parts) != 2:
             return (LinkNodeSection(center=-1, bounds=(-1, -1)),)
         try:

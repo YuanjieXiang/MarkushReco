@@ -28,6 +28,8 @@ _CURATED_ORIENTATIONS: dict[str, tuple[str, str, int]] = {
     "HOOC": ("C(=O)O", "OC(=O)", 2),
     "CO2H": ("C(=O)O", "OC(=O)", 2),
     "OMe": ("OC", "CO", 1),
+    "OCH3": ("OC", "CO", 1),
+    "H3CO": ("OC", "CO", 1),
     "MeO": ("OC", "CO", 1),
     "OEt": ("OCC", "CCO", 2),
     "EtO": ("OCC", "CCO", 2),
@@ -162,7 +164,9 @@ def _try_expand_superatom_in_cxsmiles(cxsmiles: str) -> str | None:
             return None
         labels = dollar_match.group(1).split(";")
 
-        mol = Chem.MolFromSmiles(core, Chem.SmilesParserParams())
+        params = Chem.SmilesParserParams()
+        params.removeHs = False
+        mol = Chem.MolFromSmiles(core, params)
         if not mol:
             return None
 
@@ -313,7 +317,9 @@ def normalize_unlabeled_stick_anchors(cxsmiles: str, to_wildcard: bool = True) -
     if not m_matches:
         return None
 
-    mol = Chem.MolFromSmiles(core, Chem.SmilesParserParams())
+    params = Chem.SmilesParserParams()
+    params.removeHs = False
+    mol = Chem.MolFromSmiles(core, params)
     if mol is None:
         return None
 
@@ -396,7 +402,8 @@ def normalize_unlabeled_stick_anchors(cxsmiles: str, to_wildcard: bool = True) -
 def markush_equal_with_superatom_fairness(gt_cx: str, pred_cx: str, remove_stereo: bool = True):
     """Fair superatom equivalence test: verify isomorphism after bidirectional/unidirectional expansion and anchor normalization."""
     from markushreco.eval.markush_graph import markush_graph_equal
-    if not gt_cx or not pred_cx:
+    from markushreco.eval.degenerate_guard import is_degenerate_cxsmiles
+    if not gt_cx or not pred_cx or is_degenerate_cxsmiles(pred_cx) or is_degenerate_cxsmiles(gt_cx):
         return markush_graph_equal(gt_cx or "", pred_cx or "", remove_stereo=remove_stereo)
 
     res = markush_graph_equal(gt_cx, pred_cx, remove_stereo=remove_stereo)

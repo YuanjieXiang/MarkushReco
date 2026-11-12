@@ -10,7 +10,7 @@ import logging
 import sys
 import threading
 from pathlib import Path
-from typing import Dict, Any, List, Union, Optional
+from typing import Dict, Any, List, Union, Optional, Tuple
 
 import numpy as np
 import torch
@@ -27,6 +27,12 @@ from markushreco.vision.adapters.molscribe import (
     adapt_molscribe_prediction,
     cropwhite_box,
     undo_crop_white,
+    fix_molscribe_nc_misrecognition,
+)
+from markushreco.chemistry.normalizers.chem_normalizer import (
+    dedup_coincident_atoms,
+    normalize_explicit_hydrogen,
+    prune_excluded_heavy_elements,
 )
 
 # Backward-compatible aliases
@@ -111,23 +117,60 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
             except ImportError:
                 logger.debug("SkeletonAligner not available. Skipping skeleton alignment.")
 
-        # Clean isolated fragment atoms
+        # Step 1: Default postprocessing + chemical heuristics
         for i, output in enumerate(results):
-            results[i] = self.clean_isolated_fragments(output)
-
-        # Fix stereobond direction (chiral carbon as source) and reverse-generate consistent SMILES
-        for i, output in enumerate(results):
-            results[i] = self.align_stereo_bonds_and_smiles(output)
-
-        # Unified MolScribe adapter and postprocessing pipeline
-        for i, output in enumerate(results):
-            results[i] = adapt_molscribe_prediction(
+            results[i] = self.default_postprocess(
                 output,
                 img_rgb=processed_images[i] if bond_masks is None else None,
                 pad=self.DEFAULT_PAD,
             )
 
         return results
+
+    @classmethod
+    def default_postprocess(
+        cls,
+        output: Dict[str, Any],
+        img_rgb: Optional[np.ndarray] = None,
+        pad: int = DEFAULT_PAD,
+        image_shape: Optional[Tuple[int, int]] = None,
+        dedup_thr_px: float = 2.0,
+    ) -> Dict[str, Any]:
+        """Apply default model-intrinsic postprocessing and basic chemical heuristics.
+
+        1. Coordinate inverse mapping back to original image [0, 1] space.
+        2. Autoregressive duplicate atom deduplication (dedup_coincident_atoms).
+        3. Explicit hydrogen / functional group node conversion ([OH]/[NH] -> O/N).
+        4. Single-molecule chemical heuristics (NC fix & heavy radioactive elements).
+        5. Orphan bracket / isolated fragment cleanup (clean_isolated_fragments).
+        6. Stereobond direction alignment and chiral center (@/@@) recalculation.
+        """
+        if not isinstance(output, dict) or not output.get("atoms"):
+            return output
+
+        # 1. Coordinate inverse mapping back to original image space
+        if img_rgb is not None and not output.get("_coords_unpadded"):
+            output["atoms"] = undo_crop_white(output["atoms"], img_rgb, pad=pad)
+            output["_coords_unpadded"] = True
+
+        # 2. Autoregressive duplicate atom deduplication
+        shape = image_shape if image_shape is not None else (img_rgb.shape[:2] if img_rgb is not None else None)
+        output, _ = dedup_coincident_atoms(output, image_shape=shape, thr_px=dedup_thr_px)
+
+        # 3. Explicit hydrogen / functional group node conversion ([OH], [NH], bare brackets)
+        output, _ = normalize_explicit_hydrogen(output)
+
+        # 4. Single-molecule chemical heuristics (NC fix & heavy radioactive elements)
+        output = fix_molscribe_nc_misrecognition(output)
+        output, _ = prune_excluded_heavy_elements(output)
+
+        # 5. Clean orphan bracket fragment atoms
+        output = cls.clean_isolated_fragments(output)
+
+        # 6. Stereobond direction alignment & chirality recalculation (@ / @@)
+        output = cls.align_stereo_bonds_and_smiles(output)
+
+        return output
 
     @staticmethod
     def align_stereo_bonds_and_smiles(output: Dict[str, Any]) -> Dict[str, Any]:
@@ -137,40 +180,44 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
         if not atoms or not bonds:
             return output
 
-        # 1. 查找已知手性中心 (优先使用模型原生预测带 '@' 的原子，如 [C@H], [C@@])
-        chiral_centers = {i for i, a in enumerate(atoms) if '@' in str(a.get('atom_symbol', ''))}
+        # 1. 抹除文字预测中残留的手性标记 (@)，统一根据图结构重新计算
+        for a in atoms:
+            sym = str(a.get('atom_symbol', 'C'))
+            if '@' in sym:
+                clean = sym.replace('@', '').replace('[', '').replace(']', '').replace('H', '')
+                a['atom_symbol'] = clean if clean else 'C'
 
-        # 兜底：若原子符号未标注 '@'，通过 RDKit 拓扑候选手性中心识别
-        if not chiral_centers:
-            try:
-                from rdkit import Chem
-                mol_tmp = Chem.RWMol()
-                for a in atoms:
-                    sym = str(a.get('atom_symbol', 'C')).strip('[]')
-                    mol_tmp.AddAtom(Chem.Atom(sym if sym in ('C', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I') else 'C'))
-                order_map = {
-                    1: Chem.BondType.SINGLE,
-                    2: Chem.BondType.DOUBLE,
-                    3: Chem.BondType.TRIPLE,
-                    4: Chem.BondType.AROMATIC,
-                }
-                for b in bonds:
-                    ep = b.get('endpoint_atoms')
-                    if ep and len(ep) >= 2:
-                        u, v = int(ep[0]), int(ep[1])
-                        if 0 <= u < len(atoms) and 0 <= v < len(atoms) and u != v and mol_tmp.GetBondBetweenAtoms(u, v) is None:
-                            order = b.get('order') or b.get('type') or 1
-                            if isinstance(order, str):
-                                order = 2 if 'double' in order else (3 if 'triple' in order else 1)
-                            btype = order_map.get(order, Chem.BondType.SINGLE)
-                            mol_tmp.AddBond(u, v, btype)
-                Chem.SanitizeMol(mol_tmp, sanitizeOps=Chem.SANITIZE_ALL ^ Chem.SANITIZE_KEKULIZE ^ Chem.SANITIZE_SETAROMATICITY)
-                centers = Chem.FindMolChiralCenters(mol_tmp, includeUnassigned=True)
-                chiral_centers = {idx for idx, _ in centers}
-            except Exception as e:
-                logger.debug("Topological chiral center detection fallback skipped: %s", e)
+        # 2. 纯拓扑探测图中所有候选手性中心
+        chiral_centers = set()
+        try:
+            from rdkit import Chem
+            mol_tmp = Chem.RWMol()
+            for a in atoms:
+                sym = str(a.get('atom_symbol', 'C')).strip('[]')
+                mol_tmp.AddAtom(Chem.Atom(sym if sym in ('C', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I') else 'C'))
+            order_map = {
+                1: Chem.BondType.SINGLE,
+                2: Chem.BondType.DOUBLE,
+                3: Chem.BondType.TRIPLE,
+                4: Chem.BondType.AROMATIC,
+            }
+            for b in bonds:
+                ep = b.get('endpoint_atoms')
+                if ep and len(ep) >= 2:
+                    u, v = int(ep[0]), int(ep[1])
+                    if 0 <= u < len(atoms) and 0 <= v < len(atoms) and u != v and mol_tmp.GetBondBetweenAtoms(u, v) is None:
+                        order = b.get('order') or b.get('type') or 1
+                        if isinstance(order, str):
+                            order = 2 if 'double' in order else (3 if 'triple' in order else 1)
+                        btype = order_map.get(order, Chem.BondType.SINGLE)
+                        mol_tmp.AddBond(u, v, btype)
+            Chem.SanitizeMol(mol_tmp, sanitizeOps=Chem.SANITIZE_ALL ^ Chem.SANITIZE_KEKULIZE ^ Chem.SANITIZE_SETAROMATICITY)
+            centers = Chem.FindMolChiralCenters(mol_tmp, includeUnassigned=True)
+            chiral_centers = {idx for idx, _ in centers}
+        except Exception as e:
+            logger.debug("Topological chiral center detection fallback skipped: %s", e)
 
-        # 2. 统计节点度数
+        # 3. 统计节点度数
         degrees: Dict[int, int] = {}
         for b in bonds:
             for ep in b.get('endpoint_atoms', ()):
@@ -228,7 +275,7 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
 
         output['bonds'] = new_bonds
 
-        # 2. If stereobonds present, reverse-generate self-consistent chiral SMILES
+        # 4. 根据几何构型与立体键重新生成全新的手性标签
         if has_stereo:
             try:
                 recon_smi = MolScribeMarkushEngine._graph_to_stereo_smiles(atoms, new_bonds)
@@ -241,18 +288,18 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
 
     @staticmethod
     def _graph_to_stereo_smiles(atoms: List[Dict[str, Any]], bonds: List[Dict[str, Any]]) -> str:
-        """Deterministically generate chiral SMILES from corrected graph (atoms + coords + directed bonds)."""
+        """Deterministically generate chiral SMILES and update atom chiral tags."""
         from rdkit import Chem
 
         mol = Chem.RWMol()
         for a in atoms:
-            sym = str(a.get('atom_symbol', 'C'))
-            if sym in ('*', 'R', '_AP') or sym.startswith('R') or sym.startswith('['):
+            sym = str(a.get('atom_symbol', 'C')).strip('[]')
+            if sym in ('*', 'R', '_AP') or sym.startswith('R') or len(sym) > 2:
                 atom = Chem.Atom('*')
                 atom.SetProp('atomLabel', sym)
             else:
                 try:
-                    atom = Chem.Atom(sym)
+                    atom = Chem.Atom(sym if sym in ('C', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I') else 'C')
                 except Exception:
                     atom = Chem.Atom('*')
                     atom.SetProp('atomLabel', sym)
@@ -278,7 +325,8 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
             elif btype == 'aromatic':
                 mol.AddBond(u, v, Chem.BondType.AROMATIC)
             else:
-                mol.AddBond(u, v, Chem.BondType.SINGLE)
+                if mol.GetBondBetweenAtoms(u, v) is None:
+                    mol.AddBond(u, v, Chem.BondType.SINGLE)
                 b_obj = mol.GetBondBetweenAtoms(u, v)
                 if b_obj is not None:
                     if 'solid' in btype or btype == 'wedge':
@@ -289,6 +337,18 @@ class MolScribeMarkushEngine(BaseRecognitionModel):
         Chem.SanitizeMol(mol, sanitizeOps=Chem.SANITIZE_ALL ^ Chem.SANITIZE_KEKULIZE ^ Chem.SANITIZE_SETAROMATICITY)
         Chem.AssignChiralTypesFromBondDirs(mol)
         Chem.AssignStereochemistry(mol, force=True)
+
+        # 回填感知到的手性中心到 atoms 列表
+        for i, atom in enumerate(mol.GetAtoms()):
+            tag = atom.GetChiralTag()
+            if tag in (Chem.ChiralType.CHI_TETRAHEDRAL_CCW, Chem.ChiralType.CHI_TETRAHEDRAL_CW):
+                sym = str(atoms[i].get('atom_symbol', 'C')).strip('[]').replace('@', '').replace('H', '')
+                if not sym:
+                    sym = 'C'
+                at_str = '@' if tag == Chem.ChiralType.CHI_TETRAHEDRAL_CCW else '@@'
+                h_str = 'H' if atom.GetTotalNumHs() == 1 else ''
+                atoms[i]['atom_symbol'] = f'[{sym}{at_str}{h_str}]'
+
         return Chem.MolToSmiles(mol)
 
     def release(self):
@@ -319,6 +379,24 @@ class MolRecognition(BaseRecognitionModel):
             )
             engine_cls = MolScribeMarkushEngine
         return engine_cls.load_model(config)
+
+    @staticmethod
+    def align_stereo_bonds_and_smiles(output: Dict[str, Any]) -> Dict[str, Any]:
+        """Expose stereo bond alignment facade directly on MolRecognition."""
+        return MolScribeMarkushEngine.align_stereo_bonds_and_smiles(output)
+
+    @staticmethod
+    def default_postprocess(
+        output: Dict[str, Any],
+        img_rgb: Optional[np.ndarray] = None,
+        pad: int = 5,
+        image_shape: Optional[Tuple[int, int]] = None,
+        dedup_thr_px: float = 2.0,
+    ) -> Dict[str, Any]:
+        """Unified default postprocessing and chemical heuristic entrypoint."""
+        return MolScribeMarkushEngine.default_postprocess(
+            output, img_rgb=img_rgb, pad=pad, image_shape=image_shape, dedup_thr_px=dedup_thr_px
+        )
 
     def predict(self, images: List[Union[str, Image.Image, np.ndarray]], **kwargs) -> List[Dict[str, Any]]:
         raise NotImplementedError("MolRecognition is a factory facade; obtain concrete engine via load_model().")

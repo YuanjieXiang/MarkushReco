@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 from rdkit import Chem
 
+from markushreco.eval.degenerate_guard import is_degenerate_cxsmiles
 from markushreco.eval.graph_aligner import align_markush_graphs
 from markushreco.eval.markush_graph import parse_markush_graph, ParsedMarkushGraph
 
@@ -82,14 +83,17 @@ def count_single_sample_entities(
     """Count entity matches (TP, FP, FN) between a prediction and ground truth.
 
     Returns:
-        Dict with keys: 'substituents', 'position_variations', 'repeat_variations'.
+        Dict with keys: 'substituents', 'position_variations', 'repeat_scope',
+        'repeat_subscript', 'repeat_variations'.
     """
     g_graph = parse_markush_graph(gt_cxsmiles)
-    p_graph = parse_markush_graph(pred_cxsmiles)
+    p_graph = parse_markush_graph(pred_cxsmiles) if not is_degenerate_cxsmiles(pred_cxsmiles) else None
 
     sub_stats = EntityStats(gt_count=len(g_graph.atom_labels))
     pos_stats = EntityStats(gt_count=len(g_graph.m_sections))
     rep_stats = EntityStats(gt_count=len(g_graph.sg_sections))
+    rep_scope_stats = EntityStats(gt_count=len(g_graph.sg_sections))
+    rep_sub_stats = EntityStats(gt_count=len(g_graph.sg_sections))
 
     if pred_cxsmiles.strip() and pred_cxsmiles.strip() == gt_cxsmiles.strip() and g_graph.valid:
         sub_stats.pred_count = sub_stats.gt_count
@@ -98,12 +102,21 @@ def count_single_sample_entities(
         pos_stats.tp = pos_stats.gt_count
         rep_stats.pred_count = rep_stats.gt_count
         rep_stats.tp = rep_stats.gt_count
+        rep_scope_stats.pred_count = rep_scope_stats.gt_count
+        rep_scope_stats.tp = rep_scope_stats.gt_count
+        rep_sub_stats.pred_count = rep_sub_stats.gt_count
+        rep_sub_stats.tp = rep_sub_stats.gt_count
+
         sub_stats.compute_metrics()
         pos_stats.compute_metrics()
         rep_stats.compute_metrics()
+        rep_scope_stats.compute_metrics()
+        rep_sub_stats.compute_metrics()
         return {
             "substituents": sub_stats.to_dict(),
             "position_variations": pos_stats.to_dict(),
+            "repeat_scope": rep_scope_stats.to_dict(),
+            "repeat_subscript": rep_sub_stats.to_dict(),
             "repeat_variations": rep_stats.to_dict(),
         }
 
@@ -111,29 +124,39 @@ def count_single_sample_entities(
     sub_stats.gt_count = len(g_graph.atom_labels)
     pos_stats.gt_count = len(g_graph.m_sections)
     rep_stats.gt_count = len(g_graph.sg_sections)
+    rep_scope_stats.gt_count = len(g_graph.sg_sections)
+    rep_sub_stats.gt_count = len(g_graph.sg_sections)
 
-    if not p_graph.valid or p_graph.mol is None or not g_graph.valid or g_graph.mol is None:
+    if p_graph is None or not p_graph.valid or p_graph.mol is None or not g_graph.valid or g_graph.mol is None:
         sub_stats.pred_count = len(p_graph.atom_labels) if p_graph else 0
         pos_stats.pred_count = len(p_graph.m_sections) if p_graph else 0
         rep_stats.pred_count = len(p_graph.sg_sections) if p_graph else 0
+        rep_scope_stats.pred_count = len(p_graph.sg_sections) if p_graph else 0
+        rep_sub_stats.pred_count = len(p_graph.sg_sections) if p_graph else 0
+
         sub_stats.compute_metrics()
         pos_stats.compute_metrics()
         rep_stats.compute_metrics()
+        rep_scope_stats.compute_metrics()
+        rep_sub_stats.compute_metrics()
         return {
             "substituents": sub_stats.to_dict(),
             "position_variations": pos_stats.to_dict(),
+            "repeat_scope": rep_scope_stats.to_dict(),
+            "repeat_subscript": rep_sub_stats.to_dict(),
             "repeat_variations": rep_stats.to_dict(),
         }
 
     sub_stats.pred_count = len(p_graph.atom_labels)
     pos_stats.pred_count = len(p_graph.m_sections)
     rep_stats.pred_count = len(p_graph.sg_sections)
+    rep_scope_stats.pred_count = len(p_graph.sg_sections)
+    rep_sub_stats.pred_count = len(p_graph.sg_sections)
 
     # Align scaffold atoms
     g_to_p = align_markush_graphs(g_graph, p_graph)
 
     # 1. Substituent Text / Superatoms matching
-    # First priority: aligned on matching scaffold attachment site
     matched_p_labels = set()
     matched_g_labels = set()
     for g_idx, g_lbl in g_graph.atom_labels.items():
@@ -144,7 +167,6 @@ def count_single_sample_entities(
                 matched_g_labels.add(g_idx)
                 matched_p_labels.add(p_idx)
 
-    # Fallback for slight topological shifts: multiset match for remaining
     rem_g = [_normalize_label(lbl) for idx, lbl in g_graph.atom_labels.items() if idx not in matched_g_labels]
     rem_p = [_normalize_label(lbl) for idx, lbl in p_graph.atom_labels.items() if idx not in matched_p_labels]
     rem_tp = 0
@@ -169,9 +191,15 @@ def count_single_sample_entities(
     pos_stats.tp = len(matched_p_m)
 
     # 3. Repeat Variations (Sg-sections) matching
+    # Fine-grained: (a) Overall (scope + subscript), (b) Scope only, (c) Subscript only
     matched_p_sg = set()
+    matched_p_scope = set()
+    matched_p_sub = set()
+
     for sg_gt in g_graph.sg_sections:
         atoms_p = {g_to_p[a] for a in sg_gt.atoms if a in g_to_p}
+
+        # Overall exact match
         for p_idx, sg_pred in enumerate(p_graph.sg_sections):
             if p_idx in matched_p_sg:
                 continue
@@ -180,15 +208,38 @@ def count_single_sample_entities(
             if scope_ok and label_ok:
                 matched_p_sg.add(p_idx)
                 break
+
+        # Scope only match
+        for p_idx, sg_pred in enumerate(p_graph.sg_sections):
+            if p_idx in matched_p_scope:
+                continue
+            if sg_pred.atoms == atoms_p:
+                matched_p_scope.add(p_idx)
+                break
+
+        # Subscript only match
+        for p_idx, sg_pred in enumerate(p_graph.sg_sections):
+            if p_idx in matched_p_sub:
+                continue
+            if sg_pred.kind == sg_gt.kind and sg_pred.fields == sg_gt.fields:
+                matched_p_sub.add(p_idx)
+                break
+
     rep_stats.tp = len(matched_p_sg)
+    rep_scope_stats.tp = len(matched_p_scope)
+    rep_sub_stats.tp = len(matched_p_sub)
 
     sub_stats.compute_metrics()
     pos_stats.compute_metrics()
     rep_stats.compute_metrics()
+    rep_scope_stats.compute_metrics()
+    rep_sub_stats.compute_metrics()
 
     return {
         "substituents": sub_stats.to_dict(),
         "position_variations": pos_stats.to_dict(),
+        "repeat_scope": rep_scope_stats.to_dict(),
+        "repeat_subscript": rep_sub_stats.to_dict(),
         "repeat_variations": rep_stats.to_dict(),
     }
 
@@ -204,16 +255,9 @@ def evaluate_dataset_entities(
     keys = [k for k in ground_truths if k in predictions]
     total_samples = len(keys)
 
-    agg = {
-        "substituents": EntityStats(),
-        "position_variations": EntityStats(),
-        "repeat_variations": EntityStats(),
-    }
-    zero_stats = {
-        "substituents": {"zero_gt": 0, "zero_pred_correct": 0},
-        "position_variations": {"zero_gt": 0, "zero_pred_correct": 0},
-        "repeat_variations": {"zero_gt": 0, "zero_pred_correct": 0},
-    }
+    cats = ("substituents", "position_variations", "repeat_scope", "repeat_subscript", "repeat_variations")
+    agg = {cat: EntityStats() for cat in cats}
+    zero_stats = {cat: {"zero_gt": 0, "zero_pred_correct": 0} for cat in cats}
 
     per_sample_results: list[dict[str, Any]] = []
 
@@ -224,7 +268,7 @@ def evaluate_dataset_entities(
         sample_res["id"] = k
         per_sample_results.append(sample_res)
 
-        for cat in ("substituents", "position_variations", "repeat_variations"):
+        for cat in cats:
             c_res = sample_res[cat]
             agg[cat].gt_count += c_res["gt_count"]
             agg[cat].pred_count += c_res["pred_count"]
@@ -237,7 +281,7 @@ def evaluate_dataset_entities(
                     zero_stats[cat]["zero_pred_correct"] += 1
 
     summary: dict[str, Any] = {"total_samples": total_samples}
-    for cat in ("substituents", "position_variations", "repeat_variations"):
+    for cat in cats:
         agg[cat].compute_metrics()
         c_dict = agg[cat].to_dict()
         z_gt = zero_stats[cat]["zero_gt"]
@@ -257,14 +301,16 @@ def format_entity_summary_table(
     lines.append("\n=========================================================================================================")
     lines.append("                                Dimension 1: Structural Entity Diagnostic Report (P / R / F1)")
     lines.append("=========================================================================================================")
-    header = f"{'Model':<22} | {'Entity':<18} | {'GT':<8} | {'Pred':<10} | {'TP':<8} | {'Precision':<10} | {'Recall':<8} | {'F1-Score':<8}"
+    header = f"{'Model':<20} | {'Entity':<22} | {'GT':<6} | {'Pred':<8} | {'TP':<6} | {'Precision':<10} | {'Recall':<8} | {'F1-Score':<8}"
     lines.append(header)
     lines.append("-" * len(header))
 
     cat_labels = {
-        "substituents": "Substituent/Superatom(*)",
-        "position_variations": "Position Variation (m)",
-        "repeat_variations": "Repeat Variation (Sg)",
+        "substituents": "Substituent (*)",
+        "position_variations": "Position Var (m)",
+        "repeat_scope": "Repeat Scope (Range)",
+        "repeat_subscript": "Repeat Subscript (n)",
+        "repeat_variations": "Repeat Overall (Sg)",
     }
 
     for model_name, summary in model_summaries.items():

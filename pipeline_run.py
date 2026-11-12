@@ -153,6 +153,7 @@ def run_pipeline(
                 b_as_element=config.get("b_as_element"),
                 cache_dir=cache_dir,
                 cache_key="cli_run" if cache_enabled else None,
+                correction_preset=config.get("correction_preset"),
             )
             batch_elapsed = (time.time() - batch_t0) / len(batch_imgs_valid)
 
@@ -219,6 +220,9 @@ def main():
         config["batch_size"] = args.batch_size
     if args.device is not None:
         config["device"] = args.device
+    if getattr(args, "correction_preset", None) is not None:
+        config["correction_preset"] = args.correction_preset
+        logger.info(f"==> [Ablation Preset Activated] Multimodal correction preset: {args.correction_preset}")
 
     # 3. Collect input images
     try:

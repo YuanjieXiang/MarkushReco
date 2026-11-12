@@ -4,7 +4,7 @@
 import json
 from typing import Any, Dict, List
 
-from tools.stage_gallery_assets import GALLERY_CSS, get_gallery_js
+from tools.stage_gallery.assets import GALLERY_CSS, get_gallery_js
 
 HTML_SHELL_PREFIX = """<!DOCTYPE html>
 <html lang="zh-CN">

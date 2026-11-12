@@ -164,6 +164,8 @@ class PostprocessOptions:
     prune_placeholders: bool = True
     connect_position_variations: bool = True
     include_occupied_ring_atoms: bool = False
+    correction_preset: Optional[str] = None
+    correction_config: Optional[Any] = None
 
 
 # ==============================================================================

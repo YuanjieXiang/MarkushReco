@@ -21,6 +21,7 @@ from markushreco.chemistry.normalizers.chem_normalizer import (
     dedup_coincident_atoms,
     normalize_chirality,
     normalize_explicit_hydrogen,
+    prune_excluded_heavy_elements,
 )
 from markushreco.chemistry.variations.fragment_filter import (
     filter_noise_fragments as _filter_noise_fragments,
@@ -28,43 +29,6 @@ from markushreco.chemistry.variations.fragment_filter import (
 from markushreco.vision.adapters.molscribe import _fix_ocsr_nc_misrecognition
 
 logger = logging.getLogger(__name__)
-
-
-def prune_excluded_heavy_elements(mol_pred: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
-    """Prune and remap impossible radioactive/actinide/lanthanide elements in drug Markush scaffolds.
-    
-    Rules:
-    1. If symbol is 'Ra', 'U', etc., representing Markush variables ($R_a$, $U$),
-       normalize to Markush placeholders to prevent RDKit parser failure on Radium/Uranium;
-    2. Otherwise restore unparseable radioactive heavy atoms to base carbon 'C'.
-    """
-    atoms = mol_pred.get("atoms", [])
-    if not atoms:
-        return mol_pred, 0
-
-    count = 0
-    for a in atoms:
-        raw_sym = str(a.get("atom_symbol", a.get("symbol", ""))).strip("[]").strip()
-        raw_lbl = str(a.get("label", "")).strip("[]").strip()
-        target_sym = raw_lbl or raw_sym
-
-        if target_sym in EXCLUDED_HEAVY_RADIOACTIVE_ELEMENTS:
-            count += 1
-            if is_markush_rgroup_label(target_sym):
-                # Legitimate Markush variable (e.g. Ra substituent, U variable)
-                a["atom_symbol"] = "*"
-                a["label"] = target_sym
-                a["attachment_point"] = True
-                logger.debug("Heavy element pruning: remap %s to Markush variable (*, label=%s)", target_sym, target_sym)
-            else:
-                # Isolated noise heavy atom, fallback to carbon
-                a["atom_symbol"] = "C"
-                if "symbol" in a:
-                    a["symbol"] = "C"
-                a["label"] = ""
-                logger.debug("Heavy element pruning: fallback impossible heavy element %s to C", target_sym)
-
-    return mol_pred, count
 
 
 def has_markush_features(
@@ -139,7 +103,7 @@ def apply_universal_repairs(
     dedup_thr_px: float = 2.0,
     filter_noise_fragments_flag: bool = True,
     normalize_explicit_hydrogen_flag: bool = True,
-    normalize_chiral: bool = True,
+    normalize_chiral: bool = False,
     prune_heavy_elements_flag: bool = True,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Step 1: Execute universal repairs early.

@@ -90,6 +90,8 @@ def process_markush_images_to_molrecbench(
     prune_placeholders = kwargs.get("prune_placeholders", getattr(cfg, "prune_placeholders", True))
     connect_position_variations = kwargs.get("connect_position_variations", getattr(cfg, "connect_position_variations", True))
     include_occupied_ring_atoms = kwargs.get("include_occupied_ring_atoms", getattr(cfg, "include_occupied_ring_atoms", False))
+    correction_preset = kwargs.get("correction_preset", getattr(cfg, "correction_preset", None))
+    correction_config = kwargs.get("correction_config", getattr(cfg, "correction_config", None))
 
     _cached = try_build_from_cache(
         original_images, image_names, cache_dir, cache_key,
@@ -136,6 +138,8 @@ def process_markush_images_to_molrecbench(
         prune_placeholders=prune_placeholders,
         connect_position_variations=connect_position_variations,
         include_occupied_ring_atoms=include_occupied_ring_atoms,
+        correction_preset=correction_preset,
+        correction_config=correction_config,
     )
 
     postprocess_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1) if async_postprocess else None

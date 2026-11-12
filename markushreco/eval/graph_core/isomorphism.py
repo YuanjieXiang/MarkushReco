@@ -197,7 +197,7 @@ def markush_graph_equal(
     pred_raw: Any,
     *,
     remove_stereo: bool = True,
-    normalize_hydrogens: bool = False,
+    normalize_hydrogens: bool = True,
     max_states: int = 200_000,
 ) -> MarkushEqualityResult:
     """Return TRUE iff GT and prediction denote the same Markush structure."""

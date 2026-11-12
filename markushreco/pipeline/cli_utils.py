@@ -117,4 +117,11 @@ def parse_pipeline_args() -> argparse.Namespace:
         action="store_true",
         help="Enable public benchmark specification (aligned with IP5/USPTO/Journal GT: retain placeholders, full ring mapping, unexpanded abbreviations)"
     )
+    parser.add_argument(
+        "--correction_preset",
+        type=str,
+        choices=["baseline", "wavy_only", "ocr_only", "full"],
+        default=None,
+        help="Ablation experiment preset for multimodal corrections (baseline, wavy_only, ocr_only, full)"
+    )
     return parser.parse_args()
