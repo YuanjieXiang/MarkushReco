@@ -5,7 +5,7 @@ import os
 import sys
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -330,4 +330,56 @@ def shutdown_system():
 
     threading.Thread(target=_delayed_exit, daemon=True, name="api_shutdown").start()
     return {"status": "shutting_down", "message": "Server is shutting down cleanly."}
+
+
+class AssetInstallRequest(BaseModel):
+    asset_ids: Optional[List[str]] = None
+
+
+@router.get("/api/system/doctor")
+def get_system_doctor():
+    """Return comprehensive asset readiness and dependency health inspection."""
+    from markushreco.core.assets import inspect_all_assets
+    return inspect_all_assets()
+
+
+@router.post("/api/system/assets/install")
+def install_system_assets(req: Optional[AssetInstallRequest] = None):
+    """Trigger background download/installation of open-source assets with SSE updates."""
+    from markushreco.core.assets import download_public_asset, inspect_all_assets, load_assets_manifest
+    engine = get_engine()
+    manifest = load_assets_manifest()
+    assets = manifest.get("assets", {})
+    requested = req.asset_ids if (req and req.asset_ids) else None
+
+    if not requested:
+        info = inspect_all_assets()
+        requested = [a["id"] for a in info["summary"]["missing_public"]]
+
+    if not requested:
+        return {"status": "ok", "message": "All open-source assets are already installed.", "installed": []}
+
+    def _bg_install():
+        for aid in requested:
+            if aid not in assets or assets[aid].get("category") == "proprietary":
+                continue
+            try:
+                def _cb(pdata):
+                    if engine:
+                        engine.broadcast_event("asset_progress", pdata)
+                download_public_asset(aid, progress_callback=_cb)
+                if engine:
+                    engine.broadcast_event("asset_installed", {"asset_id": aid, "status": "ok"})
+            except Exception as ex:
+                log.exception(f"Background install failed for {aid}: {ex}")
+                if engine:
+                    engine.broadcast_event("asset_installed", {"asset_id": aid, "status": "error", "error": str(ex)})
+
+    if engine and hasattr(engine, "submit_cpu_bg"):
+        engine.submit_cpu_bg(_bg_install)
+    else:
+        threading.Thread(target=_bg_install, daemon=True).start()
+
+    return {"status": "started", "asset_ids": requested}
+
 

@@ -19,6 +19,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from markushreco.core.utils.system_limits import apply_system_resource_limits
+from markushreco.core.assets import AssetError
 
 apply_system_resource_limits()
 
@@ -142,6 +143,20 @@ async def confirmation_rejected_handler(request: Request, exc: ConfirmationRejec
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
         content={"success": False, "detail": str(exc), "path": request.url.path},
+    )
+
+@app.exception_handler(AssetError)
+async def asset_error_handler(request: Request, exc: AssetError):
+    """Intercept missing model or dependency errors and return structured diagnostic JSON."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "success": False,
+            "error": "AssetMissingError",
+            "code": getattr(exc, "payload", {}).get("code", "ASSET_MISSING"),
+            "detail": str(exc),
+            "payload": getattr(exc, "payload", {}),
+        },
     )
 
 

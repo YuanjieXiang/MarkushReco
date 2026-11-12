@@ -1,0 +1,143 @@
+# ==========================================================
+# MarkushReco Asset Registry & Dependency Manifest (assets.yaml)
+# ==========================================================
+# Categories:
+#   - proprietary: Proprietary fine-tuned models; must be downloaded and placed manually.
+#   - public_model: Open-source checkpoints; support one-click automatic download.
+# ==========================================================
+
+assets:
+  # ========================================================
+  # 1. Proprietary Fine-Tuned Models (Manual placement required)
+  # ========================================================
+  mol_rec:
+    id: "mol_rec"
+    name_zh: "MolScribe-Markush 拓扑识别模型"
+    name_en: "MolScribe-Markush Recognition Model"
+    category: "proprietary"
+    env_var: "MOLSCRIBE_CKPT_PATH"
+    target: "experiments/ckpts/molScribe_markush.pth"
+    fallback_targets:
+      - "experiments/ckpts/swin_base_transformer_best_v3.pth"
+    expected_size_mb: 1082
+    min_size_mb: 900
+    guide_zh: "该模型为专有微调核心权重，请从团队存储或 Release 中获取权重文件并放置于 experiments/ckpts/ 目录下。"
+    guide_en: "This is a proprietary fine-tuned weight. Please obtain the checkpoint from team storage and place it in experiments/ckpts/."
+    required_by:
+      - "mol_rec"
+
+  unified_obb_det:
+    id: "unified_obb_det"
+    name_zh: "BracketText-OBB 支架与文本检测模型"
+    name_en: "BracketText-OBB Detection Model"
+    category: "proprietary"
+    env_var: "YOLO_OBB_PATH"
+    target: "experiments/ckpts/yolo_obb_v2.pt"
+    fallback_targets:
+      - "experiments/ckpts/yolo_obb.pt"
+    expected_size_mb: 41
+    min_size_mb: 35
+    guide_zh: "该模型为专有微调检测权重，请从团队存储获取 yolo_obb_v2.pt 并放置于 experiments/ckpts/ 目录下。"
+    guide_en: "This is a proprietary fine-tuned weight. Please place yolo_obb_v2.pt into experiments/ckpts/."
+    required_by:
+      - "bracket_det"
+      - "attach_det"
+      - "text_det"
+
+  # ========================================================
+  # 2. Public Open-Source Models (Auto-download supported)
+  # ========================================================
+  mineru_onnx:
+    id: "mineru_onnx"
+    name_zh: "MinerU ONNX 文本与表格识别引擎"
+    name_en: "MinerU ONNX OCR Engine"
+    category: "public_model"
+    target_dir: "~/.mineru/models/MinerU-4_models_onnx"
+    check_file: "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+    expected_size_mb: 819
+    downloader: "mineru_builtin"
+    guide_zh: "开源组件，支持自动从官方仓库拉取或前端一键下载。"
+    guide_en: "Open-source OCR engine; supports automatic download from official repository or one-click from UI."
+    required_by:
+      - "doc_parsing"
+      - "text_rec"
+      - "doc_text_det"
+
+  oxr_layout:
+    id: "oxr_layout"
+    name_zh: "文档版面分析模型权重"
+    name_en: "Document Layout Model Weights"
+    category: "public_model"
+    env_var: "OXR_DFINE_PATH"
+    target: "experiments/ckpts/last.pth"
+    fallback_targets:
+      - "../WorkPlace/external_projects/OXR/models/OXR-1.0/layout_analysis/last.pth"
+    expected_size_mb: 75.1
+    min_size_mb: 70
+    sources:
+      - kind: "modelscope"
+        repo: "SoMark/OXR-1.0"
+        file: "layout_analysis/last.pth"
+      - kind: "http"
+        url: "https://www.modelscope.cn/models/SoMark/OXR-1.0/resolve/master/layout_analysis/last.pth"
+      - kind: "http"
+        url: "https://huggingface.co/SoMarkAI/OXR-1.0/resolve/main/layout_analysis/last.pth"
+    guide_zh: "开源版面分析权重，支持自动从 ModelScope / HuggingFace 下载或前端一键下载。"
+    guide_en: "Open-source layout model; supports automatic download from ModelScope / HuggingFace or one-click from UI."
+    required_by:
+      - "oxr_layout"
+
+  mol_extract:
+    id: "mol_extract"
+    name_zh: "MolDet 页面分子检测模型"
+    name_en: "MolDet Molecule Extraction Model"
+    category: "public_model"
+    env_var: "MOLDET_CKPT_PATH"
+    target: "experiments/ckpts/moldet_v2_yolo11n_640_general.pt"
+    expected_size_mb: 5.2
+    min_size_mb: 4.5
+    sources:
+      - kind: "modelscope"
+        repo: "UniParser/MolDetv2"
+        file: "moldet_v2_yolo11n_640_general.pt"
+      - kind: "http"
+        url: "https://www.modelscope.cn/models/UniParser/MolDetv2/resolve/master/moldet_v2_yolo11n_640_general.pt"
+      - kind: "http"
+        url: "https://huggingface.co/UniParser/MolDetv2/resolve/main/moldet_v2_yolo11n_640_general.pt"
+    guide_zh: "页面级单分子与图表检测模型，支持自动下载。"
+    guide_en: "Page-level molecule detection model; supports automatic download."
+    required_by:
+      - "mol_extract"
+
+# ==========================================================
+# 3. Critical Python Runtime Dependencies (CLI Doctor Inspection)
+# ==========================================================
+python_dependencies:
+  - package: "torch"
+    import_name: "torch"
+    required: true
+    min_version: "2.0.0"
+  - package: "rdkit"
+    import_name: "rdkit"
+    required: true
+    min_version: "2024.3.0"
+  - package: "cairosvg"
+    import_name: "cairosvg"
+    required: true
+    install_hint: "pip install cairosvg"
+  - package: "mineru"
+    import_name: "mineru"
+    required: true
+    min_version: "4.0.0"
+  - package: "ultralytics"
+    import_name: "ultralytics"
+    required: true
+  - package: "onnxruntime"
+    import_name: "onnxruntime"
+    required: true
+  - package: "fastapi"
+    import_name: "fastapi"
+    required: true
+  - package: "uvicorn"
+    import_name: "uvicorn"
+    required: true

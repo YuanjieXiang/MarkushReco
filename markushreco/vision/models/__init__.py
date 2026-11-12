@@ -107,6 +107,9 @@ class ModelLoader:
             from markushreco.settings import settings  # Lazy import to avoid circular dependency
             config = settings.get_model_config(key_str)
 
+            from markushreco.core.assets import ensure_asset_for_model
+            ensure_asset_for_model(key_str)
+
             model_class = self._TYPE_MAP.get(key_enum)
 
             logger.info(f"Initializing model: [{key_str}] (Class: {model_class.__name__ if model_class else 'None'}) ...")

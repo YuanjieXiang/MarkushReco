@@ -245,6 +245,24 @@ class PipelineApp {
     // Diagnostic & Error Feedback Modal Event Listeners
     bindClick('btn-close-error-diag', () => this.closeErrorDialog());
     bindClick('btn-error-diag-confirm', () => this.closeErrorDialog());
+    bindClick('btn-error-diag-action', () => {
+      const p = this._lastErrorDialogPayload || {};
+      const t = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, zh, en) : (window.MRI18n?.currentLang === 'en-US' ? en : zh));
+      if (p.can_auto_download && p.asset_id) {
+        const btn = document.getElementById('btn-error-diag-action');
+        if (btn) { btn.disabled = true; btn.textContent = t('errorDiag.downloading', '正在下载...', 'Downloading...'); }
+        API.installAssets([p.asset_id]).then(() => {
+          this.showToast?.(t('errorDiag.downloadStarted', '已在后台启动下载，请关注进度', 'Background download started'), 'info');
+        }).catch(err => {
+          this.showToast?.(String(err.message || err), 'error');
+        }).finally(() => { if (btn) btn.disabled = false; });
+      } else if (p.target_path) {
+        navigator.clipboard?.writeText(p.target_path).then(() => {
+          this.showToast?.(t('errorDiag.copied', '已复制目标路径', 'Target path copied'), 'success');
+        });
+      }
+    });
+
     bindClick('btn-error-diag-settings', () => {
       this.closeErrorDialog();
       this.openWorkspaceSettings?.();
@@ -378,6 +396,7 @@ class PipelineApp {
     document.getElementById('form-export')?.addEventListener('submit', (e) => { e.preventDefault(); this.submitExport(); });
   }
 
+
   toggleSidebar(side, forceCollapse) {
     if (side === 'left') {
       this.isLeftSidebarCollapsed = typeof forceCollapse === 'boolean' ? forceCollapse : !this.isLeftSidebarCollapsed;
@@ -421,6 +440,7 @@ Object.assign(
   window.PipelineStageDocModule || {},
   window.PipelineStageCompoundModule || {},
   window.PipelineShortcutsModule || {},
+  window.PipelineDiagnosticModule || {},
   window.AppSessionManager || {},
   window.AppTaskSync || {},
   window.AppStageRouter || {},
@@ -433,5 +453,6 @@ window.PipelineApp = PipelineApp;
 // Global Application Initialization
 window.addEventListener('DOMContentLoaded', () => {
   window.app = new PipelineApp();
+  setTimeout(() => window.app.checkSystemHealth?.(false), 600);
   window.App = window.app;
 });

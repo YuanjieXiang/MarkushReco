@@ -144,6 +144,26 @@ def main():
     else:
         print(f"🛡️  网段访问规则: 局域网开放访问 (可通过 --allowed-subnets 设置实验室白名单)")
     print(f"🔒 模式: 本机自动最高权限 | 局域网访客免密只读 | 单人操作者独占")
+    
+    # 启动前资产与模型体检
+    try:
+        from markushreco.core.assets import inspect_all_assets
+        d_res = inspect_all_assets()
+        d_sum = d_res["summary"]
+        if d_res["all_ready"]:
+            print("资产就绪状态: 所有自研微调模型、开源组件与 Python 依赖就绪")
+        else:
+            if d_sum["missing_proprietary"]:
+                print(f"资产就绪状态: 缺失 {len(d_sum['missing_proprietary'])} 个自研微调模型:")
+                for m in d_sum["missing_proprietary"]:
+                    print(f"  [MISSING] {m['name']} -> {m['target_display']}")
+                print("  说明: 请将微调权重放置于上述路径，否则分子拓扑识别阶段将无法运行。")
+            if d_sum["missing_public"]:
+                print(f"资产就绪状态: {len(d_sum['missing_public'])} 个开源组件待安装 (支持前端资源栏一键安装或执行 CLI):")
+                for m in d_sum["missing_public"]:
+                    print(f"  [DOWNLOADABLE] {m['name']} -> {m['target_display']}")
+    except Exception as e:
+        print(f"资产就绪状态: 无法完成快速体检 ({e})")
     print(f"============================================================")
 
     # 待服务端口就绪后再自动打开浏览器，避免首次打开欢迎界面时后端尚未完成绑定导致历史会话列表为空

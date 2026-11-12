@@ -25,19 +25,8 @@ const API = {
     }
   },
 
-  getToken() {
-    if (typeof window === 'undefined') return null;
-    return window.sessionStorage ? window.sessionStorage.getItem('annotator_token') : null;
-  },
-
-  setToken(token) {
-    if (typeof window === 'undefined') return;
-    if (token) {
-      window.sessionStorage.setItem('annotator_token', token);
-    } else {
-      window.sessionStorage.removeItem('annotator_token');
-    }
-  },
+  getToken() { return (typeof window !== 'undefined' && window.sessionStorage) ? window.sessionStorage.getItem('annotator_token') : null; },
+  setToken(token) { if (typeof window !== 'undefined' && window.sessionStorage) { if (token) window.sessionStorage.setItem('annotator_token', token); else window.sessionStorage.removeItem('annotator_token'); } },
 
   async request(endpoint, options = {}) {
     const timeoutMs = options.timeout || 45000;
@@ -61,6 +50,19 @@ const API = {
         const err = await res.json().catch(() => ({ detail: res.statusText }));
         if (res.status === 403 && (err?.role === 'guest' || (typeof err?.detail === 'string' && err.detail.includes('Guest')))) {
           if (typeof window !== 'undefined' && window.DialogAuth) window.DialogAuth.checkCanEdit();
+        }
+        if (err?.error === 'AssetMissingError' || err?.code === 'CUSTOM_MODEL_MISSING' || err?.code === 'OPEN_ASSET_MISSING') {
+          if (typeof window !== 'undefined' && window.app?.showErrorDialog) {
+            window.app.showErrorDialog({
+              code: err.code || 'CUSTOM_MODEL_MISSING',
+              title: err.code === 'CUSTOM_MODEL_MISSING' ? '核心微调模型缺失' : '开源依赖缺失',
+              message: err.detail || err.message,
+              details: err.payload || err,
+              suggestion: err.payload?.guide || '',
+              target_path: err.payload?.target_path || '',
+              name: err.payload?.name || '',
+            });
+          }
         }
         const formatted = this._formatError(err, res.statusText);
         const errorObj = new Error(formatted);
@@ -87,29 +89,19 @@ const API = {
     });
   },
 
-  listSessions() {
-    return this.request('/api/sessions');
-  },
+  listSessions() { return this.request('/api/sessions'); },
 
-  getSession(sessionId) {
-    return this.request(`/api/sessions/${sessionId}`);
-  },
+  getSession(sessionId) { return this.request(`/api/sessions/${sessionId}`); },
 
-  listTasks(sessionId) {
-    return this.request(`/api/sessions/${sessionId}/tasks`);
-  },
+  listTasks(sessionId) { return this.request(`/api/sessions/${sessionId}/tasks`); },
 
-  getSessionTree(sessionId) {
-    return this.request(`/api/sessions/${sessionId}/tree`);
-  },
+  getSessionTree(sessionId) { return this.request(`/api/sessions/${sessionId}/tree`); },
 
   getTasks(sessionId) {
     return this.listTasks(sessionId);
   },
 
-  startSession(sessionId) {
-    return this.request(`/api/sessions/${sessionId}/start`, { method: 'POST' });
-  },
+  startSession(sessionId) { return this.request(`/api/sessions/${sessionId}/start`, { method: 'POST' }); },
 
   checkSessionName(name, excludeId = null) {
     const params = new URLSearchParams({ name });
@@ -117,9 +109,7 @@ const API = {
     return this.request(`/api/sessions/check-name?${params.toString()}`);
   },
 
-  activateSession(sessionId) {
-    return this.request(`/api/sessions/${sessionId}/activate`, { method: 'POST' });
-  },
+  activateSession(sessionId) { return this.request(`/api/sessions/${sessionId}/activate`, { method: 'POST' }); },
 
   updateSession(sessionId, payload) {
     return this.request(`/api/sessions/${sessionId}`, {
@@ -148,9 +138,7 @@ const API = {
     });
   },
 
-  getTask(taskId) {
-    return this.request(`/api/tasks/${taskId}`);
-  },
+  getTask(taskId) { return this.request(`/api/tasks/${taskId}`); },
 
   deleteTask(taskId) {
     return this.request(`/api/tasks/${taskId}`, {
@@ -342,7 +330,6 @@ const API = {
     });
   },
 
-
   exportSession(sessionId, exportPath = null) {
     return this.request(`/api/sessions/${sessionId}/export`, {
       method: 'POST',
@@ -435,12 +422,22 @@ const API = {
         onMessage('sync', data);
       } catch (err) {}
     });
+    es.addEventListener('asset_progress', (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        onMessage('asset_progress', data);
+      } catch (err) {}
+    });
+    es.addEventListener('asset_installed', (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        onMessage('asset_installed', data);
+      } catch (err) {}
+    });
     return es;
   },
 
-  getSystemSettings() {
-    return this.request('/api/system/settings');
-  },
+  getSystemSettings() { return this.request('/api/system/settings'); },
 
   updateSystemSettings(data) {
     return this.request('/api/system/settings', {
@@ -451,9 +448,7 @@ const API = {
   },
 
   // LAN Auth & Concurrency
-  getAuthStatus() {
-    return this.request('/api/auth/status');
-  },
+  getAuthStatus() { return this.request('/api/auth/status'); },
 
   loginOperator(password) {
     return this.request('/api/auth/login', {
@@ -474,13 +469,20 @@ const API = {
     });
   },
 
-  getSystemMetrics() {
-    return this.request('/api/system/metrics');
-  },
+  getSystemMetrics() { return this.request('/api/system/metrics'); },
 
   cleanMemory(unloadModels = false) {
     return this.request(`/api/system/clean-memory?unload_models=${Boolean(unloadModels)}`, {
       method: 'POST',
+    });
+  },
+
+  getSystemDoctor() { return this.request('/api/system/doctor'); },
+
+  installAssets(assetIds = null) {
+    return this.request('/api/system/assets/install', {
+      method: 'POST',
+      body: JSON.stringify({ asset_ids: assetIds }),
     });
   },
 };

@@ -9,6 +9,8 @@
   const ResourceMonitor = {
     _intervalId: null,
     _metrics: null,
+    _doctor: null,
+    _downloadingAssets: {},
     _popoverVisible: false,
     _hideTimeout: null,
     _cleaning: false,
@@ -16,74 +18,119 @@
     init() {
       const container = document.getElementById('topbar-resource-container');
       if (!container) return;
-
       this._bindEvents(container);
       this.fetchMetrics();
       this.startPolling();
 
-      if (window.MRI18n && typeof window.MRI18n.onLanguageChange === 'function') {
-        window.MRI18n.onLanguageChange(() => this.render());
-      }
-
+      if (window.MRI18n?.onLanguageChange) window.MRI18n.onLanguageChange(() => this.render());
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          this.stopPolling();
-        } else {
-          this.fetchMetrics();
-          this.startPolling();
-        }
+        if (document.hidden) this.stopPolling();
+        else { this.fetchMetrics(); this.startPolling(); }
       });
     },
 
     _bindEvents(container) {
       container.addEventListener('mouseenter', () => {
-        clearTimeout(this._hideTimeout);
-        this.fetchMetrics();
-        this._showPopover();
+        clearTimeout(this._hideTimeout); this.fetchMetrics(); this._showPopover();
       });
-
       container.addEventListener('mouseleave', () => {
         this._hideTimeout = setTimeout(() => this._hidePopover(), 220);
       });
-
-      const btnClean = document.getElementById('btn-res-clean-memory');
-      if (btnClean) {
-        btnClean.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this._handleCleanMemory();
-        });
-      }
+      document.getElementById('btn-res-clean-memory')?.addEventListener('click', (e) => {
+        e.stopPropagation(); this._handleCleanMemory();
+      });
+      document.getElementById('btn-res-doctor')?.addEventListener('click', (e) => {
+        e.stopPropagation(); this._hidePopover();
+        window.app?.checkSystemHealth?.(true);
+      });
+      document.getElementById('res-pop-asset-list')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.res-asset-btn');
+        if (!btn) return;
+        e.stopPropagation();
+        if (btn.dataset.action === 'download') this._startDownloadAsset(btn.dataset.assetId);
+        else if (btn.dataset.action === 'manual') this._showManualGuide(btn.dataset.assetId);
+      });
     },
 
     startPolling() {
-      if (this._intervalId) return;
-      this._intervalId = setInterval(() => this.fetchMetrics(), 5000);
+      if (!this._intervalId) this._intervalId = setInterval(() => this.fetchMetrics(), 5000);
     },
-
     stopPolling() {
-      if (this._intervalId) {
-        clearInterval(this._intervalId);
-        this._intervalId = null;
-      }
+      if (this._intervalId) { clearInterval(this._intervalId); this._intervalId = null; }
+    },
+    _showPopover() {
+      const pop = document.getElementById('resource-popover');
+      if (pop) { pop.style.display = 'block'; this._popoverVisible = true; }
+    },
+    _hidePopover() {
+      const pop = document.getElementById('resource-popover');
+      if (pop) { pop.style.display = 'none'; this._popoverVisible = false; }
     },
 
     async fetchMetrics() {
-      if (!window.API || typeof window.API.getSystemMetrics !== 'function') return;
+      if (!window.API?.getSystemMetrics) return;
       try {
         const data = await window.API.getSystemMetrics();
-        if (data && typeof data === 'object') {
-          this._metrics = data;
-          this.render();
+        if (data && typeof data === 'object') this._metrics = data;
+        if (window.API?.getSystemDoctor) {
+          const doc = await window.API.getSystemDoctor();
+          if (doc && typeof doc === 'object') this._doctor = doc;
         }
-      } catch (err) {
-        // Silently skip transient network glitches
+        this.render();
+      } catch (_) {}
+    },
+
+    handleAssetEvent(eventType, data) {
+      if (!data?.asset_id) return;
+      const isEn = window.MRI18n?.currentLang === 'en-US';
+      if (eventType === 'asset_progress') {
+        this._downloadingAssets[data.asset_id] = data.percent;
+        this.render();
+      } else if (eventType === 'asset_installed') {
+        delete this._downloadingAssets[data.asset_id];
+        if (data.status === 'ok') {
+          window.app?.showToast?.(isEn ? 'Model weights downloaded and ready!' : '模型权重下载完成并已就绪！', 'success');
+        } else {
+          window.app?.showToast?.(data.error || (isEn ? 'Download failed' : '模型下载失败'), 'error');
+        }
+        this.fetchMetrics();
       }
+    },
+
+    async _startDownloadAsset(aid) {
+      if (!aid || this._downloadingAssets[aid]) return;
+      this._downloadingAssets[aid] = 0;
+      this.render();
+      const isEn = window.MRI18n?.currentLang === 'en-US';
+      const t = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, zh, en) : (isEn ? en : zh));
+      window.app?.showToast?.(t('resource.downloadStarted', '已在后台启动模型权重下载...', 'Model weight download started in background...'), 'info');
+      try {
+        await window.API.installAssets([aid]);
+      } catch (err) {
+        delete this._downloadingAssets[aid];
+        this.render();
+        window.app?.showToast?.(String(err.message || err), 'error');
+      }
+    },
+
+    _showManualGuide(aid) {
+      const a = this._doctor?.assets?.[aid];
+      if (!a) return;
+      this._hidePopover();
+      const isEn = window.MRI18n?.currentLang === 'en-US';
+      window.PipelineDiagnosticModule?.showErrorDialog?.({
+        code: 'CUSTOM_MODEL_MISSING',
+        name: isEn ? (a.name_en || a.name) : (a.name_zh || a.name),
+        name_zh: a.name_zh, name_en: a.name_en, target_path: a.target_display,
+        suggestion: isEn ? (a.guide_en || a.guide) : (a.guide_zh || a.guide),
+        can_auto_download: false, asset_id: a.id,
+      });
     },
 
     render() {
       if (!this._metrics) return;
       const m = this._metrics;
-      const isEn = typeof window !== 'undefined' && window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
       const t = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, zh, en) : (isEn ? en : zh));
 
       const dotEl = document.getElementById('res-status-dot');
@@ -101,22 +148,15 @@
 
       if (dotEl) {
         dotEl.className = 'resource-status-dot';
-        if (isInferring) {
-          dotEl.classList.add('dot-inferring');
-        } else if (isHighLoad) {
-          dotEl.classList.add('dot-warning');
-        } else if (hasModels) {
-          dotEl.classList.add('dot-ready');
-        } else {
-          dotEl.classList.add('dot-idle');
-        }
+        const docSum = this._doctor?.summary || {};
+        const missingModels = (docSum.missing_proprietary?.length || 0) + (docSum.missing_public?.length || 0);
+        if (isInferring) dotEl.classList.add('dot-inferring');
+        else if (missingModels > 0 || isHighLoad) dotEl.classList.add('dot-warning');
+        else if (hasModels) dotEl.classList.add('dot-ready');
+        else dotEl.classList.add('dot-idle');
       }
+      if (iconEl) iconEl.classList.toggle('icon-inferring', isInferring);
 
-      if (iconEl) {
-        iconEl.classList.toggle('icon-inferring', isInferring);
-      }
-
-      // Compact Native Title
       let statusStr = t('resource.statusIdle', '后台空闲', 'System Idle');
       if (isInferring) {
         statusStr = t('resource.statusInferring', `正在推理 (${m.running_tasks} 执行中)`, `Inferring (${m.running_tasks} active)`);
@@ -128,11 +168,8 @@
       const vramTotGb = ((vram.total_mb || 0) / 1024).toFixed(1);
       const gpuLoadStr = vram.gpu_utilization != null ? `GPU: ${vram.gpu_utilization}% | ` : '';
       const vramSummary = vram.cuda_available ? `VRAM: ${vramUsedGb}/${vramTotGb}GB (${Math.round(vramPercent)}%)` : 'CPU Mode';
-      const tooltip = `[${statusStr}] ${gpuLoadStr}${vramSummary} | CPU: ${m.cpu_percent ?? 0}% | RAM: ${m.ram_percent ?? 0}%`;
+      if (btn) btn.title = `[${statusStr}] ${gpuLoadStr}${vramSummary} | CPU: ${m.cpu_percent ?? 0}% | RAM: ${m.ram_percent ?? 0}%`;
 
-      if (btn) btn.title = tooltip;
-
-      // Update Popover contents
       this._renderPopoverDetails(m, statusStr, isInferring, hasModels, vram, models, atomicMods, vramUsedMb, isEn, t);
     },
 
@@ -157,9 +194,7 @@
 
       if (vram.cuda_available) {
         let gpuTitle = vram.device_name || 'NVIDIA GPU';
-        if (vram.gpu_utilization != null) {
-          gpuTitle += ` (${vram.gpu_utilization}% Load)`;
-        }
+        if (vram.gpu_utilization != null) gpuTitle += ` (${vram.gpu_utilization}% Load)`;
         if (gpuNameEl) gpuNameEl.textContent = gpuTitle;
         const usedGb = (vramUsedMb / 1024).toFixed(1);
         const totGb = ((vram.total_mb || 0) / 1024).toFixed(1);
@@ -176,8 +211,7 @@
         if (atomicMods && atomicMods.length > 0) {
           modelsEl.innerHTML = atomicMods.map((mod) => {
             const name = isEn ? (mod.name_en || mod.name) : mod.name;
-            const badgeClass = mod.ready ? 'ready' : 'warming';
-            return `<span class="res-model-tag tag-${badgeClass}">${this._escape(name)}</span>`;
+            return `<span class="res-model-tag tag-${mod.ready ? 'ready' : 'warming'}">${this._escape(name)}</span>`;
           }).join('');
         } else if (models.length > 0) {
           modelsEl.innerHTML = models.map((mod) => `<span class="res-model-tag">${this._escape(mod)}</span>`).join('');
@@ -201,61 +235,62 @@
       const ramPct = Math.min(100, Math.round(m.ram_percent || 0));
       if (ramTextEl) ramTextEl.textContent = `${ramUsedGb} / ${ramTotGb} GB (${ramPct}%)`;
       if (ramBarEl) ramBarEl.style.width = `${ramPct}%`;
-    },
 
-    _showPopover() {
-      const popover = document.getElementById('resource-popover');
-      if (popover) {
-        popover.style.display = 'block';
-        this._popoverVisible = true;
+      // Model Asset Registry Section
+      const assetBadgeEl = document.getElementById('res-pop-asset-badge');
+      const assetListEl = document.getElementById('res-pop-asset-list');
+      if (assetBadgeEl && this._doctor) {
+        const sum = this._doctor.summary || {};
+        const miss = (sum.missing_proprietary?.length || 0) + (sum.missing_public?.length || 0);
+        assetBadgeEl.textContent = miss === 0 ? t('resource.assetAllReady', '全部就绪', 'All Ready') : t('resource.assetMissing', `${miss} 项未就绪`, `${miss} Missing`);
+        assetBadgeEl.style.color = miss === 0 ? 'var(--accent-green, #10b981)' : 'var(--accent-red, #ef4444)';
+      }
+      if (assetListEl && this._doctor?.assets) {
+        assetListEl.innerHTML = Object.values(this._doctor.assets).map((a) => {
+          const aName = isEn ? (a.name_en || a.name) : (a.name_zh || a.name);
+          const isDownloading = Boolean(this._downloadingAssets[a.id]);
+          const dlPct = typeof this._downloadingAssets[a.id] === 'number' && this._downloadingAssets[a.id] > 0
+            ? ` ${this._downloadingAssets[a.id]}%` : '';
+
+          let actionHtml = '';
+          if (a.ready) {
+            actionHtml = `<span class="res-asset-badge badge-ready">${t('resource.ready', '已就绪', 'Ready')}</span>`;
+          } else if (isDownloading) {
+            actionHtml = `<span class="res-asset-badge badge-downloading">${t('resource.downloading', '下载中...', 'Downloading...')}${dlPct}</span>`;
+          } else if (a.category === 'proprietary') {
+            actionHtml = `<button type="button" class="res-asset-btn btn-manual" data-action="manual" data-asset-id="${a.id}">${t('resource.manualPlacement', '需手动放置', 'Manual Placement')}</button>`;
+          } else {
+            actionHtml = `<button type="button" class="res-asset-btn btn-download" data-action="download" data-asset-id="${a.id}">${t('resource.autoDownload', '自动下载', 'Auto Download')}</button>`;
+          }
+
+          return `<div class="res-asset-item"><span class="res-asset-name" title="${this._escape(aName)}">${this._escape(aName)}</span>${actionHtml}</div>`;
+        }).join('');
       }
     },
 
-    _hidePopover() {
-      const popover = document.getElementById('resource-popover');
-      if (popover) {
-        popover.style.display = 'none';
-        this._popoverVisible = false;
-      }
-    },
 
     async _handleCleanMemory() {
       if (this._cleaning) return;
       const btn = document.getElementById('btn-res-clean-memory');
-      const isEn = typeof window !== 'undefined' && window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
       const t = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, zh, en) : (isEn ? en : zh));
 
       this._cleaning = true;
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = t('resource.cleaning', '正在清理...', 'Cleaning...');
-      }
-
+      if (btn) { btn.disabled = true; btn.textContent = t('resource.cleaning', '正在清理...', 'Cleaning...'); }
       try {
-        if (window.API && typeof window.API.cleanMemory === 'function') {
-          await window.API.cleanMemory(false);
-        }
+        if (window.API?.cleanMemory) await window.API.cleanMemory(false);
         await this.fetchMetrics();
-        if (window.app && typeof window.app.showToast === 'function') {
-          window.app.showToast(t('resource.cleanSuccess', '已完成显存与内存清理！', 'Memory cleaned!'), 'success');
-        }
+        window.app?.showToast?.(t('resource.cleanSuccess', '已完成显存与内存清理！', 'Memory cleaned!'), 'success');
       } catch (err) {
-        if (window.app && typeof window.app.showToast === 'function') {
-          window.app.showToast(String(err.message || err), 'error');
-        }
+        window.app?.showToast?.(String(err.message || err), 'error');
       } finally {
         this._cleaning = false;
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = t('resource.cleanMemory', '清理显存与缓存', 'Trim Memory');
-        }
+        if (btn) { btn.disabled = false; btn.textContent = t('resource.cleanMemory', '清理显存与缓存', 'Trim Memory'); }
       }
     },
 
     _escape(str) {
-      return String(str || '').replace(/[&<>"']/g, (s) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      }[s]));
+      return String(str || '').replace(/[&<>"']/g, (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
     },
   };
 

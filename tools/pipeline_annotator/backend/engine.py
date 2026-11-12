@@ -26,11 +26,10 @@ from tools.pipeline_annotator.backend.scheduler import (
     GPUPriorityScheduler, PipelinePriorityQueue, PRIORITY_FOCUS, PRIORITY_NORMAL, PRIORITY_PREEMPT
 )
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
-from tools.pipeline_annotator.backend.stage_outcomes import (
-    persist_stage_failure, record_superseded_result
-)
+from tools.pipeline_annotator.backend.stage_outcomes import persist_stage_failure, record_superseded_result
 from tools.pipeline_annotator.backend.stage_runner import StageRunner
 from tools.pipeline_annotator.backend.storage import StorageManager
+from markushreco.core.assets import AssetError
 
 log = logging.getLogger(__name__)
 
@@ -427,9 +426,12 @@ class PipelineEngine:
                 DAGResolver.schedule_downstream_in_background_mode(self, task_id, stage_name)
             DAGResolver.feed_next_downstream_tasks(self, session_id)
         except PageImageUnavailable as e:
-            # Distinct from a model failure: the page raster never became readable.
             log.error(f"Engine: page image unavailable for {task_id} stage {stage_name}: {e}")
             persist_stage_failure(self, task_id, stage_name, str(e), error_code="page_image_unavailable")
+        except AssetError as e:
+            log.error(f"Engine: Asset missing for {task_id} stage {stage_name}: {e}")
+            err_code = getattr(e, "payload", {}).get("code", "ASSET_MISSING")
+            persist_stage_failure(self, task_id, stage_name, str(e), error_code=err_code, details=getattr(e, "payload", {}))
         except Exception as e:
             log.exception(f"Engine: Error executing {task_id} stage {stage_name}: {e}")
             persist_stage_failure(self, task_id, stage_name, str(e))

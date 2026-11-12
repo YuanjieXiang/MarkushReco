@@ -25,7 +25,19 @@ from rdkit.Chem.Draw import rdMolDraw2D
 # Enable CoordGen globally for 2D depiction
 rdDepictor.SetPreferCoordGen(True)
 
-import cairosvg
+try:
+    import cairosvg
+except (ImportError, OSError):
+    cairosvg = None
+
+
+def _safe_svg2png(bytestring: bytes, output_width: int, output_height: int) -> bytes:
+    if cairosvg is None:
+        raise ImportError(
+            "cairosvg is required for SVG to PNG conversion but is not installed or Cairo library is missing. "
+            "Please install it via 'pip install cairosvg' and ensure libcairo is available."
+        )
+    return cairosvg.svg2png(bytestring=bytestring, output_width=output_width, output_height=output_height)
 
 from markushreco.chemistry.depict import _parse_cx_or_smiles
 from .coordinate_conformer import build_mol_with_coordinates
@@ -134,7 +146,7 @@ def render_markush_structure(
         )
         if output_format.lower() == "svg":
             return svg
-        png_bytes = cairosvg.svg2png(bytestring=svg.encode("utf-8"), output_width=width, output_height=height)
+        png_bytes = _safe_svg2png(bytestring=svg.encode("utf-8"), output_width=width, output_height=height)
         return Image.open(io.BytesIO(png_bytes)).convert("RGB")
 
     mol_copy = Chem.Mol(mol)
@@ -253,7 +265,7 @@ def render_markush_structure(
             with open(p, "w", encoding="utf-8") as f:
                 f.write(final_svg)
         else:
-            png_bytes = cairosvg.svg2png(
+            png_bytes = _safe_svg2png(
                 bytestring=final_svg.encode("utf-8"),
                 output_width=width,
                 output_height=height,
@@ -264,7 +276,7 @@ def render_markush_structure(
     if output_format.lower() == "svg":
         return final_svg
 
-    png_bytes = cairosvg.svg2png(
+    png_bytes = _safe_svg2png(
         bytestring=final_svg.encode("utf-8"),
         output_width=width,
         output_height=height,

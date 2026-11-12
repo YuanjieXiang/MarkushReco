@@ -20,6 +20,7 @@ shapely>=2.0.0
 rdkit==2024.3.5
 networkx>=3.0
 JPype1>=1.5.0
+cairosvg>=2.7.0
 
 # 文档解析与文本 OCR 识别 (MinerU 4.0 纯 ONNX 引擎)
 mineru>=4.0.10

@@ -226,6 +226,72 @@
   padding: 3px 8px;
 }
 
+/* Model Asset Items inside Popover */
+.res-asset-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+.res-asset-item:last-child {
+  margin-bottom: 0;
+}
+.res-asset-name {
+  color: var(--text-main, #e4e4e7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+.res-asset-badge {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.res-asset-badge.badge-ready {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+.res-asset-badge.badge-downloading {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+.res-asset-btn {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--accent-blue, #3b82f6);
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.res-asset-btn:hover {
+  background: rgba(59, 130, 246, 0.28);
+  color: #93c5fd;
+}
+.res-asset-btn.btn-manual {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+.res-asset-btn.btn-manual:hover {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+}
+
 /* LAN 访客只读横幅: 彻底隐藏 */
 .auth-guest-banner {
   display: none !important;

@@ -8,9 +8,7 @@
     _initSSE() {
       API.listenEvents((eventType, data) => {
         if (eventType === 'sync') {
-          if (!this.currentSession && typeof this.loadRecentSessions === 'function') {
-            this.loadRecentSessions();
-          }
+          if (!this.currentSession && typeof this.loadRecentSessions === 'function') { this.loadRecentSessions(); }
           return;
         }
         if (eventType === 'stage_progress') {
@@ -38,6 +36,17 @@
             } else if (data.status === 'failed' && data.stage !== 'compound') {
               const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
               this._stopProgressTracker?.(`❌ ${data.error || (isEn ? 'Model inference failed' : '模型推理失败')}`, false);
+              if (this.showErrorDialog) {
+                const det = data.details || {};
+                this.showErrorDialog({
+                  code: data.error_code || 'INFERENCE_FAILED',
+                  title: isEn ? `Stage [${data.stage}] Execution Failed` : `阶段 [${data.stage}] 推理失败`,
+                  message: data.error || (isEn ? 'Model inference failed' : '模型推理失败'),
+                  details: data.details || data.error, suggestion: (isEn ? det.guide_en : det.guide_zh) || det.guide || '',
+                  target_path: det.target_path || '', name: det.name || '', name_zh: det.name_zh, name_en: det.name_en,
+                  asset_id: det.asset_id || '', can_auto_download: Boolean(det.can_auto_download),
+                });
+              }
             }
           }
         } else if (eventType === 'task_archived') {
@@ -47,9 +56,7 @@
             task.is_archived = Boolean(data.is_archived);
             this.scheduleRenderTaskTree ? this.scheduleRenderTaskTree(300) : this.renderTaskTree();
             const curTask = this.getCurrentTask();
-            if (prevArchived !== task.is_archived && !this._isConfirmingStage && curTask && curTask.id === data.task_id && (this.currentStage === 'separator' || this.currentStage === 'doc')) {
-              this.loadStageData(data.task_id, this.currentStage);
-            }
+            if (prevArchived !== task.is_archived && !this._isConfirmingStage && curTask && curTask.id === data.task_id && (this.currentStage === 'separator' || this.currentStage === 'doc')) { this.loadStageData(data.task_id, this.currentStage); }
           }
         } else if (eventType === 'task_review_status') {
           const task = this.tasks?.find(t => t.id === data.task_id);
@@ -77,18 +84,14 @@
         } else if (eventType === 'queue_updated') {
           const curTask = this.getCurrentTask();
           if (curTask && curTask.id === data.task_id && data.stage === this.currentStage) {
-            if (typeof this.handleQueueStatusUpdate === 'function') {
-              this.handleQueueStatusUpdate(data);
-            }
+            if (typeof this.handleQueueStatusUpdate === 'function') { this.handleQueueStatusUpdate(data); }
           }
         } else if (eventType === 'tasks_discovered' || eventType === 'tree_updated') {
           if (this.currentSession && data.session_id === this.currentSession.id) {
-            if (typeof this.scheduleRefreshTaskList === 'function') {
-              this.scheduleRefreshTaskList(500);
-            } else {
-              this.refreshTaskList();
-            }
+            this.scheduleRefreshTaskList ? this.scheduleRefreshTaskList(500) : this.refreshTaskList();
           }
+        } else if (eventType === 'asset_progress' || eventType === 'asset_installed') {
+          window.ResourceMonitor?.handleAssetEvent?.(eventType, data);
         }
       });
     },
@@ -139,9 +142,7 @@
         if (typeof this.docBoxEditor.render === 'function') this.docBoxEditor.render();
       }
       // Reset Canvas Engine
-      if (this.canvasEngine && typeof this.canvasEngine.clear === 'function') {
-        this.canvasEngine.clear();
-      }
+      if (this.canvasEngine && typeof this.canvasEngine.clear === 'function') { this.canvasEngine.clear(); }
       // Clear Inspector & SMILES
       const inspectorContent = document.getElementById('inspector-body') || document.getElementById('inspector-content') || this.el?.inspectorBody;
       if (inspectorContent) inspectorContent.innerHTML = '';
@@ -202,7 +203,6 @@
         this.el.modeBadge.style.display = 'none';
       }
     },
-
     async toggleAutoAdvance() {
       this.autoAdvance = !this.autoAdvance;
       this.updateAutoAdvanceUI(this.autoAdvance);
@@ -218,7 +218,6 @@
         : (window.MRI18n ? window.MRI18n.t('toast.autoAdvanceDisabled', '已关闭自动连续推理 (每步等待人工确认后再执行)', 'Auto-advance disabled (pauses for manual review at each step)') : 'Auto-advance disabled');
       this.showToast(msg, this.autoAdvance ? 'success' : 'info', 2500);
     },
-
     updateSessionNameUI(name) {
       if (!this.el.sessionName) return;
       if (name) {
@@ -232,7 +231,6 @@
         this.el.sessionName.classList.remove('has-session');
       }
     },
-
     updateAutoAdvanceUI(enabled) {
       const onText = window.MRI18n ? window.MRI18n.t('common.on', '开', 'ON') : 'ON';
       const offText = window.MRI18n ? window.MRI18n.t('common.off', '关', 'OFF') : 'OFF';
@@ -245,14 +243,12 @@
       const settingsChk = document.getElementById('settings-auto-advance');
       if (settingsChk) settingsChk.checked = enabled;
     },
-
     destroyBoxEditor() {
       if (this.boxEditor) {
         try { this.boxEditor.destroy?.(); } catch (err) { console.warn('Error destroying BoxEditor:', err); }
         this.boxEditor = null;
       }
     },
-
     updateStepTabs() {
       const stepBar = document.getElementById('stage-step-bar');
       if (!stepBar) return;

@@ -155,6 +155,7 @@
 
     <!-- Topbar Status Area -->
     <div class="topbar-right">
+
       <!-- Hardware & Inference Resource Indicator -->
       <div class="topbar-resource-container" id="topbar-resource-container">
         <button type="button" class="btn-topbar-icon btn-resource-indicator" id="btn-resource-indicator" data-i18n-title="resource.title" title="System Resources">
@@ -195,7 +196,15 @@
             </div>
             <div class="res-pop-bar-wrap"><div class="res-pop-bar" id="res-pop-ram-bar" style="width:0%;"></div></div>
           </div>
-          <div class="res-pop-footer">
+          <div class="res-pop-section" id="res-pop-asset-section">
+            <div class="res-pop-row" style="justify-content:space-between;">
+              <span class="res-pop-label" data-i18n="resource.assetStatus">Model Assets</span>
+              <span class="res-pop-val font-mono" id="res-pop-asset-badge" style="font-size:11px;">—</span>
+            </div>
+            <div class="res-pop-models-wrap" id="res-pop-asset-list" style="margin-top:6px;"></div>
+          </div>
+          <div class="res-pop-footer" style="display:flex; justify-content:space-between; gap:6px;">
+            <button type="button" class="btn btn-xs btn-outline-secondary" id="btn-res-doctor" data-i18n="resource.doctor">Asset Diagnostics</button>
             <button type="button" class="btn btn-xs btn-outline-secondary" id="btn-res-clean-memory" data-i18n="resource.cleanMemory">Trim Memory</button>
           </div>
         </div>
@@ -965,7 +974,6 @@
     <div class="modal-content" style="max-width:540px; border-left:4px solid var(--accent-red, #ef4444);">
       <div class="modal-header" style="border-bottom:1px solid rgba(239,68,68,0.2);">
         <h3 style="display:flex; align-items:center; gap:8px; color:var(--accent-red, #ef4444);">
-          <span style="font-size:18px;">⚠️</span>
           <span id="error-diag-title" data-i18n="errorDiag.title">Operation Failed & System Diagnostic</span>
         </h3>
         <span id="error-diag-code" class="badge-count" style="background:rgba(239,68,68,0.15); color:var(--accent-red,#ef4444); border:1px solid rgba(239,68,68,0.3); font-family:monospace; font-size:11px; padding:2px 6px;">ERROR</span>
@@ -977,7 +985,7 @@
         <!-- Actionable Suggestions -->
         <div id="error-diag-suggestion-box" style="background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.25); border-radius:6px; padding:12px 14px; margin-bottom:14px;">
           <div style="font-weight:600; color:var(--accent-amber, #f59e0b); margin-bottom:6px; display:flex; align-items:center; gap:6px;">
-            <span>💡</span> <span id="error-diag-suggestion-label" data-i18n="errorDiag.suggestionLabel">Troubleshooting & Suggestions:</span>
+            <span id="error-diag-suggestion-label" data-i18n="errorDiag.suggestionLabel">Troubleshooting & Suggestions:</span>
           </div>
           <div id="error-diag-suggestion" style="color:var(--text-main); font-size:12.5px; white-space:pre-wrap; line-height:1.55;"></div>
         </div>
@@ -985,20 +993,21 @@
         <!-- Technical Details (Collapsible) -->
         <details id="error-diag-details-wrap" style="background:rgba(0,0,0,0.25); border:1px solid var(--border-color); border-radius:6px; padding:8px 12px;">
           <summary style="cursor:pointer; color:var(--text-dim); font-size:12px; font-weight:600; user-select:none;">
-            <span data-i18n="errorDiag.viewDetails">🔍 View Technical Details & Stacktrace</span>
+            <span data-i18n="errorDiag.viewDetails">View Technical Details & Stacktrace</span>
           </summary>
           <pre id="error-diag-details" style="margin-top:8px; padding:8px; background:rgba(0,0,0,0.4); border-radius:4px; font-size:11px; max-height:140px; overflow-y:auto; color:#f87171; white-space:pre-wrap; word-break:break-all; font-family:monospace;"></pre>
         </details>
       </div>
       <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; padding:12px 20px;">
         <button type="button" class="btn btn-secondary btn-sm" id="btn-error-diag-copy" style="display:flex; align-items:center; gap:6px;">
-          <span>📋</span> <span id="btn-error-diag-copy-text" data-i18n="errorDiag.copy">Copy Diagnostic Info</span>
+          <span id="btn-error-diag-copy-text" data-i18n="errorDiag.copy">Copy Diagnostic Info</span>
         </button>
         <div style="display:flex; gap:10px;">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-error-diag-settings" style="display:none; color:var(--accent-blue);">
-            <span data-i18n="errorDiag.settings">⚙️ System Settings</span>
+            <span data-i18n="errorDiag.settings">System Settings</span>
           </button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-error-diag-confirm" data-i18n="errorDiag.dismiss" style="min-width:80px;">Dismiss</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-error-diag-action" style="display:none;"></button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-error-diag-confirm" data-i18n="errorDiag.dismiss" style="min-width:80px;">Dismiss</button>
         </div>
       </div>
     </div>
@@ -1066,6 +1075,7 @@
   <script src="js/app_stage_router.js"></script>
   <script src="js/app_stage_data.js"></script>
   <script src="js/app_actions.js"></script>
+  <script src="js/pipeline_diagnostic_module.js"></script>
   <script src="js/pipeline_app.js"></script>
 </body>
 </html>

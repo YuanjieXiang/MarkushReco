@@ -12,7 +12,7 @@ unified_obb_det:
 
 # 2. Dedicated Markush topology recognition: MolScribe-Markush (MolScribe V3 fine-tuned)
 mol_rec:
-  model_path: "${MOLSCRIBE_CKPT_PATH:experiments/ckpts/swin_base_transformer_best_v3.pth}"
+  model_path: "${MOLSCRIBE_CKPT_PATH:experiments/ckpts/molScribe_markush.pth}"
   model_name: "molscribe"
   device: "cuda"
   use_fp16: false
@@ -59,10 +59,10 @@ mol_extract:
 
 # 7. Document Layout Analysis: OXR D-FINE Stage-2 B2 (12-class Layout Detector)
 oxr_layout:
-  model_path: "${OXR_DFINE_PATH:E:/Desktop/WorkPlace/external_projects/OXR/models/OXR-1.0/layout_analysis/last.pth}"
+  model_path: "${OXR_DFINE_PATH:experiments/ckpts/last.pth}"
   device: "cuda"
   model_name: "oxr_dfine"
   extra_params:
-    oxr_repo_path: "E:/Desktop/WorkPlace/external_projects/OXR/services/layout_analyze"
+    oxr_repo_path: "${OXR_REPO_PATH:external/OXR/services/layout_analyze}"
     conf_threshold: 0.25
     image_size: 960

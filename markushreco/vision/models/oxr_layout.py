@@ -26,8 +26,11 @@ logger = logging.getLogger(__name__)
 _OXR_LOCK = threading.RLock()
 
 
-DEFAULT_OXR_REPO_PATH = Path(r"E:\Desktop\WorkPlace\external_projects\OXR\services\layout_analyze")
-DEFAULT_OXR_CKPT_PATH = Path(r"E:\Desktop\WorkPlace\external_projects\OXR\models\OXR-1.0\layout_analysis\last.pth")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+REPO_OXR_PATH = PROJECT_ROOT / "external" / "OXR" / "services" / "layout_analyze"
+REPO_OXR_CKPT = PROJECT_ROOT / "experiments" / "ckpts" / "last.pth"
+LEGACY_OXR_REPO_PATH = Path(r"E:\Desktop\WorkPlace\external_projects\OXR\services\layout_analyze")
+LEGACY_OXR_CKPT_PATH = Path(r"E:\Desktop\WorkPlace\external_projects\OXR\models\OXR-1.0\layout_analysis\last.pth")
 
 OXR_ID2LABEL: Dict[int, str] = {
     0: "Caption",
@@ -49,11 +52,15 @@ def _ensure_oxr_available(extra_repo_path: Optional[str] = None) -> None:
     """Ensure OXR dfine_la package is on sys.path."""
     candidates = []
     if extra_repo_path:
-        candidates.append(Path(extra_repo_path))
+        p = Path(extra_repo_path)
+        candidates.append(p if p.is_absolute() else (PROJECT_ROOT / p))
     env_path = os.getenv("OXR_REPO_PATH")
     if env_path:
-        candidates.append(Path(env_path))
-    candidates.append(DEFAULT_OXR_REPO_PATH)
+        p = Path(env_path)
+        candidates.append(p if p.is_absolute() else (PROJECT_ROOT / p))
+    candidates.append(REPO_OXR_PATH)
+    candidates.append(PROJECT_ROOT / "external" / "OXR")
+    candidates.append(LEGACY_OXR_REPO_PATH)
 
     for p in candidates:
         if p.exists() and (p / "dfine_la").exists():
@@ -62,7 +69,10 @@ def _ensure_oxr_available(extra_repo_path: Optional[str] = None) -> None:
                 sys.path.insert(0, p_str)
             return
 
-    raise ImportError(f"Cannot find OXR layout_analyze package. Looked in: {candidates}")
+    raise ImportError(
+        f"Cannot find OXR layout_analyze package. Looked in: {[str(c) for c in candidates]}. "
+        "Please ensure OXR layout_analyze is installed or clone https://github.com/SoMarkAI/OXR into external/OXR."
+    )
 
 
 def _to_rgb_array(img: Union[str, Path, Image.Image, np.ndarray]) -> np.ndarray:
@@ -114,16 +124,33 @@ class OXRLayoutModel(BaseDetectionModel):
         from dfine_la.model import load_model as dfine_load_model
 
         ckpt_path = config.model_path
-        if not ckpt_path or not Path(ckpt_path).exists():
+        resolved_ckpt = None
+        if ckpt_path:
+            p = Path(ckpt_path)
+            cand = p if p.is_absolute() else (PROJECT_ROOT / p)
+            if cand.exists():
+                resolved_ckpt = str(cand.resolve())
+
+        if not resolved_ckpt:
             env_ckpt = os.getenv("OXR_DFINE_PATH")
-            if env_ckpt and Path(env_ckpt).exists():
-                ckpt_path = env_ckpt
-            elif DEFAULT_OXR_CKPT_PATH.exists():
-                ckpt_path = str(DEFAULT_OXR_CKPT_PATH)
-            else:
-                raise FileNotFoundError(
-                    f"OXR D-FINE checkpoint not found: {ckpt_path} (default: {DEFAULT_OXR_CKPT_PATH})"
-                )
+            if env_ckpt:
+                p = Path(env_ckpt)
+                cand = p if p.is_absolute() else (PROJECT_ROOT / p)
+                if cand.exists():
+                    resolved_ckpt = str(cand.resolve())
+
+        if not resolved_ckpt and REPO_OXR_CKPT.exists():
+            resolved_ckpt = str(REPO_OXR_CKPT.resolve())
+        elif not resolved_ckpt and LEGACY_OXR_CKPT_PATH.exists():
+            resolved_ckpt = str(LEGACY_OXR_CKPT_PATH.resolve())
+
+        if not resolved_ckpt:
+            raise FileNotFoundError(
+                f"OXR D-FINE checkpoint not found (looked for: {ckpt_path}, {REPO_OXR_CKPT}). "
+                "Please download last.pth into experiments/ckpts/ or install via "
+                "'python -m markushreco.cli assets install oxr_layout'."
+            )
+        ckpt_path = resolved_ckpt
 
         logger.info("Loading OXR D-FINE model from %s on %s...", ckpt_path, instance.device)
         instance.model = dfine_load_model(

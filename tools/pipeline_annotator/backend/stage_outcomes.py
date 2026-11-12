@@ -51,7 +51,8 @@ def reset_superseded_count() -> None:
 
 
 def persist_stage_failure(engine, task_id: str, stage_name: str, error: str,
-                          error_code: Optional[str] = None) -> None:
+                          error_code: Optional[str] = None,
+                          details: Optional[dict] = None) -> None:
     """Mark the stage and its task FAILED, and publish the reason."""
     engine.storage.update_stage_status(task_id, stage_name, StageStatus.FAILED, error=error)
     engine.storage.update_task_status(task_id, TaskStatus.FAILED)
@@ -63,4 +64,6 @@ def persist_stage_failure(engine, task_id: str, stage_name: str, error: str,
     }
     if error_code:
         payload["error_code"] = error_code
+    if details:
+        payload["details"] = details
     engine.broadcast_event("stage_status", payload)
