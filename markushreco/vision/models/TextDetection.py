@@ -59,7 +59,20 @@ class TextDetectionModel(BaseDetectionModel):
         instance = cls(config)
         # ONNX GPU bootstrap: CUDA libraries must be preloaded before ORT session creation
         enable_mineru_onnx_cuda()
-        from mineru.model.ocr.pp_ocr_v6_onnx import TextDetectorONNX
+        try:
+            from mineru.model.ocr.pp_ocr_v6_onnx import TextDetectorONNX
+        except ImportError as exc:
+            from markushreco.core.assets import MissingDependencyError
+            raise MissingDependencyError(
+                "未安装整页文档解析依赖 'mineru' (MinerU Doc Tier dependency is not installed).",
+                payload={
+                    "code": "DOC_DEPENDENCY_MISSING",
+                    "package": "mineru",
+                    "tier": "doc",
+                    "guide_zh": "整页文献解析需要安装文档扩展依赖：pip install mineru>=4.0.10",
+                    "guide_en": "Full document parsing requires the doc extension: pip install mineru>=4.0.10",
+                },
+            ) from exc
 
         resolved_file = _resolve_text_det_model_dir(config.model_path)
         if not resolved_file:

@@ -115,26 +115,50 @@ We evaluated **MarkushReco** against leading state-of-the-art chemical structure
 
 ## 🚀 Quick Start
 
-### 1. Environment Setup
+### 1. Environment Setup (Two-Tier Modular Architecture)
 
-Recommended Python environment: Python 3.10+ (Anaconda / Miniconda recommended):
+MarkushReco uses a **Two-Tier Modular Architecture** so you only need to install and download what your workflow requires (Python 3.10+, Anaconda / Miniconda recommended):
+
+#### Tier 1: Core Molecule OCSR & Page Molecule Detection (Default, Recommended)
+Supports `markush-reco` CLI, `MarkushRecognizer` SDK, `/demo` Space, and Workbench **Mode 1 (`mol_only`) & Mode 2 (`mol_extract`)** without installing heavy document parsing dependencies (~20 MB open-source weights):
 ```bash
-# Clone the repository and install dependencies
-pip install -r requirements.txt
+# 1. Install Core Tier Python dependencies (with locked CUDA/RDKit constraints)
+pip install -r requirements.txt -c constraints.txt
+
+# 2. Inspect environment & auto-download Tier 1 Core open-source weights (PP-OCRv6 Small Rec ONNX + MolDet YOLO11n)
+python -m markushreco.cli assets doctor
+python -m markushreco.cli assets install
 ```
 
-Set system environment variables (an automatic dependency resolver is built-in to detect `external/molscribe` and standard package locations):
+#### Tier 2: Full-Page Document & Patent Extraction Extension (Optional)
+Required only if you run full-page layout & table extraction (`markush-doc` CLI or Workbench **Mode 3 (`full`)**):
+```bash
+# 1. Install optional Document Tier dependencies (MinerU 4.0 ONNX) and clone OXR layout source
+pip install -r requirements-doc.txt -c constraints.txt
+git clone https://github.com/SoMarkAI/OXR.git external/OXR
+
+# 2. Download Tier 2 Document weights (OXR D-FINE Layout + MinerU ONNX Pack)
+python -m markushreco.cli assets install --tier doc
+```
+
+> [!NOTE]
+> * Proprietary fine-tuned weights (`experiments/ckpts/molScribe_markush.pth`, `experiments/ckpts/yolo_obb_v2.pt`) must be placed manually in `experiments/ckpts/` (or pointed to via `MOLSCRIBE_CKPT_PATH` / `YOLO_OBB_PATH`).
+> * `OXR` is governed by its own [OXR License](https://github.com/SoMarkAI/OXR/blob/main/LICENSE) and kept outside this repository's git tree under `external/OXR/`.
+
+Set system environment variables (an automatic dependency resolver is built-in to detect `external/molscribe`, `external/OXR`, and standard package locations):
 ```powershell
 # Windows PowerShell (Recommended for standard usage)
 $env:PYTHONPATH="e:\Desktop\MarkushReco"
 
-# Optional: Specify custom path if MolScribe is outside project root
+# Optional: Specify custom paths if MolScribe or OXR is outside external/
 $env:MOLSCRIBE_PATH="D:\projects\molscribe"
+$env:OXR_REPO_PATH="D:\projects\OXR\services\layout_analyze"
 ```
 ```bash
 # Linux / macOS
 export PYTHONPATH="/path/to/MarkushReco"
 export MOLSCRIBE_PATH="/path/to/molscribe"
+export OXR_REPO_PATH="/path/to/OXR/services/layout_analyze"
 ```
 
 ### 2. Pythonic SDK (`MarkushRecognizer`)
@@ -221,7 +245,7 @@ MarkushReco/
 ├── tools/                       # Standalone tools and interactive workbench
 │   ├── pipeline_annotator/      # Full-stack Canvas + FastAPI review workbench
 │   └── evaluate.py              # Glyph evaluation CLI entry point
-├── external/                    # Bundled external packages (external/molscribe, external/opsin)
+├── external/                    # External packages (external/molscribe, external/opsin, external/OXR)
 ├── research/                    # Manuscripts and literature survey materials
 ├── scripts/                     # Data processing and batch benchmark scripts
 ├── tests/                       # Automated regression test suite (228+ golden tests)
@@ -260,6 +284,8 @@ $env:PYTHONPATH="e:\Desktop\MarkushReco"; pytest tools/pipeline_annotator/tests/
 |---|---|---|
 | `PYTHONPATH` | Project root path (ensures `markushreco` is resolvable) | `e:\Desktop\MarkushReco` |
 | `MOLSCRIBE_PATH` | Path to MolScribe repository directory | `D:\projects\molscribe` |
+| `OXR_REPO_PATH` | Path to OXR `services/layout_analyze` directory | `external/OXR/services/layout_analyze` |
+| `OXR_DFINE_PATH` | Path to OXR D-FINE layout checkpoint (`last.pth`) | `experiments/ckpts/last.pth` |
 | `EXTERNAL_PROJECTS_DIR` | Directory containing external dependencies | `D:\projects\external` |
 | `ANNOTATOR_PASSWORD` | Access password for pipeline annotator web service | `markush2026` |
 | `MARKUSHRECO_ONNX_DEVICE` | Force ONNX runtime device (`cuda` or `cpu`) | `cuda` |

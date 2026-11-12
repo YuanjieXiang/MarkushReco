@@ -334,6 +334,7 @@ def shutdown_system():
 
 class AssetInstallRequest(BaseModel):
     asset_ids: Optional[List[str]] = None
+    tier: Optional[str] = "core"
 
 
 @router.get("/api/system/doctor")
@@ -360,7 +361,13 @@ def install_system_assets(req: Optional[AssetInstallRequest] = None):
 
     if not requested:
         info = inspect_all_assets()
-        requested = [a["id"] for a in info["summary"]["missing_public"]]
+        tier = (req.tier if (req and req.tier) else "core").lower()
+        if tier == "doc":
+            requested = [a["id"] for a in info["summary"].get("missing_doc_public", [])]
+        elif tier == "all":
+            requested = [a["id"] for a in info["summary"].get("missing_public", [])]
+        else:
+            requested = [a["id"] for a in info["summary"].get("missing_core_public", [])]
 
     if not requested:
         return {"status": "ok", "message": "All open-source assets are already installed.", "installed": []}

@@ -6,6 +6,9 @@ Enforces explicit asset contract using active model configs as single source of 
 - Proprietary Fine-tuned Models: Strict presence check with actionable manual placement guides.
 - Public Open-source Models: Verifiable automatic download with atomic replacement.
 - Python Dependencies: Runtime environment inspection.
+- Tiered Architecture:
+    * 'core' tier (Default): MolScribe-Markush, BracketText-OBB, PP-OCRv6 Rec ONNX, MolDetv2.
+    * 'doc' tier (Optional): OXR D-FINE Layout, MinerU 4.0 ONNX Suite.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from markushreco.core.asset_downloader import (
     download_http_stream as _download_http_stream,
     download_mineru_builtin,
     download_public_from_sources,
+    download_text_rec_onnx,
 )
 from markushreco.core.asset_probe import (
     PROJECT_ROOT,
@@ -47,15 +51,15 @@ _CANONICAL_ASSET_ALIASES: Dict[str, str] = {
     "mol_seg": "mol_extract",
     "mol_extractor": "mol_extract",
     "mol_extraction": "mol_extract",
+    "text_rec": "text_rec_onnx",
+    "onnx_rec": "text_rec_onnx",
+    "ch_pp_ocrv6_rec": "text_rec_onnx",
+    "mineru_rec": "text_rec_onnx",
     "doc_parsing": "mineru_onnx",
-    "text_rec": "mineru_onnx",
     "doc_text_det": "mineru_onnx",
     "mineru": "mineru_onnx",
     "mineru_basic": "mineru_onnx",
     "mineru_doc_parsing": "mineru_onnx",
-    "onnx_rec": "mineru_onnx",
-    "ch_pp_ocrv6_rec": "mineru_onnx",
-    "mineru_rec": "mineru_onnx",
     "onnx_text_det": "mineru_onnx",
     "paddle_text_det": "mineru_onnx",
     "pp_ocr_det": "mineru_onnx",
@@ -84,7 +88,12 @@ class MissingDependencyError(AssetError):
 
 def resolve_canonical_asset_id(model_or_asset_key: str) -> str:
     """Resolve model alias or pipeline stage key to canonical assets.yaml ID."""
-    return _CANONICAL_ASSET_ALIASES.get(model_or_asset_key, model_or_asset_key)
+    manifest = load_assets_manifest()
+    assets = manifest.get("assets", {})
+    mapped = _CANONICAL_ASSET_ALIASES.get(model_or_asset_key, model_or_asset_key)
+    if mapped == "text_rec_onnx" and "text_rec_onnx" not in assets and "mineru_onnx" in assets:
+        return "mineru_onnx"
+    return mapped
 
 
 def get_assets_manifest_path() -> Path:
@@ -109,6 +118,7 @@ def check_single_asset(
 ) -> Dict[str, Any]:
     """Check physical status, size, and readiness of a registered model asset."""
     category = info.get("category", "public_model")
+    tier = info.get("tier", "core")
     name_zh = info.get("name_zh") or info.get("name", asset_id)
     name_en = info.get("name_en") or info.get("name", asset_id)
     guide_zh = info.get("guide_zh") or info.get("guide", "")
@@ -129,10 +139,10 @@ def check_single_asset(
         "name_zh": name_zh,
         "name_en": name_en,
         "category": category,
+        "tier": tier,
+        "optional": tier == "doc",
         "ready": res["ready"],
         "status": res["status"],
-        "configured_ready": res["configured_ready"],
-        "using_fallback": res["using_fallback"],
         "configured_path": str(primary_path) if primary_path else "",
         "target_path": str(primary_path) if primary_path else "",
         "target_display": res["primary_display"],
@@ -155,27 +165,39 @@ def inspect_python_dependencies() -> List[Dict[str, Any]]:
 
 
 def inspect_all_assets() -> Dict[str, Any]:
-    """Run full asset and dependency health check."""
+    """Run full asset and dependency health check across core and doc tiers."""
     manifest = load_assets_manifest()
     raw_assets = manifest.get("assets", {})
 
     inspected_assets: Dict[str, Dict[str, Any]] = {}
-    missing_proprietary, missing_public, fallback_assets = [], [], []
+    missing_proprietary, missing_public = [], []
+    missing_core_public, missing_doc_public = [], []
+
     for aid, ainfo in raw_assets.items():
         res = check_single_asset(aid, ainfo)
         inspected_assets[aid] = res
-        if res.get("using_fallback"):
-            fallback_assets.append(res)
         if not res["ready"]:
-            (missing_proprietary if res["category"] == "proprietary" else missing_public).append(res)
+            if res["category"] == "proprietary":
+                missing_proprietary.append(res)
+            else:
+                missing_public.append(res)
+                if res.get("tier") == "doc":
+                    missing_doc_public.append(res)
+                else:
+                    missing_core_public.append(res)
 
     packages = inspect_python_dependencies()
     missing_packages = [p for p in packages if not p["installed"] and p["required"]]
-    all_ready = (len(missing_proprietary) == 0 and len(missing_public) == 0 and len(missing_packages) == 0)
+    missing_doc_packages = [p for p in packages if not p["installed"] and p.get("tier") == "doc"]
+
+    core_ready = (len(missing_proprietary) == 0 and len(missing_core_public) == 0 and len(missing_packages) == 0)
+    doc_ready = (len(missing_doc_public) == 0 and len(missing_doc_packages) == 0)
+    all_ready = core_ready and doc_ready
 
     return {
         "all_ready": all_ready,
-        "config_consistent": len(fallback_assets) == 0,
+        "core_ready": core_ready,
+        "doc_ready": doc_ready,
         "proprietary_ready": len(missing_proprietary) == 0,
         "public_ready": len(missing_public) == 0,
         "packages_ready": len(missing_packages) == 0,
@@ -184,11 +206,14 @@ def inspect_all_assets() -> Dict[str, Any]:
         "summary": {
             "total_assets": len(inspected_assets),
             "ready_assets": len(inspected_assets) - len(missing_proprietary) - len(missing_public),
-            "config_consistent": len(fallback_assets) == 0,
+            "core_ready": core_ready,
+            "doc_ready": doc_ready,
             "missing_proprietary": missing_proprietary,
             "missing_public": missing_public,
+            "missing_core_public": missing_core_public,
+            "missing_doc_public": missing_doc_public,
             "missing_packages": missing_packages,
-            "fallback_assets": fallback_assets,
+            "missing_doc_packages": missing_doc_packages,
         },
     }
 
@@ -211,20 +236,13 @@ def ensure_asset_for_model(model_key: str, preferred_path: Optional[Path] = None
         else check_single_asset(canonical_key, ainfo)
     )
     if stat["ready"]:
-        actual = Path(stat["actual_path"])
-        if stat.get("using_fallback"):
-            logger.warning(
-                "[Assets] Configured path '%s' for [%s] was unavailable; using fallback '%s'.",
-                stat.get("target_display"),
-                model_key,
-                actual,
-            )
-        return actual
+        return Path(stat["actual_path"])
 
     name_zh = stat.get("name_zh") or stat.get("name", canonical_key)
     name_en = stat.get("name_en") or stat.get("name", canonical_key)
     common_payload = {
         "asset_id": canonical_key, "name": name_zh, "name_zh": name_zh, "name_en": name_en,
+        "tier": stat.get("tier", "core"),
         "target_path": stat["target_display"],
         "guide": stat.get("guide_zh", ""), "guide_zh": stat.get("guide_zh", ""), "guide_en": stat.get("guide_en", ""),
     }
@@ -274,8 +292,12 @@ def download_public_asset(
 
     name_label = ainfo.get("name_zh") or ainfo.get("name", canonical_id)
     emit(5, f"准备下载模型: {name_label}...")
-    if ainfo.get("downloader") == "mineru_builtin":
+    downloader = ainfo.get("downloader")
+    if downloader == "mineru_builtin":
         return download_mineru_builtin(emit)
+    if downloader == "text_rec_onnx":
+        target_dir = resolve_asset_path(ainfo.get("target_dir", "experiments/ckpts/ocr"))
+        return download_text_rec_onnx(ainfo, target_dir, emit, _download_from_modelscope, _download_http_stream)
 
     target_path = resolve_asset_path(ainfo.get("target", f"experiments/ckpts/{canonical_id}"))
     return download_public_from_sources(

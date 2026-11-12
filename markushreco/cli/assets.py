@@ -18,103 +18,126 @@ from markushreco.core.assets import (
 
 def run_assets_doctor(args: argparse.Namespace) -> int:
     """Run full environment and model asset health check."""
-    print("=" * 70)
+    print("=" * 72)
     print("MarkushReco 模型资产与运行环境健康诊断 (Asset Health Doctor)")
-    print("=" * 70)
+    print("=" * 72)
 
     info = inspect_all_assets()
     assets = info["assets"]
     packages = info["packages"]
 
-    # 1. 核心专有微调模型
-    print("\n[1/3] 核心专有微调模型 (必须手动放置):")
+    # 1. 核心专有微调模型 (Core Proprietary)
+    print("\n[1/4] 第一档 (Core) - 核心专有微调模型 (必须手动放置):")
     for aid, a in assets.items():
         if a["category"] != "proprietary":
             continue
-        status_tag = "[FALLBACK]" if a.get("using_fallback") else ("[READY]  " if a["ready"] else "[MISSING]")
+        status_tag = "[READY]  " if a["ready"] else "[MISSING]"
         size_info = f"({a['actual_size_mb']} MB)" if a["ready"] else f"(期望约 {a['expected_size_mb']} MB)"
         label = a.get("name_zh") or a.get("name", aid)
-        print(f"  {status_tag} {label:<36} {size_info}")
-        if a.get("using_fallback"):
-            print(f"            配置路径: {a['target_display']} (未找到)")
-            print(f"            实际回退: {a.get('actual_display') or a['actual_path']}")
-        elif not a["ready"]:
+        print(f"  {status_tag} {label:<40} {size_info}")
+        if not a["ready"]:
             print(f"            目标路径: {a['target_display']}")
             print(f"            放置指引: {a['guide']}")
 
-    # 2. 开源公共模型与识别引擎
-    print("\n[2/3] 开源公共模型与识别引擎 (支持自动下载):")
+    # 2. 核心开源模型 (Core Public: text_rec_onnx + mol_extract)
+    print("\n[2/4] 第一档 (Core) - 轻量核心开源模型 (单图与分子检测必装, ~20MB):")
     for aid, a in assets.items():
-        if a["category"] == "proprietary":
+        if a["category"] == "proprietary" or a.get("tier") == "doc":
             continue
-        status_tag = "[FALLBACK]" if a.get("using_fallback") else ("[READY]  " if a["ready"] else "[DOWNLOADABLE]")
+        status_tag = "[READY]  " if a["ready"] else "[DOWNLOADABLE]"
         size_info = f"({a['actual_size_mb']} MB)" if a["ready"] and a["actual_size_mb"] else ""
         label = a.get("name_zh") or a.get("name", aid)
-        print(f"  {status_tag} {label:<36} {size_info}")
-        if a.get("using_fallback"):
-            print(f"            配置路径: {a['target_display']} (未找到)")
-            print(f"            实际回退: {a.get('actual_display') or a['actual_path']}")
-        elif not a["ready"]:
+        print(f"  {status_tag} {label:<40} {size_info}")
+        if not a["ready"]:
             print(f"            目标路径: {a['target_display']}")
             print(f"            安装命令: python -m markushreco.cli assets install {aid}")
 
-    # 3. 关键 Python 依赖环境
-    print("\n[3/3] 核心 Python 环境依赖检测:")
-    for p in packages:
-        status_tag = "[INSTALLED]" if p["installed"] else "[MISSING]  "
-        ver_info = f"v{p['version']}" if p["installed"] else "(未安装)"
-        print(f"  {status_tag} {p['package']:<16} {ver_info:<12}")
-        if not p["installed"]:
-            print(f"            安装命令: {p['install_hint']}")
+    # 3. 整页文档扩展模型 (Doc Tier: oxr_layout + mineru_onnx)
+    print("\n[3/4] 第二档 (Doc)  - 整页文献与表格解析模型 (可选扩展, 仅 Mode 3 需要):")
+    for aid, a in assets.items():
+        if a["category"] == "proprietary" or a.get("tier") != "doc":
+            continue
+        status_tag = "[READY]  " if a["ready"] else "[OPTIONAL]"
+        size_info = f"({a['actual_size_mb']} MB)" if a["ready"] and a["actual_size_mb"] else f"(约 {a.get('expected_size_mb', '')} MB)"
+        label = a.get("name_zh") or a.get("name", aid)
+        print(f"  {status_tag} {label:<40} {size_info}")
+        if not a["ready"]:
+            print(f"            按需安装: python -m markushreco.cli assets install {aid}")
 
-    print("\n" + "-" * 70)
-    summary = info["summary"]
-    fallback_cnt = len(summary.get("fallback_assets", []))
-    if info["all_ready"]:
-        if fallback_cnt:
-            print(f"所有模型权重和 Python 依赖可用 (其中 {fallback_cnt} 项通过备选路径回退加载，建议核对 configs/models.yaml)。")
+    # 4. Python 依赖环境
+    print("\n[4/4] Python 运行环境依赖检测:")
+    for p in packages:
+        is_opt = not p.get("required", True)
+        if p["installed"]:
+            status_tag = "[INSTALLED]"
         else:
-            print("所有模型权重和 Python 依赖全部就绪，流水线可正常运作。")
+            status_tag = "[OPTIONAL] " if is_opt else "[MISSING]  "
+        ver_info = f"v{p['version']}" if p["installed"] else ("(可选未装)" if is_opt else "(未安装)")
+        print(f"  {status_tag} {p['package']:<16} {ver_info:<12}")
+        if not p["installed"] and p.get("install_hint"):
+            print(f"            安装提示: {p['install_hint']}")
+
+    print("\n" + "-" * 72)
+    summary = info["summary"]
+    if info["core_ready"] and info["doc_ready"]:
+        print("状态摘要: 第一档 (Core) 与第二档 (Doc) 全部模型及依赖已就绪，全套功能可用。")
         return 0
-    else:
-        print(f"状态摘要: 缺失 {len(summary['missing_proprietary'])} 个微调模型, "
-              f"{len(summary['missing_public'])} 个开源组件, {len(summary['missing_packages'])} 个环境包。")
-        if summary["missing_proprietary"]:
-            print("说明: 自研微调模型体积较大且未公开，请手动放置于 experiments/ckpts/。")
-        if summary["missing_public"]:
-            print("说明: 开源组件可执行 'python -m markushreco.cli assets install' 一键拉取。")
-        return 1
+    if info["core_ready"]:
+        print("状态摘要: 第一档 (Core) 核心模型与依赖全部就绪！(单分子识别与页面分子提取可正常运作)")
+        print("提示: 第二档 (Doc) 整页文献扩展未全部安装；如需运行整页解析 (Mode 3)，可执行:")
+        print("      pip install -r requirements-doc.txt && python -m markushreco.cli assets install --tier doc")
+        return 0
+
+    print(f"状态摘要: 核心组件缺失 {len(summary['missing_proprietary'])} 个微调模型, "
+          f"{len(summary['missing_core_public'])} 个核心开源组件, {len(summary['missing_packages'])} 个必装依赖包。")
+    if summary["missing_proprietary"]:
+        print("说明: 自研微调模型体积较大且未公开，请手动放置于 experiments/ckpts/。")
+    if summary["missing_core_public"]:
+        print("说明: 核心开源组件可执行 'python -m markushreco.cli assets install' 一键拉取 (~20MB)。")
+    return 1
 
 
 def run_assets_list(args: argparse.Namespace) -> int:
     """Print registered asset catalog table."""
     info = inspect_all_assets()
-    print(f"{'ID':<18} {'类型':<14} {'状态':<14} {'大小':<10} {'目标路径'}")
-    print("-" * 75)
+    print(f"{'ID':<18} {'档位':<10} {'类型':<12} {'状态':<14} {'大小':<10} {'目标路径'}")
+    print("-" * 82)
     for aid, a in info["assets"].items():
+        tier_str = "Core(核心)" if a.get("tier") != "doc" else "Doc(可选)"
         cat = "专有微调" if a["category"] == "proprietary" else "开源模型"
-        st = "[FALLBACK]" if a.get("using_fallback") else ("[READY]" if a["ready"] else "[MISSING]")
+        st = "[READY]" if a["ready"] else ("[OPTIONAL]" if a.get("tier") == "doc" else "[MISSING]")
         sz = f"{a['actual_size_mb']} MB" if a["ready"] else "-"
-        path_disp = f"{a['target_display']} -> {a.get('actual_display') or a['actual_path']}" if a.get("using_fallback") else a["target_display"]
-        print(f"{aid:<18} {cat:<14} {st:<14} {sz:<10} {path_disp}")
+        print(f"{aid:<18} {tier_str:<10} {cat:<12} {st:<14} {sz:<10} {a['target_display']}")
     return 0
 
 
 def run_assets_install(args: argparse.Namespace) -> int:
-    """Install missing open-source models or specified assets."""
-    raw_ids = args.asset_ids or []
+    """Install missing open-source models by tier or specified asset IDs."""
+    raw_ids = getattr(args, "asset_ids", None) or []
+    tier = getattr(args, "tier", "core") or "core"
+    if getattr(args, "all", False):
+        tier = "all"
+
     target_ids = list(dict.fromkeys(resolve_canonical_asset_id(aid) for aid in raw_ids))
     manifest = load_assets_manifest()
     assets = manifest.get("assets", {})
 
     if not target_ids:
         info = inspect_all_assets()
-        target_ids = [a["id"] for a in info["summary"]["missing_public"]]
+        if tier == "core":
+            target_ids = [a["id"] for a in info["summary"]["missing_core_public"]]
+        elif tier == "doc":
+            target_ids = [a["id"] for a in info["summary"]["missing_doc_public"]]
+        else:
+            target_ids = [a["id"] for a in info["summary"]["missing_public"]]
+
         if not target_ids:
-            print("所有开源模型资产已就绪，无需重复下载。")
+            print(f"[{tier.upper()} 档位] 所需开源模型资产已全部就绪，无需重复下载。")
+            if tier == "core" and info["summary"].get("missing_doc_public"):
+                print("提示: 如需额外安装整页文档解析模型 (Mode 3)，请添加参数 '--tier doc' 或 '--all'。")
             return 0
 
-    print(f"正在准备安装以下开源资产: {target_ids}")
+    print(f"正在准备安装以下开源资产 ({tier}): {target_ids}")
     success_count = 0
     for aid in target_ids:
         ainfo = assets.get(aid)
@@ -155,6 +178,13 @@ def register_assets_parser(subparsers: argparse._SubParsersAction) -> None:
     p_list = assets_subs.add_parser("list", help="List all registered assets and statuses")
     p_list.set_defaults(func=run_assets_list)
 
-    p_inst = assets_subs.add_parser("install", help="Download and install open-source assets")
-    p_inst.add_argument("asset_ids", nargs="*", help="Optional asset IDs to install (default: all missing)")
+    p_inst = assets_subs.add_parser("install", help="Download and install open-source assets (default: core tier)")
+    p_inst.add_argument("asset_ids", nargs="*", help="Optional asset IDs to install (default: missing in tier)")
+    p_inst.add_argument(
+        "--tier",
+        choices=["core", "doc", "all"],
+        default="core",
+        help="Asset tier to install: 'core' (~20MB, default), 'doc' (document models), or 'all'",
+    )
+    p_inst.add_argument("--all", action="store_true", help="Install all open-source assets across both tiers")
     p_inst.set_defaults(func=run_assets_install)

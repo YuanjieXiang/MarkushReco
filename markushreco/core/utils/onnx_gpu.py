@@ -183,9 +183,10 @@ def enable_mineru_onnx_cuda() -> bool:
         import mineru.model.runtime.onnx as rto
 
         rto.ort_providers = lambda device=None: [_CUDA_PROVIDER, _CPU_PROVIDER]
+    except ImportError:
+        logger.debug("MinerU package not installed; standalone ONNX CUDAExecutionProvider ready.")
     except Exception as exc:
-        logger.warning("ONNX GPU bootstrap: Failed to inject MinerU provider (%s); using CPU.", exc)
-        return False
+        logger.warning("ONNX GPU bootstrap: Failed to inject MinerU provider (%s).", exc)
 
     logger.info(
         "ONNX GPU bootstrap: CUDAExecutionProvider enabled (onnxruntime %s, providers=%s).",

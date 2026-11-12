@@ -4,21 +4,23 @@
 # Categories:
 #   - proprietary: Proprietary fine-tuned models; must be downloaded and placed manually.
 #   - public_model: Open-source checkpoints; support one-click automatic download.
+# Tiers:
+#   - core: Essential for single-molecule OCSR & page molecule detection (Mode 1 & Mode 2).
+#   - doc:  Optional extension for full-page layout & table document extraction (Mode 3).
 # ==========================================================
 
 assets:
   # ========================================================
-  # 1. Proprietary Fine-Tuned Models (Manual placement required)
+  # 1. Core Tier: Proprietary Fine-Tuned Models (Manual placement required)
   # ========================================================
   mol_rec:
     id: "mol_rec"
     name_zh: "MolScribe-Markush 拓扑识别模型"
     name_en: "MolScribe-Markush Recognition Model"
     category: "proprietary"
+    tier: "core"
     env_var: "MOLSCRIBE_CKPT_PATH"
     target: "experiments/ckpts/molScribe_markush.pth"
-    fallback_targets:
-      - "experiments/ckpts/swin_base_transformer_best_v3.pth"
     expected_size_mb: 1082
     min_size_mb: 900
     guide_zh: "该模型为专有微调核心权重，请从团队存储或 Release 中获取权重文件并放置于 experiments/ckpts/ 目录下。"
@@ -31,10 +33,9 @@ assets:
     name_zh: "BracketText-OBB 支架与文本检测模型"
     name_en: "BracketText-OBB Detection Model"
     category: "proprietary"
+    tier: "core"
     env_var: "YOLO_OBB_PATH"
     target: "experiments/ckpts/yolo_obb_v2.pt"
-    fallback_targets:
-      - "experiments/ckpts/yolo_obb.pt"
     expected_size_mb: 41
     min_size_mb: 35
     guide_zh: "该模型为专有微调检测权重，请从团队存储获取 yolo_obb_v2.pt 并放置于 experiments/ckpts/ 目录下。"
@@ -45,58 +46,49 @@ assets:
       - "text_det"
 
   # ========================================================
-  # 2. Public Open-Source Models (Auto-download supported)
+  # 2. Core Tier: Lightweight Public Open-Source Models (Auto-download supported)
   # ========================================================
-  mineru_onnx:
-    id: "mineru_onnx"
-    name_zh: "MinerU ONNX 文本与表格识别引擎"
-    name_en: "MinerU ONNX OCR Engine"
+  text_rec_onnx:
+    id: "text_rec_onnx"
+    name_zh: "PP-OCRv6 轻量文本识别模型 (ONNX)"
+    name_en: "PP-OCRv6 Text Recognition Model (ONNX)"
     category: "public_model"
-    target_dir: "~/.mineru/models/MinerU-4_models_onnx"
-    check_file: "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+    tier: "core"
+    env_var: "PPOCR_REC_PATH"
+    target_dir: "experiments/ckpts/ocr"
+    alternate_dirs:
+      - "~/.mineru/models/MinerU-4_models_onnx/OCR/paddleocr"
+      - "~/.mineru/models/MinerU-4_models_onnx"
+    check_file: "ch_PP-OCRv6_small_rec_infer.onnx"
     check_files:
-      - "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
-      - "OCR/paddleocr/ch_PP-OCRv6_tiny_det_infer.onnx"
-      - "Layout/PP-DocLayoutV2/inference.onnx"
-      - "Table/slanet-plus.onnx"
-    expected_size_mb: 819
-    downloader: "mineru_builtin"
-    guide_zh: "开源组件，支持自动从官方仓库拉取或前端一键下载。"
-    guide_en: "Open-source OCR engine; supports automatic download from official repository or one-click from UI."
-    required_by:
-      - "doc_parsing"
-      - "text_rec"
-      - "doc_text_det"
-
-  oxr_layout:
-    id: "oxr_layout"
-    name_zh: "文档版面分析模型权重"
-    name_en: "Document Layout Model Weights"
-    category: "public_model"
-    env_var: "OXR_DFINE_PATH"
-    target: "experiments/ckpts/last.pth"
-    fallback_targets:
-      - "../WorkPlace/external_projects/OXR/models/OXR-1.0/layout_analysis/last.pth"
-    expected_size_mb: 75.1
-    min_size_mb: 70
+      - "ch_PP-OCRv6_small_rec_infer.onnx"
+      - "ch_PP-OCRv6_small_rec_inference.yml"
+    expected_size_mb: 15.5
+    downloader: "text_rec_onnx"
     sources:
-      - kind: "modelscope"
-        repo: "SoMark/OXR-1.0"
-        file: "layout_analysis/last.pth"
-      - kind: "http"
-        url: "https://www.modelscope.cn/models/SoMark/OXR-1.0/resolve/master/layout_analysis/last.pth"
-      - kind: "http"
-        url: "https://huggingface.co/SoMarkAI/OXR-1.0/resolve/main/layout_analysis/last.pth"
-    guide_zh: "开源版面分析权重，支持自动从 ModelScope / HuggingFace 下载或前端一键下载。"
-    guide_en: "Open-source layout model; supports automatic download from ModelScope / HuggingFace or one-click from UI."
+      - file: "ch_PP-OCRv6_small_rec_infer.onnx"
+        repo_path: "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+        modelscope_repo: "OpenDataLab/MinerU-4_models_onnx"
+        urls:
+          - "https://www.modelscope.cn/models/OpenDataLab/MinerU-4_models_onnx/resolve/master/OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+          - "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/main/OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+      - file: "ch_PP-OCRv6_small_rec_inference.yml"
+        repo_path: "OCR/paddleocr/ch_PP-OCRv6_small_rec_inference.yml"
+        modelscope_repo: "OpenDataLab/MinerU-4_models_onnx"
+        urls:
+          - "https://www.modelscope.cn/models/OpenDataLab/MinerU-4_models_onnx/resolve/master/OCR/paddleocr/ch_PP-OCRv6_small_rec_inference.yml"
+          - "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/main/OCR/paddleocr/ch_PP-OCRv6_small_rec_inference.yml"
+    guide_zh: "核心取代基文本识别轻量 ONNX 权重 (~15MB)，支持一键自动下载，无需安装完整 MinerU 文档引擎。"
+    guide_en: "Lightweight ONNX text recognition model (~15MB) for substituent OCR; supports automatic download without full MinerU."
     required_by:
-      - "oxr_layout"
+      - "text_rec"
 
   mol_extract:
     id: "mol_extract"
     name_zh: "MolDet 页面分子检测模型"
     name_en: "MolDet Molecule Extraction Model"
     category: "public_model"
+    tier: "core"
     env_var: "MOLDET_CKPT_PATH"
     target: "experiments/ckpts/moldet_v2_yolo11n_640_general.pt"
     expected_size_mb: 5.2
@@ -109,40 +101,101 @@ assets:
         url: "https://www.modelscope.cn/models/UniParser/MolDetv2/resolve/master/moldet_v2_yolo11n_640_general.pt"
       - kind: "http"
         url: "https://huggingface.co/UniParser/MolDetv2/resolve/main/moldet_v2_yolo11n_640_general.pt"
-    guide_zh: "页面级单分子与图表检测模型，支持自动下载。"
-    guide_en: "Page-level molecule detection model; supports automatic download."
+    guide_zh: "页面级单分子与图表检测模型 (~5MB)，复用 ultralytics 底座，支持自动下载。"
+    guide_en: "Page-level molecule detection model (~5MB); supports automatic download."
     required_by:
       - "mol_extract"
 
+  # ========================================================
+  # 3. Doc Tier: Optional Document Layout & Table Models (Mode 3 Only)
+  # ========================================================
+  oxr_layout:
+    id: "oxr_layout"
+    name_zh: "文档版面分析模型权重 (可选扩展)"
+    name_en: "Document Layout Model Weights (Optional Doc Tier)"
+    category: "public_model"
+    tier: "doc"
+    env_var: "OXR_DFINE_PATH"
+    target: "experiments/ckpts/last.pth"
+    expected_size_mb: 75.1
+    min_size_mb: 70
+    sources:
+      - kind: "modelscope"
+        repo: "SoMark/OXR-1.0"
+        file: "layout_analysis/last.pth"
+      - kind: "http"
+        url: "https://www.modelscope.cn/models/SoMark/OXR-1.0/resolve/master/layout_analysis/last.pth"
+      - kind: "http"
+        url: "https://huggingface.co/SoMarkAI/OXR-1.0/resolve/main/layout_analysis/last.pth"
+    guide_zh: "整页文献解析 (Mode 3) 版面分析权重，单分子识别无需安装；支持按需从 ModelScope / HuggingFace 自动下载。"
+    guide_en: "Optional layout model for full-page extraction (Mode 3); not needed for Mode 1/2. Supports automatic download."
+    required_by:
+      - "oxr_layout"
+
+  mineru_onnx:
+    id: "mineru_onnx"
+    name_zh: "MinerU 文档与表格解析引擎 (可选扩展)"
+    name_en: "MinerU Document & Table Engine (Optional Doc Tier)"
+    category: "public_model"
+    tier: "doc"
+    target_dir: "~/.mineru/models/MinerU-4_models_onnx"
+    check_file: "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+    check_files:
+      - "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+      - "OCR/paddleocr/ch_PP-OCRv6_tiny_det_infer.onnx"
+      - "Layout/PP-DocLayoutV2/inference.onnx"
+      - "Table/slanet-plus.onnx"
+    expected_size_mb: 819
+    downloader: "mineru_builtin"
+    guide_zh: "整页文献与表格解析 (Mode 3) 扩展组件 (~819MB)，单图/分子提取无需安装；支持按需一键下载。"
+    guide_en: "Optional document/table parsing suite (~819MB) for Mode 3; not required for Mode 1/2."
+    required_by:
+      - "doc_parsing"
+      - "doc_text_det"
+
 # ==========================================================
-# 3. Critical Python Runtime Dependencies (CLI Doctor Inspection)
+# 4. Python Runtime Dependencies (Tiered CLI Doctor Inspection)
 # ==========================================================
 python_dependencies:
   - package: "torch"
     import_name: "torch"
     required: true
+    tier: "core"
     min_version: "2.0.0"
+  - package: "torchvision"
+    import_name: "torchvision"
+    required: true
+    tier: "core"
+    min_version: "0.15.0"
   - package: "rdkit"
     import_name: "rdkit"
     required: true
+    tier: "core"
     min_version: "2024.3.0"
-  - package: "cairosvg"
-    import_name: "cairosvg"
-    required: true
-    install_hint: "pip install cairosvg"
-  - package: "mineru"
-    import_name: "mineru"
-    required: true
-    min_version: "4.0.0"
   - package: "ultralytics"
     import_name: "ultralytics"
     required: true
+    tier: "core"
   - package: "onnxruntime"
     import_name: "onnxruntime"
     required: true
+    tier: "core"
+  - package: "cairosvg"
+    import_name: "cairosvg"
+    required: true
+    tier: "core"
+    install_hint: "pip install cairosvg"
   - package: "fastapi"
     import_name: "fastapi"
     required: true
+    tier: "core"
   - package: "uvicorn"
     import_name: "uvicorn"
     required: true
+    tier: "core"
+  - package: "mineru"
+    import_name: "mineru"
+    required: false
+    tier: "doc"
+    min_version: "4.0.0"
+    install_hint: "pip install 'mineru>=4.0.10'  (Optional: required only for Mode 3 full-document parsing)"

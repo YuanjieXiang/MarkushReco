@@ -21,6 +21,7 @@
         card.classList.toggle('active', match);
         if (r) r.checked = match;
       });
+      this._updateDocTierNotice(this.pipelineMode, false);
       const inputVal = this.el?.welcomeInputPath?.value?.trim();
       if (inputVal) this.validateInputPath(inputVal);
     },
@@ -32,8 +33,63 @@
         card.classList.toggle('active', match);
         if (r) r.checked = match;
       });
+      this._updateDocTierNotice(this.pipelineMode, true);
       const inputVal = document.getElementById('modal-input-path')?.value?.trim();
       if (inputVal) this.validateModalInputPath(inputVal);
+    },
+
+    async _updateDocTierNotice(mode, forModal = true) {
+      const containerId = forModal ? 'modal-doc-tier-notice' : 'welcome-doc-tier-notice';
+      let noticeEl = document.getElementById(containerId);
+      if (mode !== 'full') {
+        if (noticeEl) noticeEl.style.display = 'none';
+        return;
+      }
+      let doc = window.ResourceMonitor?._doctor;
+      if (!doc && window.API?.getSystemDoctor) {
+        try { doc = await window.API.getSystemDoctor(); } catch (_) {}
+      }
+      if (!doc || doc.doc_ready) {
+        if (noticeEl) noticeEl.style.display = 'none';
+        return;
+      }
+      const anchor = forModal ? document.getElementById('modal-mode-selector') : document.querySelector('.welcome-view .mode-selector');
+      if (!anchor) return;
+      if (!noticeEl) {
+        noticeEl = document.createElement('div');
+        noticeEl.id = containerId;
+        noticeEl.className = 'path-validation-feedback feedback-warning';
+        noticeEl.style.marginTop = '8px';
+        anchor.insertAdjacentElement('afterend', noticeEl);
+      }
+      const en = isEn();
+      const missDocPub = doc.summary?.missing_doc_public || [];
+      const missDocPkg = doc.summary?.missing_doc_packages || [];
+      const msg = en
+        ? 'Full-page document parsing requires optional Tier 2 (Doc) models/packages. Mode 1 & Mode 2 work out of the box with Tier 1 Core.'
+        : '整页文献解析模式需加载第二档文档扩展组件 (OXR 版面 / MinerU ONNX)；若仅需分子框选与识别，推荐使用上方前两种核心模式。';
+      const pkgHint = missDocPkg.length > 0
+        ? `<div style="font-size:11px;margin-top:3px;font-family:monospace;">pip install -r requirements-doc.txt</div>`
+        : '';
+      const dlBtn = missDocPub.length > 0
+        ? `<button type="button" class="btn btn-xs btn-secondary" style="margin-left:auto;white-space:nowrap;" data-action="install-doc-tier">${en ? 'Install Doc Models' : '一键下载文档模型'}</button>`
+        : '';
+      noticeEl.style.display = 'flex';
+      noticeEl.innerHTML = `<div class="feedback-text" style="flex:1;"><strong>${en ? 'Optional Document Tier Not Installed' : '第二档整页文档扩展未安装'}</strong><div style="font-size:11px;opacity:0.9;">${msg}</div>${pkgHint}</div>${dlBtn}`;
+      const btn = noticeEl.querySelector('[data-action="install-doc-tier"]');
+      if (btn) {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          btn.textContent = en ? 'Downloading...' : '后台下载中...';
+          try {
+            await window.API.installAssets(null, 'doc');
+            this.showToast(en ? 'Started downloading Document Tier models in background...' : '已在后台启动第二档文档扩展模型下载...', 'info', 3000);
+          } catch (e) {
+            btn.disabled = false;
+            this.showToast(String(e.message || e), 'error', 3000);
+          }
+        };
+      }
     },
 
     usePresetCase(mode, forModal = true) {

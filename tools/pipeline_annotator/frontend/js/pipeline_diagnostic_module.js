@@ -36,6 +36,12 @@ const PipelineDiagnosticModule = {
         actBtn.style.display = 'inline-flex';
         actBtn.textContent = t('errorDiag.copyTargetPath', '复制存放路径', 'Copy Placement Path');
       }
+    } else if (code === 'DOC_DEPENDENCY_MISSING') {
+      defTitle = t('errorDiag.docDepMissing', '未安装第二档整页文档扩展依赖', 'Optional Document Tier Dependency Missing');
+      defSugg = isEn
+        ? (payload.guide_en || 'Full-page document parsing requires the optional doc tier: pip install -r requirements-doc.txt && python -m markushreco.cli assets install --tier doc')
+        : (payload.guide_zh || '整页文献解析需要安装第二档文档扩展依赖：pip install -r requirements-doc.txt && python -m markushreco.cli assets install --tier doc');
+      if (actBtn) actBtn.style.display = 'none';
     } else if (code === 'OPEN_ASSET_MISSING' || payload.can_auto_download) {
       defTitle = t('errorDiag.openAssetMissing', '开源模型权重缺失', 'Open-source Model Missing');
       const mName = (isEn ? (payload.name_en || payload.name) : (payload.name_zh || payload.name)) || 'Open Model';
@@ -68,13 +74,23 @@ const PipelineDiagnosticModule = {
     try {
       const res = await API.getSystemDoctor();
       const sum = res.summary || {};
-      const missingTotal = (sum.missing_proprietary?.length || 0) + (sum.missing_public?.length || 0) + (sum.missing_packages?.length || 0);
+      const missingCore = (sum.missing_proprietary?.length || 0)
+        + (sum.missing_core_public?.length ?? sum.missing_public?.length ?? 0)
+        + (sum.missing_packages?.length || 0);
+      const missingDoc = (sum.missing_doc_public?.length || 0) + (sum.missing_doc_packages?.length || 0);
 
       if (showModal) {
-        if (missingTotal === 0) {
-          window.app?.showToast?.(t('resource.doctorAllPass', '系统体检通过：所有模型与依赖环境全部就绪！', 'System inspection passed: all models and dependencies are ready!'), 'success');
+        if (missingCore === 0 && missingDoc === 0) {
+          window.app?.showToast?.(t('resource.doctorAllPass', '系统体检通过：核心模型与整页文档扩展全部就绪！', 'System inspection passed: all core and document models are ready!'), 'success');
+        } else if (missingCore === 0) {
+          window.app?.showToast?.(
+            t('resource.doctorCorePass', '核心体检通过：第一档核心模型已全部就绪（支持 Mode 1/2）；整页文档模型可按需下载。', 'Core inspection passed: Tier 1 Core models are ready (Mode 1 & 2); optional Doc Tier models can be installed on demand.'),
+            'success',
+          );
         } else {
-          const first = (sum.missing_proprietary && sum.missing_proprietary[0]) || (sum.missing_public && sum.missing_public[0]);
+          const first = (sum.missing_proprietary && sum.missing_proprietary[0])
+            || (sum.missing_core_public && sum.missing_core_public[0])
+            || (sum.missing_public && sum.missing_public[0]);
           this.showErrorDialog({
             code: first?.category === 'proprietary' ? 'CUSTOM_MODEL_MISSING' : 'OPEN_ASSET_MISSING',
             name: isEn ? (first?.name_en || first?.name) : (first?.name_zh || first?.name),

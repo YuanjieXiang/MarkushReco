@@ -114,25 +114,50 @@ flowchart TD
 
 ## 🚀 快速上手 (Quick Start)
 
-### 1. 环境准备与依赖安装
-推荐使用 Python 3.10+ 环境（如 Anaconda/Miniconda）：
+### 1. 环境准备与两档分级安装 (Two-Tier Setup)
+
+MarkushReco 采用**两档分级架构 (Two-Tier Architecture)**，默认仅需安装轻量核心环境即可开箱运行分子识别与页面分子检测（推荐使用 Python 3.10+ / Anaconda）：
+
+#### 第一档 (`core`，默认必选)：核心马库什识别 + 页面分子检测
+支持 `markush-reco` CLI、`MarkushRecognizer` SDK、`/demo` 演示台及标注工作台 **模式一 (`mol_only`) 与模式二 (`mol_extract`)**，无需安装重型文档解析包（仅需下载约 20 MB 开源权重）：
 ```bash
-# 激活环境并安装依赖
-pip install -r requirements.txt
+# 1. 安装第一档核心 Python 依赖（推荐配合 constraints.txt 锁定 CUDA 与 RDKit 版本）
+pip install -r requirements.txt -c constraints.txt
+
+# 2. 执行环境体检并一键下载第一档开源权重（PP-OCRv6 轻量文本识别 ONNX + MolDet 分子检测 YOLO11n）
+python -m markushreco.cli assets doctor
+python -m markushreco.cli assets install
 ```
 
-设置环境变量（系统内置多级动态依赖发现机制，支持自动探测 `external/molscribe` 及自定义目录）：
+#### 第二档 (`doc`，按需可选)：整页文献/专利版面与表格全流程解析
+仅当您需要使用 `markush-doc` CLI 或工作台 **模式三 (`full` 整页文献全信息抽取)** 时按需安装：
+```bash
+# 1. 安装第二档文档扩展依赖 (MinerU 4.0 ONNX) 并克隆 OXR 版面分析源码
+pip install -r requirements-doc.txt -c constraints.txt
+git clone https://github.com/SoMarkAI/OXR.git external/OXR
+
+# 2. 按需下载第二档整页文档模型权重（OXR D-FINE 版面分析 + MinerU ONNX 模型包）
+python -m markushreco.cli assets install --tier doc
+```
+
+> [!NOTE]
+> * 专有微调核心权重（`experiments/ckpts/molScribe_markush.pth`、`experiments/ckpts/yolo_obb_v2.pt`）需手动放置于 `experiments/ckpts/` 目录，或通过 `MOLSCRIBE_CKPT_PATH` / `YOLO_OBB_PATH` 指定。
+> * `OXR` 遵循其自身许可协议（见 [OXR LICENSE](https://github.com/SoMarkAI/OXR/blob/main/LICENSE)），通过 `external/OXR/` 本地挂载并在 `.gitignore` 中忽略，不随本仓库源码一并分发。
+
+设置环境变量（系统内置动态依赖发现机制，支持自动探测 `external/molscribe`、`external/OXR` 及自定义目录）：
 ```powershell
 # Windows PowerShell (基础推荐 — 大多数场景仅需此项)
 $env:PYTHONPATH="e:\Desktop\MarkushReco"
 
-# 若 molscribe 存放在自定义路径，可指定环境变量 (优先级高于内置路径)
+# 若 molscribe 或 OXR 存放在自定义路径，可指定环境变量 (优先级高于内置路径)
 $env:MOLSCRIBE_PATH="D:\projects\molscribe"
+$env:OXR_REPO_PATH="D:\projects\OXR\services\layout_analyze"
 ```
 ```bash
 # Linux / macOS
 export PYTHONPATH="/path/to/MarkushReco"
 export MOLSCRIBE_PATH="/path/to/molscribe"
+export OXR_REPO_PATH="/path/to/OXR/services/layout_analyze"
 ```
 
 ### 2. Pythonic SDK (`MarkushRecognizer`)
@@ -222,7 +247,7 @@ MarkushReco/
 ├── tools/                       # 独立工具套件与交互工作台
 │   ├── pipeline_annotator/      # 全栈可视化标注、分流 (Triage) 与人机复核工作台
 │   └── evaluate.py              # 标准马库什评测 CLI 入口
-├── external/                    # 项目内置外部依赖包 (external/molscribe, external/opsin)
+├── external/                    # 项目外部依赖包目录 (external/molscribe, external/opsin, external/OXR)
 ├── research/                    # 学术论文稿件与文献调研材料 (manuscript, literature)
 ├── scripts/                     # 批处理脚本与离线分析工具
 ├── tests/                       # 自动化回归测试套件 (228+ 项测试, ~35 秒安全网)
@@ -261,6 +286,8 @@ python -m pytest tools/pipeline_annotator/tests/test_file_line_limits.py -v
 |---|---|---|
 | `PYTHONPATH` | 项目根目录 (确保 `markushreco` 包可导入) | `e:\Desktop\MarkushReco` |
 | `MOLSCRIBE_PATH` | MolScribe 源码目录路径 (优先级 2) | `D:\projects\molscribe` |
+| `OXR_REPO_PATH` | OXR `services/layout_analyze` 源码目录路径 | `external/OXR/services/layout_analyze` |
+| `OXR_DFINE_PATH` | OXR D-FINE 版面分析模型权重路径 (`last.pth`) | `experiments/ckpts/last.pth` |
 | `EXTERNAL_PROJECTS_DIR` | 外部依赖父目录路径 (优先级 2 备用) | `D:\projects\external` |
 | `ANNOTATOR_PASSWORD` | 标注工作台局域网访问授权密码 | `markush2026` |
 | `MARKUSHRECO_ONNX_DEVICE` | 强制 ONNX 推理设备 (`cuda` 或 `cpu`) | `cuda` |

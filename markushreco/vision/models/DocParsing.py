@@ -40,15 +40,20 @@ def _clean_extra_params(extra_params: Optional[Dict[str, Any]]) -> Dict[str, Any
     return cleaned
 
 def _resolve_onnx_rec_paths(model_path: Optional[str] = None):
-    """Resolve MinerU ONNX lightweight text recognition model and dict paths."""
+    """Resolve lightweight PP-OCRv6 ONNX text recognition model and dict paths."""
+    project_root = Path(__file__).resolve().parent.parent.parent.parent
     candidates = [Path(model_path)] if model_path else []
     if os.environ.get("PPOCR_REC_PATH"):
         candidates.append(Path(os.environ["PPOCR_REC_PATH"]))
+    candidates.append(project_root / "experiments" / "ckpts" / "ocr" / "ch_PP-OCRv6_small_rec_infer.onnx")
+    candidates.append(project_root / "experiments" / "ckpts" / "ocr")
+
     for p in candidates:
         if p.is_file() and p.exists() and p.with_name("ch_PP-OCRv6_small_rec_inference.yml").exists():
             return str(p), str(p.with_name("ch_PP-OCRv6_small_rec_inference.yml"))
         if p.is_dir() and (p / "ch_PP-OCRv6_small_rec_infer.onnx").exists() and (p / "ch_PP-OCRv6_small_rec_inference.yml").exists():
             return str(p / "ch_PP-OCRv6_small_rec_infer.onnx"), str(p / "ch_PP-OCRv6_small_rec_inference.yml")
+
     mineru_base = os.environ.get("MINERU_MODEL_DIR")
     default_dirs = [Path(mineru_base) / "OCR" / "paddleocr"] if mineru_base else []
     default_dirs.append(Path.home() / ".mineru" / "models" / "MinerU-4_models_onnx" / "OCR" / "paddleocr")
@@ -64,7 +69,7 @@ def _resolve_onnx_rec_paths(model_path: Optional[str] = None):
 class OnnxTextRecEngine(BaseTextRecognitionModel):
     """PP-OCRv6 lightweight text recognition engine based on pure ONNX Runtime.
 
-    Provides high throughput and accuracy for chemical/English text crops without Paddle runtime dependency.
+    Provides high throughput and accuracy for chemical/English text crops without Paddle or MinerU dependency.
     """
 
     def __init__(self, config: ModelConfig):
@@ -76,12 +81,15 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
         instance = cls(config)
         # ONNX GPU bootstrap: CUDA libraries must be preloaded before ORT session creation
         gpu_ready = enable_mineru_onnx_cuda()
-        from mineru.model.ocr.pp_ocr_v6_onnx import TextRecognizerONNX
+        try:
+            from mineru.model.ocr.pp_ocr_v6_onnx import TextRecognizerONNX
+        except ImportError:
+            from markushreco.vision.models.onnx_ocr_rec import NativeTextRecognizerONNX as TextRecognizerONNX
 
         onnx_path, yml_path = _resolve_onnx_rec_paths(config.model_path)
         if not onnx_path or not yml_path:
             raise FileNotFoundError(
-                f"PP-OCRv6 ONNX recognition model not found. Ensure MinerU 4.0 ONNX weights downloaded: {onnx_path}"
+                f"PP-OCRv6 ONNX recognition model not found. Run 'python -m markushreco.cli assets install text_rec_onnx': {onnx_path}"
             )
 
         rec_device = "cuda" if (gpu_ready and str(config.device or "cuda").lower().startswith(("gpu", "cuda"))) else "cpu"
@@ -146,15 +154,8 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
         for orig_img, item in zip(images, rec_res):
             h, w = orig_img.shape[:2] if hasattr(orig_img, "shape") else (0, 0)
             clean_list = []
-            if item:
-                text, score = item
-                if text:
-                    clean_list.append({
-                        "bbox": [0, 0, w, h],
-                        "label": "text",
-                        "content": text,
-                        "score": float(score),
-                    })
+            if item and item[0]:
+                clean_list.append({"bbox": [0, 0, w, h], "label": "text", "content": item[0], "score": float(item[1])})
             results.append({
                 "input_path": getattr(orig_img, "filename", "") if hasattr(orig_img, "filename") else "",
                 "parsing_res_list": clean_list,
@@ -162,19 +163,14 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
         return results
 
     def release(self):
-        if self.model is not None:
-            self.model = None
+        self.model = None
         super().release()
 
 # 3.5 MinerU 4.0 pure ONNX document layout and structure parsing engine
 
 @register_doc_parsing_model("mineru", "mineru_basic", "mineru_doc_parsing")
 class MinerUDocParsingEngine(BaseDocParsingModel):
-    """High-performance document parsing engine based on MinerU 4.0.
-
-    Uses PP-DocLayoutV2 + SLANet-plus + PP-FormulaNet_plus-M pure ONNX runtime,
-    precisely decouples tables and molecular figures, eliminating hallucinations.
-    """
+    """High-performance document parsing engine based on MinerU 4.0 (Doc Tier)."""
 
     def __init__(self, config: ModelConfig):
         super().__init__(config)
@@ -184,6 +180,18 @@ class MinerUDocParsingEngine(BaseDocParsingModel):
     @classmethod
     def load_model(cls, config: ModelConfig) -> "MinerUDocParsingEngine":
         instance = cls(config)
+        try:
+            import mineru  # noqa: F401
+        except ImportError as exc:
+            from markushreco.core.assets import MissingDependencyError
+            raise MissingDependencyError(
+                "未安装整页文档解析依赖 'mineru' (MinerU Doc Tier dependency is not installed).",
+                payload={
+                    "code": "DOC_DEPENDENCY_MISSING", "package": "mineru", "tier": "doc",
+                    "guide_zh": "整页文献解析需要安装文档扩展依赖：pip install mineru>=4.0.10",
+                    "guide_en": "Full document parsing requires the doc extension: pip install mineru>=4.0.10",
+                },
+            ) from exc
         # Enforce small models via ONNX to avoid torch pp_doclayoutv2 overhead
         os.environ["MINERU_MODEL_SMALL_BACKEND"] = "onnx"
         try:

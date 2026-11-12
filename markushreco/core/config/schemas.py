@@ -35,6 +35,7 @@ class ExternalToolsSettings(BaseModel):
 
     opsin_jar_path: Path = Path("external/opsin/opsin-cli.jar")
     molscribe_path: Optional[Path] = Path("external/molscribe")
+    oxr_repo_path: Optional[Path] = Path("external/OXR/services/layout_analyze")
 
 
 class SubstituentSettings(BaseModel):

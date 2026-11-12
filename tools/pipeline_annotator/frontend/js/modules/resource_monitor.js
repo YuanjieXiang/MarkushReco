@@ -52,12 +52,8 @@
       });
     },
 
-    startPolling() {
-      if (!this._intervalId) this._intervalId = setInterval(() => this.fetchMetrics(), 5000);
-    },
-    stopPolling() {
-      if (this._intervalId) { clearInterval(this._intervalId); this._intervalId = null; }
-    },
+    startPolling() { if (!this._intervalId) this._intervalId = setInterval(() => this.fetchMetrics(), 5000); },
+    stopPolling() { if (this._intervalId) { clearInterval(this._intervalId); this._intervalId = null; } },
     _showPopover() {
       const pop = document.getElementById('resource-popover');
       if (pop) { pop.style.display = 'block'; this._popoverVisible = true; }
@@ -88,27 +84,20 @@
         this.render();
       } else if (eventType === 'asset_installed') {
         delete this._downloadingAssets[data.asset_id];
-        if (data.status === 'ok') {
-          window.app?.showToast?.(isEn ? 'Model weights downloaded and ready!' : '模型权重下载完成并已就绪！', 'success');
-        } else {
-          window.app?.showToast?.(data.error || (isEn ? 'Download failed' : '模型下载失败'), 'error');
-        }
+        const msg = data.status === 'ok' ? (isEn ? 'Model weights downloaded and ready!' : '模型权重下载完成并已就绪！') : (data.error || (isEn ? 'Download failed' : '模型下载失败'));
+        window.app?.showToast?.(msg, data.status === 'ok' ? 'success' : 'error');
         this.fetchMetrics();
       }
     },
 
     async _startDownloadAsset(aid) {
       if (!aid || this._downloadingAssets[aid]) return;
-      this._downloadingAssets[aid] = 0;
-      this.render();
+      this._downloadingAssets[aid] = 0; this.render();
       const isEn = window.MRI18n?.currentLang === 'en-US';
       const t = (k, zh, en) => (window.MRI18n ? window.MRI18n.t(k, zh, en) : (isEn ? en : zh));
       window.app?.showToast?.(t('resource.downloadStarted', '已在后台启动模型权重下载...', 'Model weight download started in background...'), 'info');
-      try {
-        await window.API.installAssets([aid]);
-      } catch (err) {
-        delete this._downloadingAssets[aid];
-        this.render();
+      try { await window.API.installAssets([aid]); } catch (err) {
+        delete this._downloadingAssets[aid]; this.render();
         window.app?.showToast?.(String(err.message || err), 'error');
       }
     },
@@ -149,10 +138,10 @@
       if (dotEl) {
         dotEl.className = 'resource-status-dot';
         const docSum = this._doctor?.summary || {};
-        const missingModels = (docSum.missing_proprietary?.length || 0) + (docSum.missing_public?.length || 0);
+        const missingCore = (docSum.missing_proprietary?.length || 0) + (docSum.missing_core_public?.length ?? docSum.missing_public?.length ?? 0);
         if (isInferring) dotEl.classList.add('dot-inferring');
-        else if (missingModels > 0 || isHighLoad) dotEl.classList.add('dot-warning');
-        else if (hasModels) dotEl.classList.add('dot-ready');
+        else if (missingCore > 0 || isHighLoad) dotEl.classList.add('dot-warning');
+        else if (hasModels || this._doctor?.core_ready) dotEl.classList.add('dot-ready');
         else dotEl.classList.add('dot-idle');
       }
       if (iconEl) iconEl.classList.toggle('icon-inferring', isInferring);
@@ -241,26 +230,37 @@
       const assetListEl = document.getElementById('res-pop-asset-list');
       if (assetBadgeEl && this._doctor) {
         const sum = this._doctor.summary || {};
-        const miss = (sum.missing_proprietary?.length || 0) + (sum.missing_public?.length || 0);
-        assetBadgeEl.textContent = miss === 0 ? t('resource.assetAllReady', '全部就绪', 'All Ready') : t('resource.assetMissing', `${miss} 项未就绪`, `${miss} Missing`);
-        assetBadgeEl.style.color = miss === 0 ? 'var(--accent-green, #10b981)' : 'var(--accent-red, #ef4444)';
+        const missCore = (sum.missing_proprietary?.length || 0) + (sum.missing_core_public?.length ?? 0);
+        const missDoc = (sum.missing_doc_public?.length ?? 0) + (sum.missing_doc_packages?.length ?? 0);
+        if (missCore === 0 && missDoc === 0) {
+          assetBadgeEl.textContent = t('resource.assetAllReady', '全部就绪', 'All Ready');
+          assetBadgeEl.style.color = 'var(--accent-green, #10b981)';
+        } else if (missCore === 0) {
+          assetBadgeEl.textContent = t('resource.assetCoreReady', '核心就绪 (文档可选)', 'Core Ready (Doc Optional)');
+          assetBadgeEl.style.color = 'var(--accent-green, #10b981)';
+        } else {
+          assetBadgeEl.textContent = t('resource.assetMissing', `${missCore} 项核心未就绪`, `${missCore} Core Missing`);
+          assetBadgeEl.style.color = 'var(--accent-red, #ef4444)';
+        }
       }
       if (assetListEl && this._doctor?.assets) {
         assetListEl.innerHTML = Object.values(this._doctor.assets).map((a) => {
-          const aName = isEn ? (a.name_en || a.name) : (a.name_zh || a.name);
+          const isDocTier = a.tier === 'doc';
+          const optTag = isDocTier ? (isEn ? ' [Optional]' : ' [可选]') : '';
+          const aName = (isEn ? (a.name_en || a.name) : (a.name_zh || a.name)) + (a.ready ? '' : optTag);
           const pct = typeof this._downloadingAssets[a.id] === 'number' && this._downloadingAssets[a.id] > 0 ? ` ${this._downloadingAssets[a.id]}%` : '';
           let actionHtml = '';
-          if (a.ready && a.using_fallback) {
-            const fbTip = isEn ? `Configured: ${a.target_display || ''} -> ${a.actual_display || a.actual_path || ''}` : (a.missing_reason || '');
-            actionHtml = `<span class="res-asset-badge badge-fallback" title="${this._escape(fbTip)}">${t('resource.fallbackReady', '备选就绪', 'Fallback')}</span>`;
-          } else if (a.ready) {
+          if (a.ready) {
             actionHtml = `<span class="res-asset-badge badge-ready">${t('resource.ready', '已就绪', 'Ready')}</span>`;
           } else if (this._downloadingAssets[a.id]) {
             actionHtml = `<span class="res-asset-badge badge-downloading">${t('resource.downloading', '下载中...', 'Downloading...')}${pct}</span>`;
           } else if (a.category === 'proprietary') {
             actionHtml = `<button type="button" class="res-asset-btn btn-manual" data-action="manual" data-asset-id="${a.id}">${t('resource.manualPlacement', '需手动放置', 'Manual Placement')}</button>`;
           } else {
-            actionHtml = `<button type="button" class="res-asset-btn btn-download" data-action="download" data-asset-id="${a.id}">${t('resource.autoDownload', '自动下载', 'Auto Download')}</button>`;
+            const btnLabel = isDocTier
+              ? t('resource.optionalDownload', '按需下载', 'Install (Optional)')
+              : t('resource.autoDownload', '自动下载', 'Auto Download');
+            actionHtml = `<button type="button" class="res-asset-btn btn-download" data-action="download" data-asset-id="${a.id}">${btnLabel}</button>`;
           }
           return `<div class="res-asset-item"><span class="res-asset-name" title="${this._escape(aName)}">${this._escape(aName)}</span>${actionHtml}</div>`;
         }).join('');

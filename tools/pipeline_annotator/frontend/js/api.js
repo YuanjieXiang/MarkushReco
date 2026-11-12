@@ -479,10 +479,10 @@ const API = {
 
   getSystemDoctor() { return this.request('/api/system/doctor'); },
 
-  installAssets(assetIds = null) {
+  installAssets(assetIds = null, tier = 'core') {
     return this.request('/api/system/assets/install', {
       method: 'POST',
-      body: JSON.stringify({ asset_ids: assetIds }),
+      body: JSON.stringify({ asset_ids: assetIds, tier }),
     });
   },
 };

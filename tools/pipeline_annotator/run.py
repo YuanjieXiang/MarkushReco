@@ -152,11 +152,7 @@ def main():
         d_sum = d_res["summary"]
         if d_res["all_ready"]:
             print("资产就绪状态: 所有自研微调模型、开源组件与 Python 依赖就绪")
-        if d_sum.get("fallback_assets"):
-            print(f"配置回退提醒: {len(d_sum['fallback_assets'])} 项主配置路径缺失，运行时将自动切换至备选权重:")
-            for fb in d_sum["fallback_assets"]:
-                print(f"  [FALLBACK] {fb['name']}: {fb['target_display']} -> {fb.get('actual_display') or fb['actual_path']}")
-        if not d_res["all_ready"]:
+        else:
             if d_sum["missing_proprietary"]:
                 print(f"资产就绪状态: 缺失 {len(d_sum['missing_proprietary'])} 个自研微调模型:")
                 for m in d_sum["missing_proprietary"]:

@@ -20,6 +20,8 @@ external_tools:
   opsin_jar_path: "${OPSIN_JAR_PATH:external/opsin/opsin-cli.jar}"
   # MolScribe source or local dependency path
   molscribe_path: "${MOLSCRIBE_PATH:external/molscribe}"
+  # OXR D-FINE layout analysis source path (clone https://github.com/SoMarkAI/OXR into external/OXR)
+  oxr_repo_path: "${OXR_REPO_PATH:external/OXR/services/layout_analyze}"
 
 substituent:
   # Abbreviations -> SMILES dictionary relative path

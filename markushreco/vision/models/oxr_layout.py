@@ -29,8 +29,6 @@ _OXR_LOCK = threading.RLock()
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 REPO_OXR_PATH = PROJECT_ROOT / "external" / "OXR" / "services" / "layout_analyze"
 REPO_OXR_CKPT = PROJECT_ROOT / "experiments" / "ckpts" / "last.pth"
-LEGACY_OXR_REPO_PATH = Path(r"E:\Desktop\WorkPlace\external_projects\OXR\services\layout_analyze")
-LEGACY_OXR_CKPT_PATH = Path(r"E:\Desktop\WorkPlace\external_projects\OXR\models\OXR-1.0\layout_analysis\last.pth")
 
 OXR_ID2LABEL: Dict[int, str] = {
     0: "Caption",
@@ -50,29 +48,9 @@ OXR_ID2LABEL: Dict[int, str] = {
 
 def _ensure_oxr_available(extra_repo_path: Optional[str] = None) -> None:
     """Ensure OXR dfine_la package is on sys.path."""
-    candidates = []
-    if extra_repo_path:
-        p = Path(extra_repo_path)
-        candidates.append(p if p.is_absolute() else (PROJECT_ROOT / p))
-    env_path = os.getenv("OXR_REPO_PATH")
-    if env_path:
-        p = Path(env_path)
-        candidates.append(p if p.is_absolute() else (PROJECT_ROOT / p))
-    candidates.append(REPO_OXR_PATH)
-    candidates.append(PROJECT_ROOT / "external" / "OXR")
-    candidates.append(LEGACY_OXR_REPO_PATH)
+    from markushreco.core.utils.dependency_resolver import resolve_oxr_path
 
-    for p in candidates:
-        if p.exists() and (p / "dfine_la").exists():
-            p_str = str(p.resolve())
-            if p_str not in sys.path:
-                sys.path.insert(0, p_str)
-            return
-
-    raise ImportError(
-        f"Cannot find OXR layout_analyze package. Looked in: {[str(c) for c in candidates]}. "
-        "Please ensure OXR layout_analyze is installed or clone https://github.com/SoMarkAI/OXR into external/OXR."
-    )
+    resolve_oxr_path(extra_repo_path=extra_repo_path, required=True)
 
 
 def _to_rgb_array(img: Union[str, Path, Image.Image, np.ndarray]) -> np.ndarray:
@@ -141,8 +119,6 @@ class OXRLayoutModel(BaseDetectionModel):
 
         if not resolved_ckpt and REPO_OXR_CKPT.exists():
             resolved_ckpt = str(REPO_OXR_CKPT.resolve())
-        elif not resolved_ckpt and LEGACY_OXR_CKPT_PATH.exists():
-            resolved_ckpt = str(LEGACY_OXR_CKPT_PATH.resolve())
 
         if not resolved_ckpt:
             raise FileNotFoundError(

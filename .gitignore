@@ -56,8 +56,9 @@ runs/
 cache/
 **/cache/
 
-# ===== 外部大型数据集/基准库 =====
+# ===== 外部大型数据集/基准库 / 源码克隆（按 README 安装指南拉取）=====
 external/MolRecBench-Wild/
+external/OXR/
 
 # ===== 外部二进制依赖（按需自动下载，禁止上传仓库）=====
 *.jar

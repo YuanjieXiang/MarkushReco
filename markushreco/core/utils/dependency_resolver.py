@@ -24,9 +24,6 @@ def _find_repo_root() -> Path:
 
 _REPO_ROOT = _find_repo_root()
 
-# Legacy development fallback path (for backward compatibility)
-_LEGACY_EXTERNAL_FALLBACK = Path(r"E:\Desktop\WorkPlace\external_projects")
-
 
 class DependencyResolutionError(ImportError):
     """Structured actionable exception raised when a required external dependency is not found."""
@@ -125,26 +122,13 @@ def resolve_molscribe_path(required: bool = True) -> Optional[Path]:
     repo_candidates = [
         _REPO_ROOT / "external",
         _REPO_ROOT / "external" / "molscribe",
-        _REPO_ROOT / "external_projects",
-        _REPO_ROOT / "external_projects" / "molscribe",
-        _REPO_ROOT.parent / "external_projects",
-        _REPO_ROOT.parent / "external_projects" / "molscribe",
     ]
     for cand in repo_candidates:
         if cand.exists() and _try_add_candidate_path(cand, "molscribe"):
             logger.info("Loaded 'molscribe' from project candidate path: %s", cand)
             return cand
 
-    # 4. Tier 4: Fallback to legacy development path
-    if _LEGACY_EXTERNAL_FALLBACK.exists() and _try_add_candidate_path(_LEGACY_EXTERNAL_FALLBACK, "molscribe"):
-        logger.warning(
-            "Loaded 'molscribe' from legacy fallback path: %s. "
-            "Please configure MOLSCRIBE_PATH or use external/molscribe for production deployments.",
-            _LEGACY_EXTERNAL_FALLBACK,
-        )
-        return _LEGACY_EXTERNAL_FALLBACK
-
-    # 5. If all paths exhausted
+    # 4. If all paths exhausted
     if _is_importable("molscribe"):
         return None
 
@@ -156,8 +140,7 @@ def resolve_molscribe_path(required: bool = True) -> Optional[Path]:
             "The system attempted the following locations without finding molscribe:\n"
             "  1. Current Python environment and sys.path\n"
             f"  2. Environment variables (MOLSCRIBE_PATH, EXTERNAL_PROJECTS_DIR): current values [{os.environ.get('MOLSCRIBE_PATH')}], [{os.environ.get('EXTERNAL_PROJECTS_DIR')}]\n"
-            f"  3. Repository internal directory: {_REPO_ROOT / 'external' / 'molscribe'}\n"
-            f"  4. Legacy fallback path: {_LEGACY_EXTERNAL_FALLBACK}\n\n"
+            f"  3. Repository internal directory: {_REPO_ROOT / 'external' / 'molscribe'}\n\n"
             "[Recommended Resolutions]:\n"
             "  Option A (Recommended): Set environment variable pointing to molscribe directory:\n"
             "      Windows PowerShell:  $env:MOLSCRIBE_PATH = 'D:/projects/molscribe'\n"
@@ -171,6 +154,60 @@ def resolve_molscribe_path(required: bool = True) -> Optional[Path]:
         raise DependencyResolutionError(error_msg)
 
     return None
+
+
+def resolve_oxr_path(extra_repo_path: Optional[str] = None, required: bool = True) -> Optional[Path]:
+    """Resolve OXR layout_analyze (dfine_la) package path and add to sys.path."""
+    if _is_importable("dfine_la"):
+        return None
+
+    candidates = []
+    if extra_repo_path:
+        p = Path(extra_repo_path)
+        candidates.append(p if p.is_absolute() else (_REPO_ROOT / p))
+    env_val = os.environ.get("OXR_REPO_PATH")
+    if env_val:
+        p = Path(env_val).expanduser()
+        candidates.append(p if p.is_absolute() else (_REPO_ROOT / p))
+    try:
+        from markushreco.core.config import settings
+        cfg_oxr = getattr(getattr(settings, "external_tools", None), "oxr_repo_path", None)
+        if cfg_oxr:
+            candidates.append(settings.resolve_path(cfg_oxr))
+    except Exception:
+        pass
+    candidates.extend([
+        _REPO_ROOT / "external" / "OXR" / "services" / "layout_analyze",
+        _REPO_ROOT / "external" / "OXR",
+    ])
+
+    for cand in candidates:
+        if cand and cand.exists() and (cand / "dfine_la").is_dir():
+            cand_str = str(cand.resolve())
+            if cand_str not in sys.path:
+                sys.path.insert(0, cand_str)
+            if _is_importable("dfine_la"):
+                logger.info("Loaded 'dfine_la' (OXR) from: %s", cand_str)
+                return cand.resolve()
+
+    if required:
+        raise DependencyResolutionError(
+            "Cannot find OXR layout_analyze ('dfine_la') package. "
+            "Clone https://github.com/SoMarkAI/OXR into 'external/OXR' "
+            "or set OXR_REPO_PATH=/path/to/OXR/services/layout_analyze."
+        )
+    return None
+
+
+def ensure_oxr_available(extra_repo_path: Optional[str] = None, required: bool = True) -> bool:
+    """Ensure OXR layout_analyze package is importable."""
+    try:
+        resolve_oxr_path(extra_repo_path=extra_repo_path, required=required)
+        return _is_importable("dfine_la")
+    except DependencyResolutionError:
+        if required:
+            raise
+        return False
 
 
 def _ensure_legacy_torchtext_shim() -> bool:

@@ -1,0 +1,13 @@
+# ==========================================================
+# MarkushReco Optional Document Tier Dependencies (Tier 2: Doc)
+# ==========================================================
+# 仅在需要运行整页专利/文献 6 阶段抽取流水线 (markush-doc 或工作台 Mode 3) 时安装:
+#   pip install -r requirements-doc.txt -c constraints.txt
+#   git clone https://github.com/SoMarkAI/OXR.git external/OXR
+#   python -m markushreco.cli assets install --tier doc
+# ==========================================================
+
+-r requirements.txt
+
+# 整页文档结构与表格解析引擎 (MinerU 4.0 ONNX)
+mineru>=4.0.10

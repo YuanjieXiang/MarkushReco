@@ -1,12 +1,17 @@
 # ==========================================================
-# MarkushReco Dependencies
+# MarkushReco Core Dependencies (Tier 1: Core OCSR & MolDet)
+# ==========================================================
+# 说明:
+#   * 本文件仅包含第一档 (Core Tier) 单分子识别与页面分子检测所需依赖。
+#   * 如需运行第二档 (Doc Tier) 整页文献与表格解析 (markush-doc / Mode 3)，
+#     请额外执行: pip install -r requirements-doc.txt -c constraints.txt
 # ==========================================================
 
 # 深度学习底座 (建议根据本地 CUDA 版本安装对应 PyTorch)
 torch>=2.0.0
 torchvision>=0.15.0
 
-# 计算机视觉与 OBB 几何检测
+# 计算机视觉与 OBB / 页面分子几何检测
 ultralytics>=8.0.0
 opencv-python>=4.8.0
 pillow>=9.5.0
@@ -22,12 +27,9 @@ networkx>=3.0
 JPype1>=1.5.0
 cairosvg>=2.7.0
 
-# 文档解析与文本 OCR 识别 (MinerU 4.0 纯 ONNX 引擎)
-mineru>=4.0.10
+# 纯 ONNX 轻量文本 OCR 推理引擎与 PDF 图像渲染
 # GPU 版 ONNX Runtime: CUDA EP 依赖的 nvidia-* 动态库由
 # markushreco.core.utils.onnx_gpu 以 RTLD_GLOBAL 预加载 (无需 LD_LIBRARY_PATH)。
-# 注意: onnxruntime-gpu 与 onnxruntime 是两个 pip 发行名但共用 onnxruntime 模块,
-# 二者不可共存; pip check 会提示 "mineru requires onnxruntime", 属预期现象。
 onnxruntime-gpu>=1.20.1
 pymupdf>=1.23.0
 
@@ -39,21 +41,11 @@ OpenNMT-py==2.2.0
 albumentations==1.1.0
 SmilesPE>=0.0.3
 
-# 说明 (运行时):
-#   * OpenNMT-py 2.2.0 的 onmt/__init__.py 会导入早已被 torchtext 删除的
-#     torchtext.data API。仓库内置 external/onmt_torchtext_shim/ 提供占位垫片,
-#     由 markushreco.core.utils.dependency_resolver 在"环境中没有可导入的
-#     torchtext"时自动注入 sys.path —— 无需 pip install, 已装有 torchtext 的
-#     环境 (如 Windows 开发机) 完全不受影响。
-#   * OPSIN 依赖 JVM: 需 JAVA_HOME 指向含 lib/server/libjvm.so 的 JDK/JRE
-#     (conda 环境内可用: export JAVA_HOME=$CONDA_PREFIX/lib/jvm)。
-#   * ONNX GPU 加速默认开启, 需回退 CPU 时: export MARKUSHRECO_ONNX_DEVICE=cpu
-#   * 重新安装前务必加约束: pip install -r requirements.txt -c constraints.txt
-
 # 配置校验、Web 服务与数据模型
 pydantic>=2.0.0
 fastapi>=0.100.0
 uvicorn>=0.20.0
+python-multipart>=0.0.9
 python-dotenv>=1.0.0
 
 # 科学计算、数据处理与基础工具
@@ -67,4 +59,3 @@ requests>=2.28.0
 
 # 测试与代码质量
 pytest>=7.0.0
-

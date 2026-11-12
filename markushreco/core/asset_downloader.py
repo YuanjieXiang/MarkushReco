@@ -40,6 +40,60 @@ def download_http_stream(url: str, target_path: Path, emit: Callable[..., None])
         raise
 
 
+def download_text_rec_onnx(
+    ainfo: Dict[str, Any],
+    target_dir: Path,
+    emit: Callable[..., None],
+    modelscope_fn: Callable[[str, str], Optional[str]],
+    http_fn: Callable[[str, Path, Callable[..., None]], None] = download_http_stream,
+) -> bool:
+    """Download standalone PP-OCRv6 Small Rec ONNX model and inference.yml (~15MB)."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    sources = ainfo.get("sources") or []
+    total_items = max(1, len(sources))
+
+    for idx, item in enumerate(sources):
+        fname = item.get("file")
+        if not fname:
+            continue
+        dst_file = target_dir / fname
+        if dst_file.is_file() and dst_file.stat().st_size > 100:
+            continue
+
+        part_file = dst_file.with_suffix(dst_file.suffix + ".part")
+        ms_repo = item.get("modelscope_repo")
+        repo_path = item.get("repo_path", fname)
+        downloaded_ok = False
+
+        if ms_repo:
+            emit(15 + idx * 40, f"Downloading {fname} from ModelScope ({ms_repo})...")
+            try:
+                cached = modelscope_fn(ms_repo, repo_path)
+                if cached and Path(cached).exists():
+                    shutil.copy2(cached, part_file)
+                    part_file.replace(dst_file)
+                    downloaded_ok = True
+            except Exception as e:
+                part_file.unlink(missing_ok=True)
+                logger.warning(f"ModelScope download failed for {fname}: {e}")
+
+        if not downloaded_ok:
+            for url in item.get("urls") or []:
+                emit(25 + idx * 40, f"Downloading {fname} from HTTP mirror...")
+                try:
+                    http_fn(url, dst_file, emit)
+                    downloaded_ok = True
+                    break
+                except Exception as e:
+                    logger.warning(f"HTTP download failed from {url}: {e}")
+
+        if not downloaded_ok:
+            raise RuntimeError(f"Failed to download OCR file: {fname}")
+
+    emit(100, "PP-OCRv6 lightweight ONNX text recognition model ready")
+    return True
+
+
 def download_mineru_builtin(emit: Callable[..., None]) -> bool:
     """Download MinerU 4.0 ONNX model pack using MinerU's ModelRepo descriptor."""
     emit(20, "Invoking MinerU official downloader for ONNX model repository...")

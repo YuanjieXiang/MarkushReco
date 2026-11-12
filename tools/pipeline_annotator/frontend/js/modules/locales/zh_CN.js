@@ -259,7 +259,7 @@ const MRLocaleZh = {
   'resource.assetStatus': "模型权重与组件", 'resource.assetAllReady': "全部就绪", 'resource.assetMissing': "{n} 项未就绪",
   'resource.doctor': "模型资产体检", 'resource.doctorAllPass': "模型资产体检通过：所有模型权重全部就绪！",
   'resource.autoDownload': "自动下载", 'resource.downloading': "下载中...", 'resource.manualPlacement': "需手动放置",
-  'resource.ready': "已就绪", 'resource.fallbackReady': "备选就绪", 'resource.missing': "缺失", 'resource.downloadStarted': "已在后台启动模型权重下载...",
+  'resource.ready': "已就绪", 'resource.missing': "缺失", 'resource.downloadStarted': "已在后台启动模型权重下载...",
   'resource.downloadSuccess': "模型权重下载完成并已就绪！",
   'resource.asset_mol_rec': "MolScribe-Markush 识别模型", 'resource.asset_unified_obb_det': "BracketText-OBB 检测模型",
   'resource.asset_mineru_onnx': "MinerU ONNX 识别引擎", 'resource.asset_oxr_layout': "文档版面分析模型权重",

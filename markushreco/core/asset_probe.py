@@ -29,13 +29,6 @@ def to_display_path(path: Optional[Path]) -> str:
         return str(path)
 
 
-def _path_key(path: Path) -> str:
-    try:
-        return str(path.resolve()).lower()
-    except OSError:
-        return str(path).lower()
-
-
 def dir_size_mb(directory: Path) -> float:
     """Compute cumulative regular-file size in MB across a directory tree."""
     total_bytes = 0
@@ -70,20 +63,20 @@ def resolve_configured_model_path(
     info: Dict[str, Any],
     preferred_path: Optional[Path] = None,
 ) -> Tuple[Optional[Path], str]:
-    """Resolve authoritative loading path from caller config or settings (models.yaml)."""
-    if preferred_path is not None:
-        raw_s = str(preferred_path).strip()
-        if raw_s and raw_s != ".":
-            p = resolve_asset_path(raw_s)
-            if p != PROJECT_ROOT:
-                return p, to_display_path(p)
-
+    """Resolve authoritative loading path from live env var, caller config, or settings (models.yaml)."""
     env_var = info.get("env_var")
     if env_var:
         env_val = os.getenv(env_var, "").strip()
         if env_val:
             p = resolve_asset_path(env_val)
             return p, to_display_path(p)
+
+    if preferred_path is not None:
+        raw_s = str(preferred_path).strip()
+        if raw_s and raw_s != ".":
+            p = resolve_asset_path(raw_s)
+            if p != PROJECT_ROOT:
+                return p, to_display_path(p)
 
     try:
         from markushreco.settings import settings
@@ -124,10 +117,9 @@ def check_directory_asset(
     raw_checks = info.get("check_files") or ([] if not info.get("check_file") else [info["check_file"]])
     check_files = [str(x) for x in raw_checks if str(x).strip()]
 
-    ready, configured_ready, using_fallback = False, True, False
-    actual_path, actual_size_mb, missing_reason = None, 0.0, ""
     primary_path = configured_path or target_path
     primary_display = configured_display or target_rel
+    ready, actual_path, actual_size_mb, missing_reason = False, None, 0.0, ""
 
     if configured_path is not None:
         if configured_path.is_file() and configured_path.exists():
@@ -136,30 +128,33 @@ def check_directory_asset(
         elif configured_path.is_dir() and _dir_candidate_ready(configured_path, check_files):
             ready, actual_path = True, configured_path
             actual_size_mb = dir_size_mb(configured_path)
-        else:
-            configured_ready = False
-
-    if not ready:
-        dir_cands: List[Path] = []
+    else:
         mineru_dir = os.getenv("MINERU_MODEL_DIR", "").strip()
+        cand_list = []
+        if target_path is not None:
+            cand_list.append(target_path)
         if mineru_dir:
-            dir_cands.append(resolve_asset_path(mineru_dir))
-        if target_path:
-            dir_cands.append(target_path)
-        for cand in dir_cands:
+            cand_list.insert(0, resolve_asset_path(mineru_dir))
+        for alt_rel in info.get("alternate_dirs") or []:
+            if str(alt_rel).strip():
+                cand_list.append(resolve_asset_path(str(alt_rel).strip()))
+
+        for cand in cand_list:
+            if primary_path is None:
+                primary_path, primary_display = cand, to_display_path(cand)
             if _dir_candidate_ready(cand, check_files):
                 ready, actual_path, actual_size_mb = True, cand, dir_size_mb(cand)
-                using_fallback = configured_path is not None
-                if using_fallback:
-                    missing_reason = f"主配置路径缺失 ({primary_display}), 当前回退使用 ({to_display_path(cand)})"
+                break
+            if (cand / "OCR" / "paddleocr").is_dir() and _dir_candidate_ready(cand / "OCR" / "paddleocr", check_files):
+                sub_cand = cand / "OCR" / "paddleocr"
+                ready, actual_path, actual_size_mb = True, sub_cand, dir_size_mb(sub_cand)
                 break
 
-    if not ready and not missing_reason:
+    if not ready:
         missing_reason = "模型权重未就绪"
-    status = "fallback" if (ready and using_fallback) else ("ready" if ready else "missing")
     return {
-        "ready": ready, "status": status, "configured_ready": configured_ready if ready else False,
-        "using_fallback": using_fallback, "primary_path": primary_path, "primary_display": primary_display,
+        "ready": ready, "status": "ready" if ready else "missing",
+        "primary_path": primary_path, "primary_display": primary_display,
         "actual_path": actual_path, "actual_size_mb": actual_size_mb, "missing_reason": missing_reason,
     }
 
@@ -169,58 +164,30 @@ def check_file_asset(
     configured_path: Optional[Path],
     configured_display: str,
 ) -> Dict[str, Any]:
-    """Inspect a single-file checkpoint, prioritizing active loading path over fallbacks."""
+    """Inspect a single-file checkpoint strictly against its configured target path."""
     target_rel = info.get("target", "")
     target_path = resolve_asset_path(target_rel) if target_rel else None
     min_size = float(info.get("min_size_mb", 0.0))
 
     primary_path = configured_path or target_path
     primary_display = configured_display or target_rel
-    fallback_cands: List[Path] = []
-    seen = {_path_key(primary_path)} if primary_path else set()
-
-    def _add_fb(cand: Optional[Path]) -> None:
-        if cand is not None and _path_key(cand) not in seen:
-            seen.add(_path_key(cand))
-            fallback_cands.append(cand)
-
-    env_var = info.get("env_var")
-    if env_var and os.getenv(env_var, "").strip():
-        _add_fb(resolve_asset_path(os.getenv(env_var, "").strip()))
-    _add_fb(target_path)
-    for fb in info.get("fallback_targets", []):
-        _add_fb(resolve_asset_path(fb))
-
-    ready, configured_ready, using_fallback, corrupt_seen = False, False, False, False
+    ready, corrupt_seen = False, False
     actual_path, actual_size_mb, missing_reason = None, 0.0, ""
 
     if primary_path is not None:
         ok, sz, corrupt = check_file_candidate(primary_path, min_size)
         if ok:
-            ready = configured_ready = True
-            actual_path, actual_size_mb = primary_path, sz
+            ready, actual_path, actual_size_mb = True, primary_path, sz
         elif corrupt:
             corrupt_seen, actual_size_mb = True, sz
             missing_reason = f"模型权重大小异常 ({sz} MB < 期望最小 {min_size} MB)"
 
-    if not ready:
-        for cand in fallback_cands:
-            ok, sz, corrupt = check_file_candidate(cand, min_size)
-            if ok:
-                ready = using_fallback = True
-                actual_path, actual_size_mb = cand, sz
-                missing_reason = f"主配置路径缺失 ({primary_display}), 当前回退使用 ({to_display_path(cand)})"
-                break
-            if corrupt and not corrupt_seen:
-                corrupt_seen, actual_size_mb = True, sz
-                missing_reason = f"模型权重大小异常 ({sz} MB < 期望最小 {min_size} MB)"
-
-    status = ("fallback" if using_fallback else "ready") if ready else ("corrupt" if corrupt_seen else "missing")
+    status = "ready" if ready else ("corrupt" if corrupt_seen else "missing")
     if not ready and not corrupt_seen:
         missing_reason = "模型权重未就绪"
     return {
-        "ready": ready, "status": status, "configured_ready": configured_ready,
-        "using_fallback": using_fallback, "primary_path": primary_path, "primary_display": primary_display,
+        "ready": ready, "status": status,
+        "primary_path": primary_path, "primary_display": primary_display,
         "actual_path": actual_path, "actual_size_mb": actual_size_mb, "missing_reason": missing_reason,
     }
 
@@ -241,6 +208,7 @@ def probe_python_dependencies(dep_items: List[Dict[str, Any]]) -> List[Dict[str,
         results.append({
             "package": pkg, "import_name": imp_name, "installed": installed, "version": ver_str,
             "min_version": item.get("min_version"), "required": item.get("required", True),
+            "tier": item.get("tier", "core"),
             "install_hint": item.get("install_hint", f"pip install {pkg}"), "error": error_msg,
         })
     return results
