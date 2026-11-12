@@ -91,6 +91,14 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
             raise FileNotFoundError(
                 f"PP-OCRv6 ONNX recognition model not found. Run 'python -m markushreco.cli assets install text_rec_onnx': {onnx_path}"
             )
+        if Path(onnx_path).stat().st_size < 1_000_000:
+            raise ValueError(
+                f"PP-OCRv6 ONNX file appears truncated or corrupt ({Path(onnx_path).stat().st_size} bytes): {onnx_path}"
+            )
+        import yaml
+        yml_data = yaml.safe_load(Path(yml_path).read_text(encoding="utf-8"))
+        if not isinstance(yml_data, dict) or "PostProcess" not in yml_data:
+            raise ValueError(f"PP-OCRv6 inference YAML is invalid or corrupt: {yml_path}")
 
         rec_device = "cuda" if (gpu_ready and str(config.device or "cuda").lower().startswith(("gpu", "cuda"))) else "cpu"
 

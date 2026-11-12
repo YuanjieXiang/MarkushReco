@@ -304,7 +304,7 @@ class ChemicalRelationExtractor:
                 )
                 links.append(link)
 
-        log.info(
+        log.debug(
             "Hungarian matching completed: %d matches found from %d molecules and %d labels",
             len(links), num_m, num_l
         )

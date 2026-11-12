@@ -145,6 +145,18 @@ def main():
         print(f"🛡️  网段访问规则: 局域网开放访问 (可通过 --allowed-subnets 设置实验室白名单)")
     print(f"🔒 模式: 本机自动最高权限 | 局域网访客免密只读 | 单人操作者独占")
     
+    # 启动前强制校验核心运行依赖 (缺失/不兼容直接阻止启动)
+    try:
+        from markushreco.core.dependency_check import ensure_core_dependencies
+
+        ensure_core_dependencies()
+    except Exception as dep_err:
+        print("=" * 72, file=sys.stderr)
+        print("[启动阻止] 核心运行依赖未就绪，应用拒绝启动!", file=sys.stderr)
+        print(str(dep_err), file=sys.stderr)
+        print("=" * 72, file=sys.stderr)
+        sys.exit(1)
+
     # 启动前资产与模型体检
     try:
         from markushreco.core.assets import inspect_all_assets

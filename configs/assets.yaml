@@ -64,15 +64,18 @@ assets:
       - "ch_PP-OCRv6_small_rec_infer.onnx"
       - "ch_PP-OCRv6_small_rec_inference.yml"
     expected_size_mb: 15.5
+    min_size_mb: 10.0
     downloader: "text_rec_onnx"
     sources:
       - file: "ch_PP-OCRv6_small_rec_infer.onnx"
+        min_bytes: 10000000
         repo_path: "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
         modelscope_repo: "OpenDataLab/MinerU-4_models_onnx"
         urls:
           - "https://www.modelscope.cn/models/OpenDataLab/MinerU-4_models_onnx/resolve/master/OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
           - "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/main/OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
       - file: "ch_PP-OCRv6_small_rec_inference.yml"
+        min_bytes: 200
         repo_path: "OCR/paddleocr/ch_PP-OCRv6_small_rec_inference.yml"
         modelscope_repo: "OpenDataLab/MinerU-4_models_onnx"
         urls:
@@ -146,6 +149,7 @@ assets:
       - "Layout/PP-DocLayoutV2/inference.onnx"
       - "Table/slanet-plus.onnx"
     expected_size_mb: 819
+    min_size_mb: 500
     downloader: "mineru_builtin"
     guide_zh: "整页文献与表格解析 (Mode 3) 扩展组件 (~819MB)，单图/分子提取无需安装；支持按需一键下载。"
     guide_en: "Optional document/table parsing suite (~819MB) for Mode 3; not required for Mode 1/2."
@@ -154,7 +158,7 @@ assets:
       - "doc_text_det"
 
 # ==========================================================
-# 4. Python Runtime Dependencies (Tiered CLI Doctor Inspection)
+# 4. Python Runtime Dependencies (Tiered CLI & Startup Gate)
 # ==========================================================
 python_dependencies:
   - package: "torch"
@@ -167,35 +171,152 @@ python_dependencies:
     required: true
     tier: "core"
     min_version: "0.15.0"
-  - package: "rdkit"
-    import_name: "rdkit"
-    required: true
-    tier: "core"
-    min_version: "2024.3.0"
   - package: "ultralytics"
     import_name: "ultralytics"
     required: true
     tier: "core"
+    min_version: "8.0.0"
   - package: "onnxruntime"
     import_name: "onnxruntime"
+    dist_aliases: ["onnxruntime-gpu", "onnxruntime-directml", "onnxruntime-silicon"]
     required: true
     tier: "core"
+    min_version: "1.16.0"
+  - package: "OpenNMT-py"
+    import_name: "onmt"
+    required: true
+    tier: "core"
+    min_version: "2.2.0"
+    max_version_exclusive: "3.0.0"
+    install_hint: "pip install 'OpenNMT-py>=2.2.0,<3.0.0'"
+  - package: "timm"
+    import_name: "timm"
+    required: true
+    tier: "core"
+    min_version: "0.4.12"
+  - package: "albumentations"
+    import_name: "albumentations"
+    required: true
+    tier: "core"
+    min_version: "1.1.0"
+    max_version_exclusive: "2.0.0"
+    install_hint: "pip install 'albumentations>=1.1.0,<2.0.0'"
+  - package: "SmilesPE"
+    import_name: "SmilesPE"
+    required: true
+    tier: "core"
+    min_version: "0.0.3"
+  - package: "opencv-python"
+    import_name: "cv2"
+    dist_aliases: ["opencv-python-headless", "opencv-contrib-python"]
+    required: true
+    tier: "core"
+    min_version: "4.8.0"
+  - package: "pillow"
+    import_name: "PIL"
+    dist_aliases: ["Pillow"]
+    required: true
+    tier: "core"
+    min_version: "9.5.0"
+  - package: "scikit-image"
+    import_name: "skimage"
+    required: true
+    tier: "core"
+    min_version: "0.20.0"
+  - package: "numpy"
+    import_name: "numpy"
+    required: true
+    tier: "core"
+    min_version: "1.23.0"
+  - package: "scipy"
+    import_name: "scipy"
+    required: true
+    tier: "core"
+    min_version: "1.10.0"
+  - package: "shapely"
+    import_name: "shapely"
+    required: true
+    tier: "core"
+    min_version: "2.0.0"
+  - package: "matplotlib"
+    import_name: "matplotlib"
+    required: true
+    tier: "core"
+    min_version: "3.7.0"
+  - package: "networkx"
+    import_name: "networkx"
+    required: true
+    tier: "core"
+    min_version: "3.0"
+  - package: "rdkit"
+    import_name: "rdkit"
+    required: true
+    tier: "core"
+    min_version: "2024.3.5"
+    recommended_version: "2024.3.5"
+  - package: "JPype1"
+    import_name: "jpype"
+    dist_aliases: ["jpype1"]
+    required: true
+    tier: "core"
+    min_version: "1.5.0"
   - package: "cairosvg"
     import_name: "cairosvg"
+    dist_aliases: ["CairoSVG"]
     required: true
     tier: "core"
+    min_version: "2.7.0"
     install_hint: "pip install cairosvg"
+  - package: "pymupdf"
+    import_name: "fitz"
+    dist_aliases: ["PyMuPDF"]
+    required: true
+    tier: "core"
+    min_version: "1.23.0"
+  - package: "pydantic"
+    import_name: "pydantic"
+    required: true
+    tier: "core"
+    min_version: "2.0.0"
+  - package: "pyyaml"
+    import_name: "yaml"
+    dist_aliases: ["PyYAML"]
+    required: true
+    tier: "core"
+    min_version: "6.0"
+  - package: "requests"
+    import_name: "requests"
+    required: true
+    tier: "core"
+    min_version: "2.28.0"
+  - package: "pandas"
+    import_name: "pandas"
+    required: true
+    tier: "core"
+    min_version: "1.5.0"
+  - package: "scikit-learn"
+    import_name: "sklearn"
+    required: true
+    tier: "core"
+    min_version: "1.0.0"
   - package: "fastapi"
     import_name: "fastapi"
     required: true
     tier: "core"
+    min_version: "0.100.0"
   - package: "uvicorn"
     import_name: "uvicorn"
     required: true
     tier: "core"
+    min_version: "0.20.0"
+  - package: "python-multipart"
+    import_name: "python_multipart"
+    required: true
+    tier: "core"
+    min_version: "0.0.9"
   - package: "mineru"
     import_name: "mineru"
     required: false
     tier: "doc"
-    min_version: "4.0.0"
+    min_version: "4.0.10"
     install_hint: "pip install 'mineru>=4.0.10'  (Optional: required only for Mode 3 full-document parsing)"

@@ -75,17 +75,11 @@ def recognize_molecule_batch(
             normalize_h = False
 
     np_images = [_load_image_mat(img) for img in images]
+    from markushreco.core.assets import AssetError
+
     mol_rec = model_loader.get_mol_rec()
-
-    try:
-        unified_detector = model_loader.get_unified_obb_det()
-    except Exception:
-        unified_detector = None
-
-    try:
-        text_recognizer = model_loader.get_text_rec()
-    except Exception:
-        text_recognizer = None
+    unified_detector = model_loader.get_unified_obb_det()
+    text_recognizer = model_loader.get_text_rec() if ocr_repair else None
 
     # 1. Batch padding and backbone inference
     batch_padded = []
@@ -138,8 +132,23 @@ def recognize_molecule_batch(
                     attach_results[k] = a_res[k]
                 if t_res and k < len(t_res):
                     text_results[k] = t_res[k]
+        except AssetError:
+            raise
         except Exception as det_err:
-            log.warning(f"Batch unified detector failed: {det_err}")
+            log.warning(f"Batch unified detector failed ({det_err}), retrying per-crop.")
+            for k, mat in enumerate(np_images):
+                if hasattr(unified_detector, "predict_all_unified"):
+                    b_one, a_one, t_one = unified_detector.predict_all_unified([mat])
+                    bracket_results[k] = b_one[0] if b_one else []
+                    attach_results[k] = a_one[0] if a_one else []
+                    text_results[k] = t_one[0] if t_one else None
+                else:
+                    b_one = unified_detector.predict_brackets([mat])
+                    a_one, _ = unified_detector.predict_attach([mat])
+                    t_one = unified_detector.predict_text([mat])
+                    bracket_results[k] = b_one[0] if b_one else []
+                    attach_results[k] = a_one[0] if a_one else []
+                    text_results[k] = t_one[0] if t_one else None
 
     # 3. Parse annotations and run batch aggregated OCR across crops
     parsed_annotations = [
@@ -157,8 +166,10 @@ def recognize_molecule_batch(
                 text_det_results=text_results,
                 text_recognizer=text_recognizer,
             )
+        except AssetError:
+            raise
         except Exception as ocr_err:
-            log.warning(f"Batch aggregated OCR failed: {ocr_err}")
+            log.warning(f"Batch aggregated OCR failed, falling back to per-crop OCR: {ocr_err}")
             early_ocr_maps = [None] * len(np_images)
             precomputed_subst_ocrs = [None] * len(np_images)
     else:

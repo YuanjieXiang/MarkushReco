@@ -36,6 +36,12 @@ const PipelineDiagnosticModule = {
         actBtn.style.display = 'inline-flex';
         actBtn.textContent = t('errorDiag.copyTargetPath', '复制存放路径', 'Copy Placement Path');
       }
+    } else if (code === 'CORE_DEPENDENCY_MISSING' || code === 'DEPENDENCY_MISSING') {
+      defTitle = t('errorDiag.coreDepMissing', '核心运行环境依赖未就绪', 'Core Runtime Dependencies Missing');
+      defSugg = payload.suggestion
+        || (isEn ? payload.guide_en : payload.guide_zh)
+        || t('errorDiag.fixDepsHint', '请先在终端修复缺失或不兼容的核心 Python 依赖包。', 'Please fix missing or incompatible core Python dependencies in your terminal.');
+      if (actBtn) actBtn.style.display = 'none';
     } else if (code === 'DOC_DEPENDENCY_MISSING') {
       defTitle = t('errorDiag.docDepMissing', '未安装第二档整页文档扩展依赖', 'Optional Document Tier Dependency Missing');
       defSugg = isEn
@@ -76,7 +82,9 @@ const PipelineDiagnosticModule = {
       const sum = res.summary || {};
       const missingCore = (sum.missing_proprietary?.length || 0)
         + (sum.missing_core_public?.length ?? sum.missing_public?.length ?? 0)
-        + (sum.missing_packages?.length || 0);
+        + (sum.missing_packages?.length || 0)
+        + (sum.incompatible_packages?.length || 0)
+        + (sum.missing_core_components?.length || 0);
       const missingDoc = (sum.missing_doc_public?.length || 0) + (sum.missing_doc_packages?.length || 0);
 
       if (showModal) {
@@ -88,6 +96,23 @@ const PipelineDiagnosticModule = {
             'success',
           );
         } else {
+          const badDeps = [
+            ...(sum.missing_packages || []),
+            ...(sum.incompatible_packages || []),
+            ...(sum.missing_core_components || []),
+          ];
+          if (badDeps.length > 0) {
+            const depHints = badDeps
+              .map((d) => `${d.package || d.name_en || d.id}: ${d.install_hint || d.version_issue || d.error || 'missing'}`)
+              .join('\n');
+            this.showErrorDialog({
+              code: 'CORE_DEPENDENCY_MISSING',
+              message: t('errorDiag.coreDepMsg', '检测到核心运行依赖缺失或版本不兼容。', 'Missing or incompatible core runtime dependencies detected.'),
+              suggestion: depHints,
+              details: res.summary,
+            });
+            return;
+          }
           const first = (sum.missing_proprietary && sum.missing_proprietary[0])
             || (sum.missing_core_public && sum.missing_core_public[0])
             || (sum.missing_public && sum.missing_public[0]);

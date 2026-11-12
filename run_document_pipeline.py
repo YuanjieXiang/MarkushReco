@@ -133,6 +133,14 @@ def main():
 
     log.info("Found %d image(s) to process.", len(image_files))
 
+    try:
+        from markushreco.core.dependency_check import ensure_core_dependencies
+
+        ensure_core_dependencies()
+    except Exception as dep_err:
+        log.error("Startup aborted due to unmet core dependencies:\n%s", dep_err)
+        sys.exit(1)
+
     all_results = []
     with DocumentMarkushPipeline() as pipeline:
         for img_p in image_files:

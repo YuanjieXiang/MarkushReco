@@ -315,11 +315,7 @@ def _opsin_web_api(iupac_name: str) -> str:
 
 def _opsin_py_api(iupac_name: str) -> str:
     """Resolve IUPAC chemical name to SMILES using resident in-process OPSIN engine."""
-    try:
-        return convert_iupac_with_resident_opsin(iupac_name) or ""
-    except Exception as e:
-        log.error(f"Error converting IUPAC name '{iupac_name}' with resident OPSIN: {e}")
-        return ""
+    return convert_iupac_with_resident_opsin(iupac_name) or ""
 
 
 __all__ = [

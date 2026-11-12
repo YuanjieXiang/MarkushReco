@@ -92,18 +92,19 @@ def detect_molecules_batch(
     extractor = None
     moldet_preds: Optional[List[Dict[str, Any]]] = None
     if use_mol_det:
-        try:
-            extractor = model_loader.get_mol_seg() if hasattr(model_loader, "get_mol_seg") else model_loader.get_mol_extract()
-        except Exception as e_load:
-            log.warning(f"Failed to load molecular extraction model: {e_load}")
+        from markushreco.core.assets import AssetError
+
+        extractor = model_loader.get_mol_seg() if hasattr(model_loader, "get_mol_seg") else model_loader.get_mol_extract()
 
         if extractor is not None and np_images:
             try:
                 pred_res = extractor.predict(np_images)
                 if isinstance(pred_res, list) and len(pred_res) == len(np_images):
                     moldet_preds = pred_res
+            except AssetError:
+                raise
             except Exception as pred_err:
-                log.warning(f"Batch MolDet prediction failed, will fall back per-image: {pred_err}")
+                log.warning(f"Batch MolDet prediction failed, retrying per-image: {pred_err}")
 
     for img_idx, mat in enumerate(np_images):
         h, w = mat.shape[:2]
@@ -111,45 +112,42 @@ def detect_molecules_batch(
         box_idx = 0
 
         if use_mol_det and extractor is not None:
-            try:
-                if moldet_preds is not None:
-                    pred = moldet_preds[img_idx] if img_idx < len(moldet_preds) else {}
+            if moldet_preds is not None:
+                pred = moldet_preds[img_idx] if img_idx < len(moldet_preds) else {}
+            else:
+                res = extractor.predict([mat])
+                pred = res[0] if res else {}
+            structures = pred.get("structures", []) if isinstance(pred, dict) else []
+            for s in structures:
+                score = float(s.get("score", s.get("confidence", 1.0)))
+                if score < conf_threshold:
+                    continue
+
+                bbox = s.get("bbox")
+                poly = s.get("polygon")
+                if bbox is not None:
+                    x1, y1, x2, y2 = [int(round(float(v))) for v in bbox]
+                elif poly and len(poly) >= 3:
+                    pts = np.array(poly, dtype=np.float32)
+                    x1, y1 = int(round(np.min(pts[:, 0]))), int(round(np.min(pts[:, 1])))
+                    x2, y2 = int(round(np.max(pts[:, 0]))), int(round(np.max(pts[:, 1])))
                 else:
-                    res = extractor.predict([mat])
-                    pred = res[0] if res else {}
-                structures = pred.get("structures", []) if isinstance(pred, dict) else []
-                for s in structures:
-                    score = float(s.get("score", s.get("confidence", 1.0)))
-                    if score < conf_threshold:
-                        continue
+                    continue
 
-                    bbox = s.get("bbox")
-                    poly = s.get("polygon")
-                    if bbox is not None:
-                        x1, y1, x2, y2 = [int(round(float(v))) for v in bbox]
-                    elif poly and len(poly) >= 3:
-                        pts = np.array(poly, dtype=np.float32)
-                        x1, y1 = int(round(np.min(pts[:, 0]))), int(round(np.min(pts[:, 1])))
-                        x2, y2 = int(round(np.max(pts[:, 0]))), int(round(np.max(pts[:, 1])))
-                    else:
-                        continue
+                x1, y1, x2, y2 = _expand_bbox([x1, y1, x2, y2], w, h, expand_px=safe_padding)
+                if x2 <= x1 or y2 <= y1:
+                    continue
 
-                    x1, y1, x2, y2 = _expand_bbox([x1, y1, x2, y2], w, h, expand_px=safe_padding)
-                    if x2 <= x1 or y2 <= y1:
-                        continue
-
-                    expanded_poly = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
-                    boxes_out.append({
-                        "id": box_idx,
-                        "bbox": [x1, y1, x2, y2],
-                        "polygon": expanded_poly,
-                        "score": score,
-                        "label": f"MOL_{box_idx:02d}",
-                        "source": "moldet",
-                    })
-                    box_idx += 1
-            except Exception as pred_err:
-                log.warning(f"MolDet prediction failed: {pred_err}")
+                expanded_poly = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
+                boxes_out.append({
+                    "id": box_idx,
+                    "bbox": [x1, y1, x2, y2],
+                    "polygon": expanded_poly,
+                    "score": score,
+                    "label": f"MOL_{box_idx:02d}",
+                    "source": "moldet",
+                })
+                box_idx += 1
 
         if boxes_out and len(boxes_out) > 1:
             boxes_out = _dedup_boxes(boxes_out)

@@ -224,6 +224,15 @@ def main():
         config["correction_preset"] = args.correction_preset
         logger.info(f"==> [Ablation Preset Activated] Multimodal correction preset: {args.correction_preset}")
 
+    # 0. Fail-fast core dependency verification before touching inputs or checkpoints
+    try:
+        from markushreco.core.dependency_check import ensure_core_dependencies
+
+        ensure_core_dependencies()
+    except Exception as dep_err:
+        logger.error(f"Startup aborted due to unmet core dependencies:\n{dep_err}")
+        sys.exit(1)
+
     # 3. Collect input images
     try:
         images = collect_images(args.input)

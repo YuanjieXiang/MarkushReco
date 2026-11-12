@@ -115,7 +115,9 @@
         can_auto_download: false, asset_id: a.id,
       });
     },
-
+    _missingCoreCount(sum) {
+      return (sum?.missing_proprietary?.length || 0) + (sum?.missing_core_public?.length ?? sum?.missing_public?.length ?? 0) + (sum?.missing_packages?.length || 0) + (sum?.incompatible_packages?.length || 0) + (sum?.missing_core_components?.length || 0);
+    },
     render() {
       if (!this._metrics) return;
       const m = this._metrics;
@@ -138,7 +140,7 @@
       if (dotEl) {
         dotEl.className = 'resource-status-dot';
         const docSum = this._doctor?.summary || {};
-        const missingCore = (docSum.missing_proprietary?.length || 0) + (docSum.missing_core_public?.length ?? docSum.missing_public?.length ?? 0);
+        const missingCore = this._missingCoreCount(docSum);
         if (isInferring) dotEl.classList.add('dot-inferring');
         else if (missingCore > 0 || isHighLoad) dotEl.classList.add('dot-warning');
         else if (hasModels || this._doctor?.core_ready) dotEl.classList.add('dot-ready');
@@ -230,7 +232,7 @@
       const assetListEl = document.getElementById('res-pop-asset-list');
       if (assetBadgeEl && this._doctor) {
         const sum = this._doctor.summary || {};
-        const missCore = (sum.missing_proprietary?.length || 0) + (sum.missing_core_public?.length ?? 0);
+        const missCore = this._missingCoreCount(sum);
         const missDoc = (sum.missing_doc_public?.length ?? 0) + (sum.missing_doc_packages?.length ?? 0);
         if (missCore === 0 && missDoc === 0) {
           assetBadgeEl.textContent = t('resource.assetAllReady', '全部就绪', 'All Ready');

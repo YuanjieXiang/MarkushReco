@@ -321,7 +321,8 @@ def run_pdf_text_extraction(session_id: str):
                 _save_and_broadcast(storage, engine, task_id, session_id, StageName.DOC.value, doc_data)
                 extracted_count += 1
         except Exception as e_pdf:
-            log.warning(f"Failed digital text extraction for {task_id}: {e_pdf}")
+            log.error(f"Failed digital text extraction for {task_id}: {e_pdf}")
+            raise HTTPException(status_code=500, detail=f"PDF digital text extraction failed for {task_id}: {e_pdf}")
         _emit_flow_progress(engine, session_id, "pdf_text", idx, tot, status="running", extra={"task_id": task_id})
 
     _emit_flow_progress(engine, session_id, "pdf_text", tot, tot, status="completed")
@@ -416,7 +417,8 @@ def run_batch_compound(session_id: str):
                 _save_and_broadcast(storage, engine, t.id, session_id, StageName.COMPOUND.value, cmp_res)
                 processed_count += 1
             except Exception as e_cmp:
-                log.warning(f"Compound expansion error for {t.id}: {e_cmp}")
+                log.error(f"Compound expansion error for {t.id}: {e_cmp}")
+                raise HTTPException(status_code=500, detail=f"Compound expansion failed for {t.id}: {e_cmp}")
         _emit_flow_progress(engine, session_id, "compound", idx, tot, status="running", extra={"task_id": t.id})
 
     _emit_flow_progress(engine, session_id, "compound", tot, tot, status="completed")

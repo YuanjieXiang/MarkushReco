@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def download_http_stream(url: str, target_path: Path, emit: Callable[..., None]) -> None:
-    """Download URL to a .part temp file in 64KB chunks and atomically rename."""
+    """Download URL to a .part temp file in 64KB chunks, verify byte length, and atomically rename."""
     part_file = target_path.with_suffix(target_path.suffix + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
@@ -34,10 +34,30 @@ def download_http_stream(url: str, target_path: Path, emit: Callable[..., None])
                         last_pct = pct
                         mb, tot_mb = downloaded / (1024 * 1024), total_size / (1024 * 1024)
                         emit(pct, f"Downloading {mb:.1f} / {tot_mb:.1f} MB ({pct}%)")
+        if downloaded <= 0:
+            raise IOError(f"Empty download (0 bytes) from {url}")
+        if total_size > 0 and downloaded != total_size:
+            raise IOError(f"Incomplete download: received {downloaded} of {total_size} bytes from {url}")
         part_file.replace(target_path)
     except Exception:
         part_file.unlink(missing_ok=True)
         raise
+
+
+def _is_downloaded_file_valid(path: Path, min_bytes: int = 1) -> bool:
+    """Verify file exists, meets minimum byte threshold, and parses cleanly if YAML."""
+    if not path.is_file():
+        return False
+    if path.stat().st_size < max(1, int(min_bytes)):
+        return False
+    if path.suffix.lower() in (".yml", ".yaml"):
+        try:
+            import yaml
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            return isinstance(data, dict) and bool(data)
+        except Exception:
+            return False
+    return True
 
 
 def download_text_rec_onnx(
@@ -50,14 +70,15 @@ def download_text_rec_onnx(
     """Download standalone PP-OCRv6 Small Rec ONNX model and inference.yml (~15MB)."""
     target_dir.mkdir(parents=True, exist_ok=True)
     sources = ainfo.get("sources") or []
-    total_items = max(1, len(sources))
 
     for idx, item in enumerate(sources):
         fname = item.get("file")
         if not fname:
             continue
         dst_file = target_dir / fname
-        if dst_file.is_file() and dst_file.stat().st_size > 100:
+        default_min = 5_000_000 if fname.endswith(".onnx") else 100
+        min_bytes = int(item.get("min_bytes", default_min))
+        if _is_downloaded_file_valid(dst_file, min_bytes=min_bytes):
             continue
 
         part_file = dst_file.with_suffix(dst_file.suffix + ".part")
@@ -71,6 +92,8 @@ def download_text_rec_onnx(
                 cached = modelscope_fn(ms_repo, repo_path)
                 if cached and Path(cached).exists():
                     shutil.copy2(cached, part_file)
+                    if not _is_downloaded_file_valid(part_file, min_bytes=min_bytes):
+                        raise IOError(f"Downloaded file {fname} failed size/format validation")
                     part_file.replace(dst_file)
                     downloaded_ok = True
             except Exception as e:
@@ -82,20 +105,24 @@ def download_text_rec_onnx(
                 emit(25 + idx * 40, f"Downloading {fname} from HTTP mirror...")
                 try:
                     http_fn(url, dst_file, emit)
+                    if not _is_downloaded_file_valid(dst_file, min_bytes=min_bytes):
+                        dst_file.unlink(missing_ok=True)
+                        raise IOError(f"HTTP downloaded file {fname} failed size/format validation")
                     downloaded_ok = True
                     break
                 except Exception as e:
+                    dst_file.unlink(missing_ok=True)
                     logger.warning(f"HTTP download failed from {url}: {e}")
 
         if not downloaded_ok:
-            raise RuntimeError(f"Failed to download OCR file: {fname}")
+            raise RuntimeError(f"Failed to download valid OCR file: {fname}")
 
     emit(100, "PP-OCRv6 lightweight ONNX text recognition model ready")
     return True
 
 
-def download_mineru_builtin(emit: Callable[..., None]) -> bool:
-    """Download MinerU 4.0 ONNX model pack using MinerU's ModelRepo descriptor."""
+def download_mineru_builtin(emit: Callable[..., None], ainfo: Optional[Dict[str, Any]] = None) -> bool:
+    """Download MinerU 4.0 ONNX model pack and verify post-download directory completeness."""
     emit(20, "Invoking MinerU official downloader for ONNX model repository...")
     try:
         from mineru.model.download import download_model_repo
@@ -108,6 +135,13 @@ def download_mineru_builtin(emit: Callable[..., None]) -> bool:
             local_as_auto=True,
             reuse_ready=True,
         )
+        if ainfo:
+            from markushreco.core.asset_probe import check_directory_asset
+            stat = check_directory_asset(ainfo, None, "")
+            if not stat.get("ready"):
+                raise RuntimeError(
+                    f"MinerU download finished but pack verification failed: {stat.get('missing_reason', 'incomplete')}"
+                )
         emit(100, "MinerU ONNX model repository installed")
         return True
     except Exception as e:

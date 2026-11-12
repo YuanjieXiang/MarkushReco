@@ -188,10 +188,35 @@ def inspect_all_assets() -> Dict[str, Any]:
 
     packages = inspect_python_dependencies()
     missing_packages = [p for p in packages if not p["installed"] and p["required"]]
-    missing_doc_packages = [p for p in packages if not p["installed"] and p.get("tier") == "doc"]
+    incompatible_packages = [
+        p for p in packages if p["installed"] and p["required"] and not p.get("compatible", True)
+    ]
+    missing_doc_packages = [
+        p for p in packages
+        if p.get("tier") == "doc" and (not p["installed"] or not p.get("compatible", True))
+    ]
 
-    core_ready = (len(missing_proprietary) == 0 and len(missing_core_public) == 0 and len(missing_packages) == 0)
-    doc_ready = (len(missing_doc_public) == 0 and len(missing_doc_packages) == 0)
+    from markushreco.core.dependency_check import inspect_runtime_components
+    runtime_components = inspect_runtime_components()
+    missing_core_components = [
+        c for c in runtime_components if c.get("tier", "core") != "doc" and c.get("required", False) and not c["ready"]
+    ]
+    missing_doc_components = [
+        c for c in runtime_components if c.get("tier") == "doc" and not c["ready"]
+    ]
+
+    core_ready = (
+        len(missing_proprietary) == 0
+        and len(missing_core_public) == 0
+        and len(missing_packages) == 0
+        and len(incompatible_packages) == 0
+        and len(missing_core_components) == 0
+    )
+    doc_ready = (
+        len(missing_doc_public) == 0
+        and len(missing_doc_packages) == 0
+        and len(missing_doc_components) == 0
+    )
     all_ready = core_ready and doc_ready
 
     return {
@@ -200,9 +225,14 @@ def inspect_all_assets() -> Dict[str, Any]:
         "doc_ready": doc_ready,
         "proprietary_ready": len(missing_proprietary) == 0,
         "public_ready": len(missing_public) == 0,
-        "packages_ready": len(missing_packages) == 0,
+        "packages_ready": (
+            len(missing_packages) == 0
+            and len(incompatible_packages) == 0
+            and len(missing_core_components) == 0
+        ),
         "assets": inspected_assets,
         "packages": packages,
+        "runtime_components": runtime_components,
         "summary": {
             "total_assets": len(inspected_assets),
             "ready_assets": len(inspected_assets) - len(missing_proprietary) - len(missing_public),
@@ -213,7 +243,10 @@ def inspect_all_assets() -> Dict[str, Any]:
             "missing_core_public": missing_core_public,
             "missing_doc_public": missing_doc_public,
             "missing_packages": missing_packages,
+            "incompatible_packages": incompatible_packages,
             "missing_doc_packages": missing_doc_packages,
+            "missing_core_components": missing_core_components,
+            "missing_doc_components": missing_doc_components,
         },
     }
 
@@ -294,7 +327,7 @@ def download_public_asset(
     emit(5, f"准备下载模型: {name_label}...")
     downloader = ainfo.get("downloader")
     if downloader == "mineru_builtin":
-        return download_mineru_builtin(emit)
+        return download_mineru_builtin(emit, ainfo=ainfo)
     if downloader == "text_rec_onnx":
         target_dir = resolve_asset_path(ainfo.get("target_dir", "experiments/ckpts/ocr"))
         return download_text_rec_onnx(ainfo, target_dir, emit, _download_from_modelscope, _download_http_stream)

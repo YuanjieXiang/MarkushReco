@@ -8,6 +8,7 @@ IUPAC-to-SMILES resolution.
 
 import logging
 import threading
+import zipfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -15,6 +16,7 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 OPSIN_DEFAULT_VERSION = "2.9.0"
+OPSIN_MIN_JAR_BYTES = 1_000_000
 OPSIN_RELEASE_URL = (
     f"https://github.com/dan2097/opsin/releases/download/{OPSIN_DEFAULT_VERSION}/"
     f"opsin-cli-{OPSIN_DEFAULT_VERSION}-jar-with-dependencies.jar"
@@ -52,41 +54,46 @@ def _find_opsin_jar() -> Path:
 OPSIN_JAR_PATH = _find_opsin_jar()
 
 
+def _is_valid_opsin_jar(jar_path: Path) -> bool:
+    """Verify OPSIN JAR exists, exceeds minimum byte size, and opens cleanly as a ZIP/JAR."""
+    return jar_path.is_file() and jar_path.stat().st_size >= OPSIN_MIN_JAR_BYTES and zipfile.is_zipfile(jar_path)
+
+
 def ensure_opsin_jar(target_path: Optional[Path] = None, force_download: bool = False) -> Optional[Path]:
-    """Ensure OPSIN JAR is present locally; automatically downloads from GitHub release if missing.
-
-    Args:
-        target_path: Destination path for the JAR. Defaults to OPSIN_JAR_PATH.
-        force_download: If True, re-downloads even if the target file already exists.
-
-    Returns:
-        Path to the valid JAR, or None if download fails.
-    """
+    """Ensure OPSIN JAR is present and valid locally; downloads from GitHub release if missing/corrupt."""
     dest = target_path or OPSIN_JAR_PATH
-    if dest.is_file() and not force_download:
+    if not force_download and _is_valid_opsin_jar(dest):
         return dest
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp_dest = dest.with_suffix(".tmp")
-    logger.info("OPSIN JAR not found at %s. Downloading OPSIN %s from %s...", dest, OPSIN_DEFAULT_VERSION, OPSIN_RELEASE_URL)
+    logger.info("Valid OPSIN JAR not found at %s. Downloading OPSIN %s from %s...", dest, OPSIN_DEFAULT_VERSION, OPSIN_RELEASE_URL)
     try:
         import urllib.request
         req = urllib.request.Request(
             OPSIN_RELEASE_URL,
             headers={"User-Agent": "MarkushReco-DependencyResolver"},
         )
+        total_size = 0
+        downloaded = 0
         with urllib.request.urlopen(req, timeout=120) as resp, open(temp_dest, "wb") as out_f:
+            total_size = int(resp.headers.get("Content-Length") or 0)
             chunk_size = 1024 * 128
             while True:
                 chunk = resp.read(chunk_size)
                 if not chunk:
                     break
                 out_f.write(chunk)
+                downloaded += len(chunk)
+        if downloaded <= 0 or (total_size > 0 and downloaded != total_size):
+            raise IOError(f"Incomplete OPSIN JAR download: {downloaded} of {total_size} bytes")
+        if not _is_valid_opsin_jar(temp_dest):
+            raise IOError(f"Downloaded OPSIN JAR failed ZIP/size validation ({downloaded} bytes)")
         temp_dest.replace(dest)
         logger.info("Successfully downloaded OPSIN %s to %s", OPSIN_DEFAULT_VERSION, dest)
         return dest
     except Exception as e:
-        logger.warning("Failed to auto-download OPSIN JAR from %s: %s", OPSIN_RELEASE_URL, e)
+        logger.warning("Failed to auto-download valid OPSIN JAR from %s: %s", OPSIN_RELEASE_URL, e)
         if temp_dest.exists():
             try:
                 temp_dest.unlink()
@@ -111,11 +118,12 @@ class ResidentOpsinEngine:
 
     def _initialize(self):
         jar_file = Path(self.jar_path)
-        if not jar_file.is_file():
+        if not _is_valid_opsin_jar(jar_file):
             downloaded = ensure_opsin_jar(jar_file)
-            if not downloaded or not downloaded.is_file():
-                logger.error("OPSIN JAR not found at path: %s and auto-download failed.", self.jar_path)
-                return
+            if not downloaded or not _is_valid_opsin_jar(downloaded):
+                raise RuntimeError(
+                    f"OPSIN JAR missing or corrupt at '{self.jar_path}' and auto-download failed."
+                )
 
         import jpype
         import jpype.imports
@@ -206,9 +214,9 @@ def get_resident_engine() -> Optional[ResidentOpsinEngine]:
 def convert_iupac_with_resident_opsin(iupac_name: str) -> str:
     """Resolve IUPAC name using resident engine with in-memory caching."""
     engine = get_resident_engine()
-    if engine is not None:
-        return engine.parse_to_smiles(iupac_name)
-    return ""
+    if engine is None:
+        raise RuntimeError("Resident OPSIN engine is not initialized.")
+    return engine.parse_to_smiles(iupac_name)
 
 
 if __name__ == "__main__":

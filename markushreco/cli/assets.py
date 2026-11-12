@@ -64,18 +64,34 @@ def run_assets_doctor(args: argparse.Namespace) -> int:
         if not a["ready"]:
             print(f"            按需安装: python -m markushreco.cli assets install {aid}")
 
-    # 4. Python 依赖环境
-    print("\n[4/4] Python 运行环境依赖检测:")
+    # 4. Python 依赖环境与核心运行时组件
+    print("\n[4/4] Python 运行环境与源码组件检测:")
     for p in packages:
         is_opt = not p.get("required", True)
-        if p["installed"]:
-            status_tag = "[INSTALLED]"
+        if p["installed"] and p.get("compatible", True):
+            status_tag = "[INSTALLED]  "
+            ver_info = f"v{p['version']}"
+        elif p["installed"]:
+            status_tag = "[VERSION ERR]"
+            ver_info = f"v{p['version']} ({p.get('version_issue', 'incompatible')})"
         else:
-            status_tag = "[OPTIONAL] " if is_opt else "[MISSING]  "
-        ver_info = f"v{p['version']}" if p["installed"] else ("(可选未装)" if is_opt else "(未安装)")
-        print(f"  {status_tag} {p['package']:<16} {ver_info:<12}")
-        if not p["installed"] and p.get("install_hint"):
-            print(f"            安装提示: {p['install_hint']}")
+            status_tag = "[OPTIONAL]   " if is_opt else "[MISSING]    "
+            ver_info = "(可选未装)" if is_opt else "(未安装)"
+        print(f"  {status_tag} {p['package']:<18} {ver_info}")
+        if p.get("version_warning"):
+            print(f"            提示: {p['version_warning']}")
+        if (not p["installed"] or not p.get("compatible", True)) and p.get("install_hint"):
+            print(f"            修复提示: {p['install_hint']}")
+
+    for c in info.get("runtime_components", []):
+        is_opt = not c.get("required", False)
+        status_tag = "[READY]      " if c["ready"] else ("[OPTIONAL]   " if is_opt else "[MISSING]    ")
+        label = c.get("name_zh") or c.get("id")
+        print(f"  {status_tag} {label:<36} ({c.get('target_display', '')})")
+        if not c["ready"] and c.get("error"):
+            print(f"            说明: {c['error']}")
+        if not c["ready"] and c.get("install_hint"):
+            print(f"            修复提示: {c['install_hint']}")
 
     print("\n" + "-" * 72)
     summary = info["summary"]
@@ -88,8 +104,12 @@ def run_assets_doctor(args: argparse.Namespace) -> int:
         print("      pip install -r requirements-doc.txt && python -m markushreco.cli assets install --tier doc")
         return 0
 
-    print(f"状态摘要: 核心组件缺失 {len(summary['missing_proprietary'])} 个微调模型, "
-          f"{len(summary['missing_core_public'])} 个核心开源组件, {len(summary['missing_packages'])} 个必装依赖包。")
+    incompat_cnt = len(summary.get("incompatible_packages", []))
+    comp_cnt = len(summary.get("missing_core_components", []))
+    print(f"状态摘要: 核心组件缺失/异常 {len(summary['missing_proprietary'])} 个微调模型, "
+          f"{len(summary['missing_core_public'])} 个核心开源组件, "
+          f"{len(summary['missing_packages'])} 个缺失依赖包, {incompat_cnt} 个版本不兼容包, "
+          f"{comp_cnt} 个核心源码组件。")
     if summary["missing_proprietary"]:
         print("说明: 自研微调模型体积较大且未公开，请手动放置于 experiments/ckpts/。")
     if summary["missing_core_public"]:

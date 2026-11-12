@@ -202,6 +202,9 @@ app.include_router(pipeline_ops_router)
 
 @app.on_event("startup")
 async def on_startup():
+    from markushreco.core.dependency_check import ensure_core_dependencies
+
+    ensure_core_dependencies()
     loop = asyncio.get_event_loop()
     engine.set_loop(loop)
     from tools.pipeline_annotator.backend.adapters_impl.doc_pipeline import log_doc_pipeline_selection

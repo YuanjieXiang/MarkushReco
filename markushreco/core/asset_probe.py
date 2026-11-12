@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import importlib
+import importlib.metadata as importlib_metadata
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -97,12 +99,16 @@ def resolve_configured_model_path(
     return None, ""
 
 
+def _dir_file_nonempty(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
 def _dir_candidate_ready(cand: Path, check_files: List[str]) -> bool:
-    """Validate whether directory-based asset contains all expected probe files."""
+    """Validate whether directory-based asset contains all expected non-empty probe files."""
     if not (cand.is_dir() and cand.exists()):
         return False
     if check_files:
-        return all((cand / rel).is_file() or (cand / Path(rel).name).is_file() for rel in check_files)
+        return all(_dir_file_nonempty(cand / rel) or _dir_file_nonempty(cand / Path(rel).name) for rel in check_files)
     return any(cand.iterdir())
 
 
@@ -116,18 +122,28 @@ def check_directory_asset(
     target_path = resolve_asset_path(target_rel) if target_rel else None
     raw_checks = info.get("check_files") or ([] if not info.get("check_file") else [info["check_file"]])
     check_files = [str(x) for x in raw_checks if str(x).strip()]
+    min_size = float(info.get("min_size_mb", 0.0))
 
     primary_path = configured_path or target_path
     primary_display = configured_display or target_rel
-    ready, actual_path, actual_size_mb, missing_reason = False, None, 0.0, ""
+    ready, corrupt_seen = False, False
+    actual_path, actual_size_mb, missing_reason = None, 0.0, ""
 
     if configured_path is not None:
         if configured_path.is_file() and configured_path.exists():
-            ready, actual_path = True, configured_path
             actual_size_mb = round(configured_path.stat().st_size / (1024 * 1024), 2)
+            if min_size and actual_size_mb < min_size:
+                corrupt_seen = True
+                missing_reason = f"模型权重大小异常 ({actual_size_mb} MB < 期望最小 {min_size} MB)"
+            else:
+                ready, actual_path = True, configured_path
         elif configured_path.is_dir() and _dir_candidate_ready(configured_path, check_files):
-            ready, actual_path = True, configured_path
             actual_size_mb = dir_size_mb(configured_path)
+            if min_size and actual_size_mb < min_size:
+                corrupt_seen = True
+                missing_reason = f"模型目录体积异常 ({actual_size_mb} MB < 期望最小 {min_size} MB)"
+            else:
+                ready, actual_path = True, configured_path
     else:
         mineru_dir = os.getenv("MINERU_MODEL_DIR", "").strip()
         cand_list = []
@@ -142,18 +158,26 @@ def check_directory_asset(
         for cand in cand_list:
             if primary_path is None:
                 primary_path, primary_display = cand, to_display_path(cand)
+            matched_dir = None
             if _dir_candidate_ready(cand, check_files):
-                ready, actual_path, actual_size_mb = True, cand, dir_size_mb(cand)
-                break
-            if (cand / "OCR" / "paddleocr").is_dir() and _dir_candidate_ready(cand / "OCR" / "paddleocr", check_files):
-                sub_cand = cand / "OCR" / "paddleocr"
-                ready, actual_path, actual_size_mb = True, sub_cand, dir_size_mb(sub_cand)
+                matched_dir = cand
+            elif (cand / "OCR" / "paddleocr").is_dir() and _dir_candidate_ready(cand / "OCR" / "paddleocr", check_files):
+                matched_dir = cand / "OCR" / "paddleocr"
+
+            if matched_dir is not None:
+                cand_size = dir_size_mb(matched_dir)
+                if min_size and cand_size < min_size:
+                    corrupt_seen, actual_size_mb = True, cand_size
+                    missing_reason = f"模型目录体积异常 ({cand_size} MB < 期望最小 {min_size} MB)"
+                    continue
+                ready, actual_path, actual_size_mb = True, matched_dir, cand_size
                 break
 
-    if not ready:
+    status = "ready" if ready else ("corrupt" if corrupt_seen else "missing")
+    if not ready and not corrupt_seen:
         missing_reason = "模型权重未就绪"
     return {
-        "ready": ready, "status": "ready" if ready else "missing",
+        "ready": ready, "status": status,
         "primary_path": primary_path, "primary_display": primary_display,
         "actual_path": actual_path, "actual_size_mb": actual_size_mb, "missing_reason": missing_reason,
     }
@@ -192,23 +216,105 @@ def check_file_asset(
     }
 
 
+def _parse_version(ver_str: Optional[str]):
+    """Parse version string via packaging.version.Version with numeric tuple fallback."""
+    if not ver_str or ver_str == "unknown":
+        return None
+    try:
+        from packaging.version import Version
+        return Version(str(ver_str))
+    except Exception:
+        nums = [int(x) for x in re.findall(r"\d+", str(ver_str))[:4]]
+        return tuple(nums) if nums else None
+
+
+def _resolve_dist_version(pkg: str, aliases: List[str], mod: Any) -> Optional[str]:
+    """Resolve installed distribution version cleanly, falling back to module __version__."""
+    for dist_name in [pkg] + list(aliases or []):
+        try:
+            v = importlib_metadata.version(dist_name)
+            if v:
+                return str(v)
+        except importlib_metadata.PackageNotFoundError:
+            continue
+        except Exception:
+            continue
+    ver_attr = getattr(mod, "__version__", None)
+    return str(ver_attr) if ver_attr else "unknown"
+
+
+def _evaluate_version_bounds(ver_str: Optional[str], item: Dict[str, Any]) -> Tuple[bool, str, str]:
+    """Check installed version against min_version / max_version_exclusive and recommended_version."""
+    min_v_raw = item.get("min_version")
+    max_excl_raw = item.get("max_version_exclusive")
+    rec_raw = item.get("recommended_version")
+    parsed = _parse_version(ver_str)
+    if parsed is None:
+        return True, "", ""
+
+    issues: List[str] = []
+    if min_v_raw:
+        min_v = _parse_version(str(min_v_raw))
+        if min_v is not None and _compare_versions(parsed, min_v) < 0:
+            issues.append(f"installed {ver_str} < required >={min_v_raw}")
+    if max_excl_raw:
+        max_v = _parse_version(str(max_excl_raw))
+        if max_v is not None and _compare_versions(parsed, max_v) >= 0:
+            issues.append(f"installed {ver_str} >= unsupported {max_excl_raw}")
+
+    warning = ""
+    if rec_raw:
+        rec_v = _parse_version(str(rec_raw))
+        if rec_v is not None and _compare_versions(parsed, rec_v) != 0:
+            warning = f"recommended {rec_raw} for exact golden parity (installed {ver_str})"
+
+    return len(issues) == 0, "; ".join(issues), warning
+
+
+def _compare_versions(lhs: Any, rhs: Any) -> int:
+    """Compare either two packaging.Version instances or normalized integer tuples."""
+    if type(lhs) is not type(rhs):
+        lhs = tuple(int(x) for x in re.findall(r"\d+", str(lhs))[:4])
+        rhs = tuple(int(x) for x in re.findall(r"\d+", str(rhs))[:4])
+    return -1 if lhs < rhs else (1 if lhs > rhs else 0)
+
+
 def probe_python_dependencies(dep_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Inspect runtime importability and versions for declared Python packages."""
+    """Inspect runtime importability and version compatibility for declared Python packages."""
     results = []
     for item in dep_items:
         pkg = item.get("package", "")
         imp_name = item.get("import_name", pkg)
-        installed, ver_str, error_msg = False, None, ""
+        aliases = item.get("dist_aliases") or []
+        installed, compatible, ver_str, error_msg, ver_issue, ver_warn = (
+            False,
+            False,
+            None,
+            "",
+            "",
+            "",
+        )
         try:
             mod = importlib.import_module(imp_name)
             installed = True
-            ver_str = getattr(mod, "__version__", "unknown")
+            ver_str = _resolve_dist_version(pkg, aliases, mod)
+            compatible, ver_issue, ver_warn = _evaluate_version_bounds(ver_str, item)
         except Exception as e:
             error_msg = str(e)
         results.append({
-            "package": pkg, "import_name": imp_name, "installed": installed, "version": ver_str,
-            "min_version": item.get("min_version"), "required": item.get("required", True),
+            "package": pkg,
+            "import_name": imp_name,
+            "installed": installed,
+            "compatible": compatible,
+            "version": ver_str,
+            "min_version": item.get("min_version"),
+            "max_version_exclusive": item.get("max_version_exclusive"),
+            "recommended_version": item.get("recommended_version"),
+            "version_issue": ver_issue,
+            "version_warning": ver_warn,
+            "required": item.get("required", True),
             "tier": item.get("tier", "core"),
-            "install_hint": item.get("install_hint", f"pip install {pkg}"), "error": error_msg,
+            "install_hint": item.get("install_hint", f"pip install {pkg}"),
+            "error": error_msg,
         })
     return results

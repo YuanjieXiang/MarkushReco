@@ -151,34 +151,31 @@ def recognize_table(
 
     raw_rows: List[List[str]] = []
     table_html = ""
+    recognizer = create_document_recognizer(model_loader=model_loader)
+    pad = 32
+    padded_crop = (
+        cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+        if not hasattr(recognizer, "_mock_name") and isinstance(crop, np.ndarray) and crop.size > 0
+        else crop
+    )
     try:
-        recognizer = create_document_recognizer(model_loader=model_loader)
-        pad = 32
-        padded_crop = (
-            cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-            if not hasattr(recognizer, "_mock_name") and isinstance(crop, np.ndarray) and crop.size > 0
-            else crop
-        )
+        res_blocks = recognizer.parse_document(padded_crop, tier=tier)
+    except TypeError:
+        res_blocks = recognizer.parse_document(padded_crop)
+    if not res_blocks and padded_crop is not crop:
         try:
-            res_blocks = recognizer.parse_document(padded_crop, tier=tier)
+            res_blocks = recognizer.parse_document(crop, tier=tier)
         except TypeError:
-            res_blocks = recognizer.parse_document(padded_crop)
-        if not res_blocks and padded_crop is not crop:
-            try:
-                res_blocks = recognizer.parse_document(crop, tier=tier)
-            except TypeError:
-                res_blocks = recognizer.parse_document(crop)
-        for b in res_blocks:
-            if str(b.get("label", "")).lower() == "table" or "<table" in str(b.get("html", b.get("content", ""))).lower():
-                norm_tbl = normalize_paddle_table(b)
-                if norm_tbl and norm_tbl.rows:
-                    raw_rows = norm_tbl.rows
-                    table_html = str(b.get("html", ""))
-                    break
-        if not raw_rows and res_blocks and allow_text_cluster_fallback:
-            raw_rows = _cluster_text_blocks_to_rows(res_blocks)
-    except Exception as e:
-        log.warning(f"Table recognition engine failed: {e}")
+            res_blocks = recognizer.parse_document(crop)
+    for b in res_blocks:
+        if str(b.get("label", "")).lower() == "table" or "<table" in str(b.get("html", b.get("content", ""))).lower():
+            norm_tbl = normalize_paddle_table(b)
+            if norm_tbl and norm_tbl.rows:
+                raw_rows = norm_tbl.rows
+                table_html = str(b.get("html", ""))
+                break
+    if not raw_rows and res_blocks and allow_text_cluster_fallback:
+        raw_rows = _cluster_text_blocks_to_rows(res_blocks)
 
     cleaned_rows = corr.correct_table(raw_rows) if raw_rows else []
     return {
@@ -208,21 +205,19 @@ def recognize_text_crops_batch(
     corr = corrector or _DEFAULT_CORRECTOR
     np_crops = [_load_image_np(c) for c in image_crops]
     raw_texts: List[str] = []
-    try:
-        rec_engine = model_loader.get_text_rec()
-        if rec_engine is not None:
-            for item in rec_engine.predict(np_crops):
-                if isinstance(item, dict):
-                    prl = item.get("parsing_res_list")
-                    if isinstance(prl, list) and prl:
-                        txt = str(prl[0].get("content", prl[0].get("text", "")))
-                    else:
-                        txt = str(item.get("text", item.get("content", "")))
-                else:
-                    txt = str(item)
-                raw_texts.append(txt)
-    except Exception as e:
-        log.warning(f"Batch text recognition failed: {e}")
+    rec_engine = model_loader.get_text_rec()
+    if rec_engine is None:
+        raise RuntimeError("Text recognition model is not available.")
+    for item in rec_engine.predict(np_crops):
+        if isinstance(item, dict):
+            prl = item.get("parsing_res_list")
+            if isinstance(prl, list) and prl:
+                txt = str(prl[0].get("content", prl[0].get("text", "")))
+            else:
+                txt = str(item.get("text", item.get("content", "")))
+        else:
+            txt = str(item)
+        raw_texts.append(txt)
 
     while len(raw_texts) < len(np_crops):
         raw_texts.append("")

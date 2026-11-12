@@ -104,6 +104,8 @@ class SeparatorAdapter:
 
             batch_detections = None
             if valid_entries:
+                from markushreco.core.assets import AssetError
+
                 try:
                     valid_imgs = [img for _, _, img in valid_entries]
                     with _GPU_INFERENCE_LOCK:
@@ -113,6 +115,8 @@ class SeparatorAdapter:
                             safe_padding=4,
                             allow_full_image_fallback=False,
                         )
+                except AssetError:
+                    raise
                 except Exception as e:
                     log.warning(f"Batch molecule detection failed ({e}): falling back to per-image detector.")
 
@@ -120,30 +124,22 @@ class SeparatorAdapter:
             valid_idx = 0
             for image_path, task_dir, img in loaded:
                 if img is None:
-                    results.append({
-                        "image_path": image_path,
-                        "image_size": [1000, 1000],
-                        "doc_image_path": image_path,
-                        "boxes": [],
-                        "count": 0,
-                        "is_confirmed": False,
-                    })
-                    continue
+                    raise ValueError(f"Failed to load image for molecule detection: {image_path}")
 
                 h, w = img.shape[:2]
-                detected_structs = batch_detections[valid_idx] if (batch_detections and valid_idx < len(batch_detections)) else None
+                detected_structs = (
+                    batch_detections[valid_idx]
+                    if (batch_detections is not None and valid_idx < len(batch_detections))
+                    else None
+                )
                 valid_idx += 1
                 if detected_structs is None:
-                    try:
-                        detected_structs = detect_molecules(
-                            img,
-                            conf_threshold=0.25,
-                            safe_padding=4,
-                            allow_full_image_fallback=False,
-                        )
-                    except Exception as e_det:
-                        log.warning(f"detect_molecules per-image failed ({e_det}).")
-                        detected_structs = []
+                    detected_structs = detect_molecules(
+                        img,
+                        conf_threshold=0.25,
+                        safe_padding=4,
+                        allow_full_image_fallback=False,
+                    )
 
                 if detected_structs:
                     detected_structs = [s for s in detected_structs if s.get("source") != "full_image"]

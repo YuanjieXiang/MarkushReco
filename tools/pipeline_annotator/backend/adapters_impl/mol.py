@@ -133,7 +133,7 @@ class MolAdapter:
             _assign_scaffold_roles(res.get("molecules", []))
             has_scaff = any(m.get("is_scaffold") or m.get("role") == "scaffold" for m in res.get("molecules", []))
             res["has_scaffold"] = has_scaff
-            if has_scaff and res.get("status") == "failed":
+            if any(bool(m.get("atoms")) for m in res.get("molecules", [])) and res.get("status") == "failed":
                 res["status"] = "success"
                 res["warning"] = None
         return results

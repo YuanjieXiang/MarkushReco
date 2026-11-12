@@ -191,18 +191,18 @@ def parse_document_layout_batch(
                     ih, iw = im.shape[:2]
                     pruned = topo_prune_layout_boxes(p_list, iw, ih)
                     oxr_preds.append(pruned)
+            elif engine in ("oxr", "oxr_dfine"):
+                raise RuntimeError("OXR layout model is not ready.")
         except Exception as e_oxr:
+            if engine in ("oxr", "oxr_dfine"):
+                raise
             log.debug(f"OXRLayoutModel prediction fallback to MinerU: {e_oxr}")
             oxr_preds = None
 
     direct_preds: Optional[List[List[Dict[str, Any]]]] = None
     doc_parser = None
     if oxr_preds is None:
-        try:
-            doc_parser = model_loader.get_doc_parsing()
-        except Exception as e:
-            log.warning(f"Could not load doc_parsing engine: {e}")
-            doc_parser = None
+        doc_parser = model_loader.get_doc_parsing()
 
         if ocr_mode == "txt" and not hasattr(doc_parser, "_mock_name"):
             try:
@@ -245,17 +245,13 @@ def parse_document_layout_batch(
                 if isinstance(item, dict) and item.get("bbox")
             ]
         elif doc_parser is not None:
-            try:
-                pred_input: Union[str, np.ndarray] = mat
-                if isinstance(orig_img, (str, Path)):
-                    p = Path(orig_img)
-                    if p.is_file():
-                        pred_input = str(p.resolve())
-                res = doc_parser.predict([pred_input], ocr_mode=ocr_mode, target_size=(w, h))
-                raw_blocks = res[0].get("parsing_res_list", []) if res else []
-            except Exception as pred_err:
-                log.warning(f"DocParsing prediction failed: {pred_err}")
-                raw_blocks = []
+            pred_input: Union[str, np.ndarray] = mat
+            if isinstance(orig_img, (str, Path)):
+                p = Path(orig_img)
+                if p.is_file():
+                    pred_input = str(p.resolve())
+            res = doc_parser.predict([pred_input], ocr_mode=ocr_mode, target_size=(w, h))
+            raw_blocks = res[0].get("parsing_res_list", []) if res else []
 
         layouts.append(_parse_mineru_blocks_into_layout_result(raw_blocks, w, h, ocr_mode=ocr_mode))
 
@@ -274,25 +270,17 @@ def parse_pdf_page_layout(
     p = Path(pdf_path) if pdf_path else None
     if not p or not p.is_file() or p.suffix.lower() != ".pdf":
         return DocumentLayout(width=target_width, height=target_height)
-    try:
-        doc_parser = model_loader.get_doc_parsing()
-    except Exception as e:
-        log.warning(f"Could not load doc_parsing engine for PDF page layout: {e}")
-        return DocumentLayout(width=target_width, height=target_height)
+    doc_parser = model_loader.get_doc_parsing()
     if doc_parser is None:
-        return DocumentLayout(width=target_width, height=target_height)
-    try:
-        pg = max(1, int(page_index or 1))
-        res = doc_parser.predict(
-            [str(p.resolve())],
-            ocr_mode=ocr_mode,
-            image_analysis=True,
-            page_range=f"{pg}-{pg}",
-            target_size=(target_width, target_height),
-            tier=tier,
-        )
-        raw_blocks = res[0].get("parsing_res_list", []) if res else []
-        return _parse_mineru_blocks_into_layout_result(raw_blocks, target_width, target_height, ocr_mode=ocr_mode)
-    except Exception as e_pdf:
-        log.warning(f"Native PDF layout parsing failed for {p} page {page_index}: {e_pdf}")
-        return DocumentLayout(width=target_width, height=target_height)
+        raise RuntimeError("doc_parsing engine unavailable for native PDF layout parsing.")
+    pg = max(1, int(page_index or 1))
+    res = doc_parser.predict(
+        [str(p.resolve())],
+        ocr_mode=ocr_mode,
+        image_analysis=True,
+        page_range=f"{pg}-{pg}",
+        target_size=(target_width, target_height),
+        tier=tier,
+    )
+    raw_blocks = res[0].get("parsing_res_list", []) if res else []
+    return _parse_mineru_blocks_into_layout_result(raw_blocks, target_width, target_height, ocr_mode=ocr_mode)

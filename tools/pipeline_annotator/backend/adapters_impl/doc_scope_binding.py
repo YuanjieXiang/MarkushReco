@@ -109,7 +109,7 @@ def bind_doc_regions_by_scope(
         summary["bound"] += 1
 
     summary["unresolved"] = [("text", index, reason) for index, reason in result.unresolved]
-    log.info(
+    log.debug(
         "[DocScope] bound %d text(s), cleared %d stale link(s), %d unresolved",
         summary["bound"],
         summary["cleared"],

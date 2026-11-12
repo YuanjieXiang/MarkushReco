@@ -42,8 +42,10 @@ class MinerUDocumentRecognizer(DocumentRecognizer):
             return results[0].get("parsing_res_list", [])
         else:
             # Direct standalone invocation without loader
+            from markushreco.core.assets import ensure_asset_for_model
             from markushreco.vision.models.DocParsing import MinerUDocParsingEngine
             from markushreco.vision.models.common import ModelConfig
+            ensure_asset_for_model("doc_parsing")
             engine = MinerUDocParsingEngine.load_model(ModelConfig(model_path="", model_name="mineru", device="cuda"))
             res = engine.predict([image], **kwargs) if kwargs else engine.predict([image])
             return res[0].get("parsing_res_list", []) if res else []
@@ -60,9 +62,11 @@ class MinerUDocumentRecognizer(DocumentRecognizer):
                 if r.get("content")
             ]
         else:
+            from markushreco.core.assets import ensure_asset_for_model
             from markushreco.vision.models.DocParsing import OnnxTextRecEngine
             from markushreco.vision.models.common import ModelConfig
-            engine = OnnxTextRecEngine.load_model(ModelConfig(model_path="", model_name="onnx_rec", device="cuda"))
+            resolved_dir = ensure_asset_for_model("text_rec")
+            engine = OnnxTextRecEngine.load_model(ModelConfig(model_path=str(resolved_dir), model_name="onnx_rec", device="cuda"))
             res = engine.predict([image])
             return [
                 r.get("content", "")

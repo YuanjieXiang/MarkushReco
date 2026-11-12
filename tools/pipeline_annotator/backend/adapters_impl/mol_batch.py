@@ -85,10 +85,8 @@ def execute_mol_batch(
         return [{"molecules": [], "is_confirmed": False, "has_scaffold": False, "status": "success", "warning": None} for _ in parsed_items]
 
     mol_rec = model_loader.get_mol_rec()
-    try: unified_detector = model_loader.get_unified_obb_det()
-    except Exception: unified_detector = None
-    try: text_recognizer = model_loader.get_text_rec()
-    except Exception: text_recognizer = None
+    unified_detector = model_loader.get_unified_obb_det()
+    text_recognizer = model_loader.get_text_rec()
 
     batch_padded, batch_orig_sizes = [], []
     for c_info in valid_crops:
@@ -150,19 +148,16 @@ def execute_mol_batch(
                     if t_chunk and j < len(t_chunk): text_results[k] = t_chunk[j]
                 smart_clean_gpu_memory(min_free_gb=3.5)
         except Exception as be:
-            log.warning(f"Batch Bracket/Text detection failed ({be}), falling back to per-crop.")
+            log.warning(f"Batch Bracket/Text detection failed ({be}), retrying per-crop.")
             for k, c_info in enumerate(valid_crops):
-                try:
-                    with _BRACKET_INFERENCE_LOCK:
-                        c_img = c_info["crop_img"]
-                        b = unified_detector.predict_brackets([c_img])
-                        bracket_results[k] = b[0] if b else []
-                        a, _ = unified_detector.predict_attach([c_img])
-                        attach_results[k] = a[0] if a else []
-                        t = unified_detector.predict_text([c_img])
-                        text_results[k] = t[0] if t else None
-                except Exception:
-                    pass
+                with _BRACKET_INFERENCE_LOCK:
+                    c_img = c_info["crop_img"]
+                    b = unified_detector.predict_brackets([c_img])
+                    bracket_results[k] = b[0] if b else []
+                    a, _ = unified_detector.predict_attach([c_img])
+                    attach_results[k] = a[0] if a else []
+                    t = unified_detector.predict_text([c_img])
+                    text_results[k] = t[0] if t else None
 
     for k, c_info in enumerate(valid_crops):
         task_idx = c_info["task_idx"]
@@ -178,7 +173,8 @@ def execute_mol_batch(
     for task_idx in range(len(parsed_items)):
         mols = task_molecules[task_idx]
         has_any_scaffold = any(m.get("has_scaffold", False) for m in mols)
-        all_failed = len(mols) > 0 and not has_any_scaffold
+        with_atoms = [m for m in mols if m.get("atoms")]
+        all_failed = len(mols) > 0 and not with_atoms
         results.append({
             "molecules": mols, "is_confirmed": False, "has_scaffold": has_any_scaffold,
             "status": "failed" if all_failed else "success",
