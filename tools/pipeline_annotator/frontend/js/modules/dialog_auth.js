@@ -72,6 +72,7 @@
           if (window.AuthLease && typeof window.AuthLease.update === 'function') {
             window.AuthLease.update(res);
           }
+          window.DialogNewSession?.syncLocalityUI?.();
         }
       } catch (err) {
         console.error('Failed to sync auth status:', err);

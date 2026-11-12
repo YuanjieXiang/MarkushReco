@@ -107,7 +107,22 @@ class PipelinePriorityQueue:
         self._active_keys: Dict[str, PriorityQueueItem] = {}
         self._currently_running: Dict[str, PriorityQueueItem] = {}
         self._last_priority: Dict[str, Tuple[int, str]] = {}
+        self._active_session_id: Optional[str] = None
         self._stopped = False
+
+    def set_active_session(self, session_id: Optional[str]):
+        """设置当前活动会话：活动会话始终处于高优先级 (0)，其余后台会话处于低优先级 (1)。"""
+        with self._cond:
+            self._active_session_id = session_id
+            self._cond.notify_all()
+
+    def _session_tier(self, session_id: str) -> int:
+        if not self._active_session_id or session_id == self._active_session_id:
+            return 0
+        return 1
+
+    def _sort_key(self, item: PriorityQueueItem) -> Tuple[int, int, int, int]:
+        return (self._session_tier(item.session_id), item.priority, item.stage_rank, item.seq)
 
     def enqueue(
         self, task_id: str, stage_name: str, session_id: str, expected_version: int,
@@ -172,7 +187,7 @@ class PipelinePriorityQueue:
 
     def peek(self) -> Optional[PriorityQueueItem]:
         with self._cond:
-            return None if (not self._queue or self._stopped) else self._queue[0]
+            return None if (not self._queue or self._stopped) else min(self._queue, key=self._sort_key)
 
     def pop_ready_item_or_batch(
         self, batch_size_fn: Callable[[str], int], timeout: float = 0.5, should_stop: Optional[Callable[[], bool]] = None
@@ -184,7 +199,7 @@ class PipelinePriorityQueue:
             while not self._stopped and not (should_stop and should_stop()):
                 busy_slots = {get_stage_slot(it.stage_name) for it in self._currently_running.values()}
                 target_item = next(
-                    (it for it in sorted(self._queue) if get_stage_slot(it.stage_name) not in busy_slots), None
+                    (it for it in sorted(self._queue, key=self._sort_key) if get_stage_slot(it.stage_name) not in busy_slots), None
                 )
                 if target_item is not None:
                     break
@@ -197,8 +212,8 @@ class PipelinePriorityQueue:
             stage_name = target_item.stage_name
             max_batch = batch_size_fn(stage_name) if stage_name in ("separator", "mol") else 1
             selected, remaining = [], []
-            for it in sorted(self._queue):
-                if it.stage_name == stage_name and len(selected) < max_batch:
+            for it in sorted(self._queue, key=self._sort_key):
+                if it.stage_name == stage_name and it.session_id == target_item.session_id and len(selected) < max_batch:
                     selected.append(it)
                 else:
                     remaining.append(it)
@@ -220,7 +235,9 @@ class PipelinePriorityQueue:
                 self._cond.wait(timeout=min(0.2, rem))
             if self._stopped or not self._queue:
                 return None
-            item = heapq.heappop(self._queue)
+            item = min(self._queue, key=self._sort_key)
+            self._queue.remove(item)
+            heapq.heapify(self._queue)
             task_key = f"{item.task_id}:{item.stage_name}"
             self._active_keys.pop(task_key, None)
             self._currently_running[task_key] = item
@@ -236,9 +253,15 @@ class PipelinePriorityQueue:
                 self._cond.wait(timeout=min(0.2, rem))
             if self._stopped or not self._queue:
                 return []
+            ordered = sorted(self._queue, key=self._sort_key)
+            first = next((it for it in ordered if it.stage_name == stage_name), None)
+            target_sid = first.session_id if first is not None else None
             selected, remaining = [], []
-            for it in sorted(self._queue):
-                (selected if (it.stage_name == stage_name and len(selected) < max_batch) else remaining).append(it)
+            for it in ordered:
+                if target_sid is not None and it.stage_name == stage_name and it.session_id == target_sid and len(selected) < max_batch:
+                    selected.append(it)
+                else:
+                    remaining.append(it)
             for item in selected:
                 task_key = f"{item.task_id}:{item.stage_name}"
                 self._active_keys.pop(task_key, None)
@@ -284,7 +307,7 @@ class PipelinePriorityQueue:
             for item in self._currently_running.values():
                 if item.task_id == task_id and (stage_name is None or item.stage_name == stage_name):
                     return {"status": "running", "is_running": True, "is_queued": False, "queue_position": 0, "ahead": 0, "total_queued": len(self._queue), "priority": item.priority, "stage": item.stage_name}
-            for idx, item in enumerate(sorted(self._queue)):
+            for idx, item in enumerate(sorted(self._queue, key=self._sort_key)):
                 if item.task_id == task_id and (stage_name is None or item.stage_name == stage_name):
                     pos = idx + 1
                     return {"status": "queued", "is_running": False, "is_queued": True, "queue_position": pos, "ahead": max(0, pos - 1), "total_queued": len(self._queue), "priority": item.priority, "stage": item.stage_name}

@@ -34,8 +34,12 @@
         if (r) r.checked = match;
       });
       this._updateDocTierNotice(this.pipelineMode, true);
-      const inputVal = document.getElementById('modal-input-path')?.value?.trim();
-      if (inputVal) this.validateModalInputPath(inputVal);
+      if (this._pendingBrowserFiles && this._pendingBrowserFiles.length > 0) {
+        this._renderStagedFileFeedback(this._pendingBrowserFiles[0]);
+      } else {
+        const inputVal = document.getElementById('modal-input-path')?.value?.trim();
+        if (inputVal) this.validateModalInputPath(inputVal);
+      }
     },
 
     async _updateDocTierNotice(mode, forModal = true) {
@@ -150,7 +154,13 @@
         const en = isEn();
         this.showToast(en ? 'Opening folder picker...' : '正在打开系统文件夹选择窗口...', 'info', 1500);
         const res = await API.pickDirectory(this.selectedInputPath || '');
+        if (res && res.remote_unsupported) {
+          this.showToast(en ? 'Remote mode: please enter the server folder path directly or upload a single file.' : '远程访问请直接在路径输入框填写服务端文件夹路径，或上传单文件。', 'info', 3000);
+          if (targetInput) targetInput.focus();
+          return;
+        }
         if (res && res.path) {
+          this._pendingBrowserFiles = null;
           this.selectedInputPath = res.path; this.selectedInputPaths = null;
           if (targetInput) targetInput.value = res.path;
           if (forModal) await this.validateModalInputPath(res.path);
@@ -160,19 +170,28 @@
           if (targetInput) targetInput.focus();
           this.showToast(en ? 'Selection cancelled; you can paste path directly' : '已取消选择，可直接在输入框粘贴绝对路径', 'info', 2500);
         }
-      } catch (err) {
+      } catch (_) {
         if (targetInput) targetInput.focus();
         this.showToast(isEn() ? 'Failed to open folder picker; you can paste path directly' : '未能调起系统文件夹弹窗，可直接粘贴路径', 'warning', 3500);
       }
     },
 
-    pickDirectoryForModal() {
-      const dirPicker = document.getElementById('modal-dir-picker');
-      if (dirPicker) {
-        this.initModalPickers();
-        dirPicker.click();
-        return;
+    syncLocalityUI() {
+      const isLocal = window.DialogAuth?.authStatus?.is_localhost !== false;
+      const btnBrowseDir = document.getElementById('modal-btn-browse-dir');
+      const pathInput = document.getElementById('modal-input-path');
+      const remoteHint = document.getElementById('modal-remote-path-hint');
+      if (btnBrowseDir) btnBrowseDir.style.display = isLocal ? '' : 'none';
+      if (remoteHint) remoteHint.style.display = isLocal ? 'none' : 'block';
+      if (pathInput && window.MRI18n) {
+        pathInput.placeholder = isLocal
+          ? window.MRI18n.t('modal.newSession.pathPlaceholder', '选择本地文件夹（多文件）、上传单文件，或粘贴路径...', 'Select folder (multi-file), upload a single file, or paste path...')
+          : window.MRI18n.t('modal.newSession.remotePathPlaceholder', '输入服务端文件夹路径（多文件），或点击右侧上传单文件...', 'Enter server folder/file path (multi-file), or upload a single file...');
       }
+    },
+
+    pickDirectoryForModal() {
+      this.initModalPickers();
       return this.pickDirectory(true);
     },
 
@@ -180,15 +199,86 @@
       const picker = document.getElementById('modal-file-picker');
       if (picker) {
         this.initModalPickers();
+        picker.value = '';
         picker.click();
         return;
       }
       return this.pickFiles(true);
     },
 
+    clearStagedLocalFile(clearInput = true) {
+      this._pendingBrowserFiles = null;
+      const picker = document.getElementById('modal-file-picker');
+      if (picker) picker.value = '';
+      if (clearInput) {
+        const inp = document.getElementById('modal-input-path');
+        if (inp) inp.value = '';
+        this.selectedInputPath = null;
+        this.selectedInputPaths = null;
+        const fb = document.getElementById('modal-path-feedback');
+        if (fb) { fb.style.display = 'none'; fb.className = 'path-validation-feedback'; fb.innerHTML = ''; }
+      }
+    },
+
+    _renderStagedFileFeedback(file) {
+      const feedbackEl = document.getElementById('modal-path-feedback');
+      if (!feedbackEl || !file) return true;
+      const en = isEn();
+      const mode = document.querySelector('#modal-mode-selector input[name="modal-pipeline-mode"]:checked')?.value || this.pipelineMode || 'mol_extract';
+      const isPdf = file.name.toLowerCase().endsWith('.pdf');
+      const safeName = file.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      feedbackEl.style.display = 'flex';
+      if (mode === 'mol_only' && isPdf) {
+        feedbackEl.className = 'path-validation-feedback feedback-error';
+        feedbackEl.innerHTML = `<span class="feedback-icon">${window.MRIcons ? window.MRIcons.get('xCircle', { class: 'mr-icon-sm' }) : '✕'}</span>
+          <div class="feedback-text" style="flex:1;"><div><strong>${en ? 'Mode 1 Rejects PDF Files' : '模式一仅支持单张图片，不支持 PDF'}</strong></div>
+          <div style="font-size:11px; opacity:0.9;">${en ? 'Switch to Mode 2 / Mode 3, or choose an image file.' : '请切换至模式二 / 模式三，或重新选择图片文件。'}</div></div>
+          <button type="button" class="btn btn-xs btn-secondary" id="btn-clear-staged-file">${en ? 'Clear' : '清除'}</button>`;
+        feedbackEl.querySelector('#btn-clear-staged-file')?.addEventListener('click', () => this.clearStagedLocalFile(true));
+        return false;
+      }
+      const badge = isPdf
+        ? (en ? 'Local PDF Ready to Upload' : '待上传本地 PDF 文档')
+        : (en ? 'Local Single Image Ready to Upload' : '待上传本地单张图像');
+      feedbackEl.className = 'path-validation-feedback feedback-success';
+      feedbackEl.innerHTML = `<span class="feedback-icon">${window.MRIcons ? window.MRIcons.get('checkCircle', { class: 'mr-icon-sm' }) : '✓'}</span>
+        <div class="feedback-text" style="flex:1;"><div><strong>${badge}</strong></div>
+        <div style="font-size:11px; opacity:0.85; font-family:monospace;">${safeName} (${(file.size / 1024).toFixed(1)} KB)</div></div>
+        <button type="button" class="btn btn-xs btn-secondary" id="btn-clear-staged-file">${en ? 'Clear' : '清除'}</button>`;
+      feedbackEl.querySelector('#btn-clear-staged-file')?.addEventListener('click', () => this.clearStagedLocalFile(true));
+      return true;
+    },
+
+    _stageSingleLocalFile(file) {
+      const en = isEn();
+      const validExts = ['.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp', '.pdf'];
+      if (!file || !validExts.some(ext => file.name.toLowerCase().endsWith(ext))) {
+        this.showToast(en ? 'Unsupported file type. Supported: PNG, JPG, BMP, TIFF, WEBP, PDF' : '不支持的文件格式，仅支持单张图像 (PNG/JPG/BMP/TIFF/WEBP) 或 PDF', 'warning', 3200);
+        return false;
+      }
+      this._pendingBrowserFiles = [file];
+      this.selectedInputPath = null;
+      this.selectedInputPaths = null;
+      const targetInput = document.getElementById('modal-input-path');
+      if (targetInput) targetInput.value = file.name;
+      const nameInput = document.getElementById('modal-session-name') || document.getElementById('new-session-name');
+      if (nameInput && (!nameInput.value.trim() || nameInput.value.trim().startsWith('Batch_Review'))) {
+        const stem = file.name.replace(/\.[^/.]+$/, '').replace(/[^\w.-]/g, '_');
+        nameInput.value = stem || 'Single_File_Review';
+      }
+      const ok = this._renderStagedFileFeedback(file);
+      this.showToast(
+        ok
+          ? (en ? `Staged single file for upload: ${file.name}` : `已选定待上传单文件: ${file.name}`)
+          : (en ? 'Mode 1 only supports images; switch to Mode 2 or 3 for PDF.' : '模式一仅支持图像，上传 PDF 请切换至模式二或模式三'),
+        ok ? 'success' : 'warning',
+        2600
+      );
+      return ok;
+    },
+
     initModalPickers() {
       const filePicker = document.getElementById('modal-file-picker');
-      const dirPicker = document.getElementById('modal-dir-picker');
       const en = isEn();
 
       if (filePicker && !filePicker._mrBound) {
@@ -196,73 +286,12 @@
         filePicker.addEventListener('change', (e) => {
           const files = Array.from(e.target.files || []);
           if (files.length === 0) return;
-          this._pendingBrowserFiles = files;
-          this.selectedInputPath = null;
-          this.selectedInputPaths = null;
-          const targetInput = document.getElementById('modal-input-path');
-          const feedbackEl = document.getElementById('modal-path-feedback');
-          const nameInput = document.getElementById('modal-session-name') || document.getElementById('new-session-name');
-
-          if (files.length === 1) {
-            const f = files[0];
-            if (targetInput) targetInput.value = f.name;
-            if (nameInput && (!nameInput.value.trim() || nameInput.value.trim().startsWith('Batch_Review'))) {
-              const stem = f.name.replace(/\.[^/.]+$/, '').replace(/[^\w.-]/g, '_');
-              nameInput.value = stem || 'Single_Image_Review';
-            }
-            if (feedbackEl) {
-              feedbackEl.style.display = 'flex';
-              feedbackEl.className = 'path-validation-feedback feedback-success';
-              feedbackEl.innerHTML = `<span class="feedback-icon">${window.MRIcons ? window.MRIcons.get('checkCircle', { class: 'mr-icon-sm' }) : '✓'}</span>
-                <div class="feedback-text"><div><strong>${en ? 'Valid Single Image' : '有效单张图像'}</strong></div>
-                <div style="font-size:11px; opacity:0.85; font-family:monospace;">${f.name} (${(f.size / 1024).toFixed(1)} KB)</div></div>`;
-            }
-            this.showToast(en ? `Selected single image: ${f.name}` : `已选择单张图像: ${f.name}`, 'success', 2000);
-          } else {
-            if (targetInput) targetInput.value = files.map(f => f.name).join('; ');
-            if (feedbackEl) {
-              feedbackEl.style.display = 'flex';
-              feedbackEl.className = 'path-validation-feedback feedback-success';
-              feedbackEl.innerHTML = `<span class="feedback-icon">${window.MRIcons ? window.MRIcons.get('checkCircle', { class: 'mr-icon-sm' }) : '✓'}</span>
-                <div class="feedback-text"><div><strong>${en ? `Selected ${files.length} Files` : `已选择 ${files.length} 个文件`}</strong></div>
-                <div class="feedback-samples">${files[0].name} ...</div></div>`;
-            }
-            this.showToast(en ? `Selected ${files.length} files` : `已选择 ${files.length} 个文件`, 'success', 2000);
-          }
-        });
-      }
-
-      if (dirPicker && !dirPicker._mrBound) {
-        dirPicker._mrBound = true;
-        dirPicker.addEventListener('change', (e) => {
-          const rawFiles = Array.from(e.target.files || []);
-          if (rawFiles.length === 0) return;
-          const validExts = ['.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp', '.pdf'];
-          const files = rawFiles.filter(f => validExts.some(ext => f.name.toLowerCase().endsWith(ext)));
-          if (files.length === 0) {
-            this.showToast(en ? 'No supported images/PDFs found in directory' : '所选文件夹中未找到受支持的图像或PDF文件', 'warning', 3000);
+          if (files.length > 1) {
+            this.showToast(en ? 'Upload only supports 1 file. For multiple files, enter a server folder path.' : '上传仅支持 1 个文件；多个文件请输入服务端文件夹路径。', 'warning', 3500);
+            filePicker.value = '';
             return;
           }
-          this._pendingBrowserFiles = files;
-          this.selectedInputPath = null;
-          this.selectedInputPaths = null;
-          const firstRel = files[0].webkitRelativePath || '';
-          const dirName = firstRel ? firstRel.split('/')[0] : 'Selected_Directory';
-          const targetInput = document.getElementById('modal-input-path');
-          const feedbackEl = document.getElementById('modal-path-feedback');
-          if (targetInput) targetInput.value = `[Folder] ${dirName} (${files.length} files)`;
-          const nameInput = document.getElementById('modal-session-name') || document.getElementById('new-session-name');
-          if (nameInput && (!nameInput.value.trim() || nameInput.value.trim().startsWith('Batch_Review'))) {
-            nameInput.value = dirName.replace(/[^\w.-]/g, '_');
-          }
-          if (feedbackEl) {
-            feedbackEl.style.display = 'flex';
-            feedbackEl.className = 'path-validation-feedback feedback-success';
-            feedbackEl.innerHTML = `<span class="feedback-icon">${window.MRIcons ? window.MRIcons.get('checkCircle', { class: 'mr-icon-sm' }) : '✓'}</span>
-              <div class="feedback-text"><div><strong>${en ? 'Valid Directory' : '有效文件夹'} (${files.length} ${en ? 'files' : '个文件'})</strong></div>
-              <div style="font-size:11px; opacity:0.85; font-family:monospace;">${dirName}</div></div>`;
-          }
-          this.showToast(en ? `Selected folder: ${dirName} (${files.length} files)` : `已选择文件夹: ${dirName} (含 ${files.length} 个文件)`, 'success', 2000);
+          this._stageSingleLocalFile(files[0]);
         });
       }
 
@@ -274,84 +303,65 @@
         dropTarget.addEventListener('drop', (e) => {
           e.preventDefault(); e.stopPropagation(); dropTarget.classList.remove('dragover');
           const dropped = Array.from(e.dataTransfer?.files || []);
-          if (dropped.length > 0) {
-            this._pendingBrowserFiles = dropped;
-            this.selectedInputPath = null;
-            this.selectedInputPaths = null;
-            const targetInput = document.getElementById('modal-input-path');
-            const feedbackEl = document.getElementById('modal-path-feedback');
-            if (dropped.length === 1) {
-              const f = dropped[0];
-              if (targetInput) targetInput.value = f.name;
-              if (feedbackEl) {
-                feedbackEl.style.display = 'flex'; feedbackEl.className = 'path-validation-feedback feedback-success';
-                feedbackEl.innerHTML = `<span class="feedback-icon">${window.MRIcons ? window.MRIcons.get('checkCircle', { class: 'mr-icon-sm' }) : '✓'}</span>
-                  <div class="feedback-text"><div><strong>${en ? 'Valid Dropped Image' : '已拖入单张图像'}</strong></div>
-                  <div style="font-size:11px; opacity:0.85; font-family:monospace;">${f.name} (${(f.size / 1024).toFixed(1)} KB)</div></div>`;
-              }
-              this.showToast(en ? `Dropped image: ${f.name}` : `已拖入图像: ${f.name}`, 'success', 2000);
-            } else {
-              if (targetInput) targetInput.value = dropped.map(f => f.name).join('; ');
-              if (feedbackEl) {
-                feedbackEl.style.display = 'flex'; feedbackEl.className = 'path-validation-feedback feedback-success';
-                feedbackEl.innerHTML = `<span class="feedback-icon">${window.MRIcons ? window.MRIcons.get('checkCircle', { class: 'mr-icon-sm' }) : '✓'}</span>
-                  <div class="feedback-text"><div><strong>${en ? `Dropped ${dropped.length} Files` : `已拖入 ${dropped.length} 个文件`}</strong></div></div>`;
-              }
-              this.showToast(en ? `Dropped ${dropped.length} files` : `已拖入 ${dropped.length} 个文件`, 'success', 2000);
-            }
+          if (dropped.length === 0) return;
+          if (dropped.length > 1) {
+            this.showToast(en ? 'Drag-and-drop only supports a single file. For multiple files, enter a server folder path.' : '拖放上传仅支持单个文件；多个文件请输入服务端文件夹路径。', 'warning', 3800);
+            return;
           }
-        });
-      }
-
-      const pathInp = document.getElementById('modal-input-path');
-      if (pathInp && !pathInp._mrDblBound) {
-        pathInp._mrDblBound = true;
-        pathInp.addEventListener('dblclick', () => {
-          const picker = document.getElementById('modal-file-picker');
-          if (picker) picker.click();
+          this._stageSingleLocalFile(dropped[0]);
         });
       }
     },
 
     async handleBrowserUpload(files) {
-      if (!files || files.length === 0) return;
-      const validExts = ['.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp', '.pdf'];
-      const imageFiles = Array.from(files).filter(f => validExts.some(ext => f.name.toLowerCase().endsWith(ext)));
+      if (!files || files.length === 0) return false;
       const en = isEn();
-      if (imageFiles.length === 0) { this.showToast(en ? 'No supported image files selected (PNG/JPG/BMP/TIFF/WEBP)' : '未选择任何受支持的图像文件 (PNG/JPG/BMP/TIFF/WEBP)', 'warning', 3000); return; }
-      const modalName = (document.getElementById('modal-session-name') || document.getElementById('new-session-name'))?.value.trim();
-      let name = modalName || this.el?.welcomeSessionName?.value.trim() || 'Uploaded_Batch';
-      try {
-        const chk = await API.checkSessionName(name);
-        if (chk && chk.exists) {
-          name = `${name}_${Date.now().toString().slice(-4)}`;
-        }
-      } catch (_) {}
-      const autoAdvance = document.getElementById('modal-auto-advance')?.checked ?? (this.el?.welcomeAutoAdvance?.checked ?? true);
+      if (files.length > 1) {
+        this.showToast(en ? 'Remote upload only supports 1 file. Please enter a server folder path for batches.' : '远程上传仅支持单个文件；多个文件请输入服务端文件夹路径。', 'warning', 3500);
+        return false;
+      }
+      const f = files[0];
       const activeRadio = document.querySelector('#modal-mode-selector input[name="modal-pipeline-mode"]:checked');
       let mode = activeRadio?.value || this.pipelineMode || 'mol_extract';
       const stageMap = { mol_only: ['mol'], mol_extract: ['separator', 'mol', 'compound'], full: ['separator', 'mol', 'doc', 'compound'] };
       const activeStages = stageMap[mode] || ['separator', 'mol', 'compound'];
       if (!stageMap[mode]) mode = 'mol_extract';
+      if (mode === 'mol_only' && f.name.toLowerCase().endsWith('.pdf')) {
+        this._renderStagedFileFeedback(f);
+        this.showToast(en ? 'Mode 1 rejects PDFs. Switch to Mode 2 or Mode 3 first.' : '模式一不支持 PDF，请切换至模式二或模式三。', 'warning', 3500);
+        return false;
+      }
+
+      const modalName = (document.getElementById('modal-session-name') || document.getElementById('new-session-name'))?.value.trim();
+      let name = modalName || this.el?.welcomeSessionName?.value.trim() || 'Uploaded_File';
+      try {
+        const chk = await API.checkSessionName(name);
+        if (chk && chk.exists) name = `${name}_${Date.now().toString().slice(-4)}`;
+      } catch (_) {}
+      const autoAdvance = document.getElementById('modal-auto-advance')?.checked ?? (this.el?.welcomeAutoAdvance?.checked ?? true);
       const startBtn = document.getElementById('modal-btn-start-session') || document.getElementById('welcome-btn-start');
       const startLabel = window.MRI18n ? window.MRI18n.t('modal.newSession.start', '🚀 创建并启动任务', '🚀 Create & Start Task') : '🚀 Create & Start Task';
       try {
-        if (startBtn) { startBtn.disabled = true; startBtn.innerHTML = `<span class="spinner"></span> ${en ? 'Uploading and creating session...' : '正在上传并创建会话...'}`; }
-        this.showToast(en ? `Uploading ${imageFiles.length} files...` : `正在上传 ${imageFiles.length} 个文件...`, 'info', 2000);
+        if (startBtn) { startBtn.disabled = true; startBtn.innerHTML = `<span class="spinner"></span> ${en ? 'Uploading file...' : '正在上传文件并创建会话...'}`; }
+        this.showToast(en ? `Uploading ${f.name}...` : `正在上传 ${f.name}...`, 'info', 2000);
         const formData = new FormData();
-        imageFiles.forEach(f => formData.append('files', f));
+        formData.append('files', f);
         formData.append('name', name);
         formData.append('mode', mode);
         formData.append('active_stages', JSON.stringify(activeStages));
         formData.append('auto_advance', String(autoAdvance));
-        formData.append('async_tasks', 'true');
+        formData.append('async_tasks', 'false');
         const session = await API.uploadSession(formData);
         this.pipelineMode = mode; this.autoAdvance = autoAdvance;
         this.updateAutoAdvanceUI(autoAdvance);
+        this._pendingBrowserFiles = null;
+        this.closeCreateSessionModal();
         await this.selectSession(session.id);
-        this.showToast(en ? `Session [${name}] created! Uploaded ${imageFiles.length} images` : `会话 [${name}] 创建成功！共上传 ${imageFiles.length} 张图像`, 'success', 3000);
+        this.showToast(en ? `Session [${name}] created from ${f.name}` : `会话 [${name}] 创建成功！已载入 ${f.name}`, 'success', 3000);
+        return true;
       } catch (err) {
-        this.showToast(en ? `Upload and create session failed: ${err.message}` : `上传创建会话失败: ${err.message}`, 'error', 4000);
+        this.showToast(en ? `Upload failed: ${err.message}` : `上传创建会话失败: ${err.message}`, 'error', 4000);
+        return false;
       } finally {
         if (startBtn) { startBtn.disabled = false; startBtn.innerHTML = `${window.MRIcons ? window.MRIcons.get('play', { class: 'mr-icon-sm' }) : ''} ${startLabel}`; }
       }
@@ -361,13 +371,9 @@
       this.closeAllModals();
       const modal = document.getElementById('modal-create-session');
       if (!modal) return;
-      this.selectedInputPath = null; this.selectedInputPaths = null;
-      this._pendingBrowserFiles = null;
+      this.clearStagedLocalFile(true);
       this.initModalPickers();
-      const pathInp = document.getElementById('modal-input-path');
-      if (pathInp) pathInp.value = '';
-      const pathFb = document.getElementById('modal-path-feedback');
-      if (pathFb) { pathFb.style.display = 'none'; pathFb.className = 'path-validation-feedback'; pathFb.innerHTML = ''; }
+      this.syncLocalityUI();
       modal.querySelectorAll('.preset-chip').forEach(c => c.classList.remove('active'));
       const chkAuto = document.getElementById('modal-auto-advance');
       if (chkAuto) chkAuto.checked = true;
@@ -384,7 +390,7 @@
       this.setModalPipelineMode('mol_extract');
       modal.style.display = 'flex';
       if (inpName && inpName._validateUniqueness) inpName._validateUniqueness();
-      if (pathInp) pathInp.focus();
+      document.getElementById('modal-input-path')?.focus();
     },
 
     closeCreateSessionModal() {
@@ -398,7 +404,7 @@
     async _createSessionCore({ inputPath, inputPaths, name, exportPath, autoAdvance, mode, startBtn, onDone }) {
       const en = isEn();
       if (!inputPath && (!inputPaths || inputPaths.length === 0)) {
-        this.showToast(en ? 'Please enter path or click button to select folder/files' : '请先输入待标注路径，或点击按钮打开文件夹/选择文件', 'warning', 3000);
+        this.showToast(en ? 'Please enter a folder/file path or upload a single file' : '请先输入文件夹/文件路径或上传单个文件', 'warning', 3000);
         return;
       }
       const chkRes = await API.checkSessionName(name);
@@ -431,13 +437,11 @@
     },
 
     async startSessionFromModal() {
+      if (window.DialogAuth && typeof window.DialogAuth.checkCanEdit === 'function' && !window.DialogAuth.checkCanEdit()) return;
       const startBtn = document.getElementById('modal-btn-start-session');
       if (startBtn && startBtn.disabled) return;
       if (this._pendingBrowserFiles && this._pendingBrowserFiles.length > 0) {
-        const filesToUpload = this._pendingBrowserFiles;
-        this._pendingBrowserFiles = null;
-        this.closeCreateSessionModal();
-        await this.handleBrowserUpload(filesToUpload);
+        await this.handleBrowserUpload(this._pendingBrowserFiles);
         return;
       }
       const rawVal = (document.getElementById('modal-input-path')?.value || '').trim().replace(/^['"`“”‘’]+|['"`“”‘’]+$/g, '').trim();

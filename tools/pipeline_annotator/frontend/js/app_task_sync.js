@@ -57,6 +57,10 @@
       }
       this.renderTaskTree();
       this.updateProgressSummary();
+      if (this.tasks.length > 0 && (this.currentTaskIndex < 0 || !this.currentTask) && typeof this.selectTask === 'function') {
+        const awaitingIdx = this.tasks.findIndex((t) => t.status === 'awaiting_review');
+        this.selectTask(awaitingIdx >= 0 ? awaitingIdx : 0);
+      }
     },
 
     renderTaskTree() {

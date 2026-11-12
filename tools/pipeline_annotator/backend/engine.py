@@ -171,9 +171,11 @@ class PipelineEngine:
     @active_session_id.setter
     def active_session_id(self, session_id: Optional[str]):
         self.gpu_scheduler.set_active_session(session_id)
+        self.priority_queue.set_active_session(session_id)
 
     def set_active_session(self, session_id: Optional[str]):
         self.gpu_scheduler.set_active_session(session_id)
+        self.priority_queue.set_active_session(session_id)
         if session_id:
             session = self.storage.get_session(session_id)
             if session and session.auto_advance and session.status == "active":

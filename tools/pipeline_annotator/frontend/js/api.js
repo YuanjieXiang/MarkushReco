@@ -162,18 +162,17 @@ const API = {
 
   // System Local Pickers & Path Validation
   validatePath(path, mode = 'full') {
-    return this.request('/api/system/validate-path', {
-      method: 'POST',
-      body: JSON.stringify({ path, mode }),
-    });
+    return this.request('/api/system/validate-path', { method: 'POST', body: JSON.stringify({ path, mode }) });
   },
 
   uploadSession(formData) {
-    return fetch(`${this.baseUrl}/api/sessions/upload`, {
-      method: 'POST',
-      body: formData,
-    }).then(async (res) => {
+    const token = this.getToken(), headers = token ? { 'X-Annotator-Token': token } : {};
+    return fetch(`${this.baseUrl}/api/sessions/upload`, { method: 'POST', headers, body: formData }).then(async (res) => {
       const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && typeof window !== 'undefined' && window.DialogAuth) {
+        if (window.DialogAuth.authStatus && !window.DialogAuth.authStatus.is_localhost) window.DialogAuth.authStatus.role = 'guest';
+        window.DialogAuth.updateTopbarUI?.(); window.DialogAuth.checkCanEdit?.();
+      }
       if (!res.ok) {
         const isEn = typeof window !== 'undefined' && window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
         throw new Error(this._formatError(data, isEn ? `Upload failed (HTTP ${res.status})` : `上传失败 (HTTP ${res.status})`));
@@ -183,17 +182,11 @@ const API = {
   },
 
   pickDirectory(initialdir = '') {
-    return this.request('/api/system/pick-directory', {
-      method: 'POST',
-      body: JSON.stringify({ initialdir }),
-    });
+    return this.request('/api/system/pick-directory', { method: 'POST', body: JSON.stringify({ initialdir }) });
   },
 
   pickFiles(initialdir = '') {
-    return this.request('/api/system/pick-files', {
-      method: 'POST',
-      body: JSON.stringify({ initialdir }),
-    });
+    return this.request('/api/system/pick-files', { method: 'POST', body: JSON.stringify({ initialdir }) });
   },
 
   // Stage Data & Confirmation

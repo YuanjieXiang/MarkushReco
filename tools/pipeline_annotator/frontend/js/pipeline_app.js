@@ -325,17 +325,16 @@ class PipelineApp {
     // Mode Selector in Create Modal
     document.querySelectorAll('#modal-mode-selector .mode-card').forEach((card) => {
       card.addEventListener('click', () => {
-        document.querySelectorAll('#modal-mode-selector .mode-card').forEach(c => c.classList.remove('active'));
-        card.classList.add('active');
-        const radio = card.querySelector('input[type="radio"]');
-        if (radio) radio.checked = true;
-        this.pipelineMode = card.dataset.mode || 'mol_extract';
+        if (typeof this.setModalPipelineMode === 'function') {
+          this.setModalPipelineMode(card.dataset.mode || 'mol_extract');
+        }
       });
     });
 
     // Real-time path input validation & debouncing in Modal
     let modalValidateDebounceTimer = null;
     this.el.modalInputPath?.addEventListener('input', (e) => {
+      this._pendingBrowserFiles = null;
       const val = e.target.value;
       this.selectedInputPath = val.trim();
       this.selectedInputPaths = null;
@@ -347,6 +346,7 @@ class PipelineApp {
 
     this.el.modalInputPath?.addEventListener('blur', (e) => {
       clearTimeout(modalValidateDebounceTimer);
+      if (this._pendingBrowserFiles && this._pendingBrowserFiles.length > 0) return;
       this.validateModalInputPath(e.target.value.trim());
     });
 
@@ -355,6 +355,7 @@ class PipelineApp {
       chip.addEventListener('click', () => {
         document.querySelectorAll('#modal-create-session .preset-chip').forEach((c) => c.classList.remove('active'));
         chip.classList.add('active');
+        this._pendingBrowserFiles = null;
         const p = chip.dataset.path, name = chip.dataset.name, mode = chip.dataset.mode;
         if (this.el.modalInputPath) this.el.modalInputPath.value = p;
         if (name && this.el.modalSessionName) this.el.modalSessionName.value = name;

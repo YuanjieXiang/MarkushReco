@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 try:
+    from tools.pipeline_annotator.backend.auth import auth_manager, extract_client_ip
     from tools.pipeline_annotator.backend.deps import get_engine
     from tools.pipeline_annotator.backend.native_picker import pick_directory_native, pick_files_native
     from tools.pipeline_annotator.backend.path_utils import get_project_root, resolve_system_path, validate_path_target
@@ -20,6 +21,7 @@ try:
         DirectoryPickRequest, FilesPickRequest, PathValidationRequest, PathValidationResponse,
     )
 except ImportError:
+    from auth import auth_manager, extract_client_ip
     from deps import get_engine
     from native_picker import pick_directory_native, pick_files_native
     from path_utils import get_project_root, resolve_system_path, validate_path_target
@@ -48,24 +50,28 @@ def _resolve_initialdir(raw: Optional[str]) -> str:
 
 
 @router.post("/api/system/pick-directory")
-async def pick_directory(req: Optional[DirectoryPickRequest] = None):
+async def pick_directory(request: Request, req: Optional[DirectoryPickRequest] = None):
+    if not auth_manager.is_localhost(extract_client_ip(request)) and "MARKUSH_PICKER_OVERRIDE_DIR" not in os.environ:
+        return {"path": "", "cancelled": True, "remote_unsupported": True, "error": "Native OS folder picker is only available on localhost. Please enter the server folder path directly."}
     initialdir = _resolve_initialdir(req.initialdir if req else None)
     try:
         return await asyncio.wait_for(
             asyncio.to_thread(pick_directory_native, initialdir, "Select Workspace Directory with Images"),
-            timeout=8.0,
+            timeout=50.0,
         )
     except (asyncio.TimeoutError, TimeoutError):
         return {"path": "", "cancelled": True, "error": "Folder picker dialog timed out"}
 
 
 @router.post("/api/system/pick-files")
-async def pick_files(req: Optional[FilesPickRequest] = None):
+async def pick_files(request: Request, req: Optional[FilesPickRequest] = None):
+    if not auth_manager.is_localhost(extract_client_ip(request)) and "MARKUSH_PICKER_OVERRIDE_FILES" not in os.environ:
+        return {"paths": [], "files": [], "count": 0, "cancelled": True, "remote_unsupported": True, "error": "Native OS file picker is only available on localhost. Please upload a single file."}
     initialdir = _resolve_initialdir(req.initialdir if req else None)
     try:
         return await asyncio.wait_for(
             asyncio.to_thread(pick_files_native, initialdir, "Select Document or Image Files (PDF & Multi-Image Supported)"),
-            timeout=8.0,
+            timeout=50.0,
         )
     except (asyncio.TimeoutError, TimeoutError):
         return {"paths": [], "files": [], "count": 0, "cancelled": True, "error": "File picker dialog timed out"}

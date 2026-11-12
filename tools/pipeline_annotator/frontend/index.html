@@ -513,12 +513,12 @@
             <span><span data-i18n="modal.newSession.inputPath">Input Images / PDF Path</span> <span style="color:var(--accent-red);">*</span></span>
           </label>
           <div class="input-with-button">
-            <input type="text" id="modal-input-path" class="form-input font-mono" data-i18n-placeholder="modal.newSession.pathPlaceholder" placeholder="Click to browse folder/files, or paste local path..." autocomplete="off" spellcheck="false">
-            <input type="file" id="modal-dir-picker" webkitdirectory directory multiple style="display:none;">
-            <button type="button" class="btn btn-primary btn-sm" id="modal-btn-browse-dir" data-i18n="modal.newSession.browseDir" data-i18n-title="modal.newSession.browseDirTip" title="Open system folder picker">📁 Open Folder</button>
-            <input type="file" id="modal-file-picker" accept="image/png,image/jpeg,image/bmp,image/webp,image/tiff,.pdf" multiple style="display:none;">
-            <button type="button" class="btn btn-secondary btn-sm" id="modal-btn-browse-files" data-i18n="modal.newSession.browseFiles" data-i18n-title="modal.newSession.browseFilesTip" title="Select PDF documents or images">📄 Select Files</button>
+            <input type="text" id="modal-input-path" class="form-input font-mono" data-i18n-placeholder="modal.newSession.pathPlaceholder" placeholder="Select folder (multi-file), upload a single file, or paste path..." autocomplete="off" spellcheck="false">
+            <button type="button" class="btn btn-primary btn-sm" id="modal-btn-browse-dir" data-i18n="modal.newSession.browseDir" data-i18n-title="modal.newSession.browseDirTip" title="Select local workspace folder">📁 Select Folder...</button>
+            <input type="file" id="modal-file-picker" accept="image/png,image/jpeg,image/bmp,image/webp,image/tiff,.pdf" style="display:none;">
+            <button type="button" class="btn btn-secondary btn-sm" id="modal-btn-browse-files" data-i18n="modal.newSession.browseFiles" data-i18n-title="modal.newSession.browseFilesTip" title="Upload a single local image or PDF file">📤 Upload Single File</button>
           </div>
+          <div id="modal-remote-path-hint" class="font-mono" style="display:none; font-size:11px; color:var(--text-muted); margin-top:4px;" data-i18n="modal.newSession.remotePathHint">Remote mode: enter a server folder/file path above for multi-file batches, or upload a single file.</div>
 
           <!-- Real-time Validation Feedback -->
           <div class="path-validation-feedback" id="modal-path-feedback" style="display:none;"></div>

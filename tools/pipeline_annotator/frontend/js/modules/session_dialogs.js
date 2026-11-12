@@ -262,6 +262,7 @@
   Object.assign(
     PipelineSessionDialogsModule,
     window.DialogNewSession || {},
+    window.DialogServerBrowser || {},
     window.DialogExport || {},
     window.DialogSettings || {},
     window.DialogManage || {}

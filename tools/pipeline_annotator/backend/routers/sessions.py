@@ -148,28 +148,32 @@ async def upload_session(
 ):
     storage = get_storage()
     engine = get_engine()
-    if not files:
+    valid_files = [f for f in (files or []) if f and f.filename]
+    if not valid_files:
         raise HTTPException(status_code=400, detail="No files uploaded")
+    if len(valid_files) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Remote upload only supports a single file (image or PDF). For multiple files, please select a server folder.",
+        )
+
+    f = valid_files[0]
+    ext = Path(f.filename).suffix.lower()
+    valid_exts = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".pdf"}
+    if ext not in valid_exts:
+        raise HTTPException(status_code=400, detail=f"Unsupported file format: {ext}")
+
+    eff_mode = pipeline_mode or mode or "full"
+    if eff_mode == "mol_only" and ext == ".pdf":
+        raise HTTPException(status_code=400, detail="Mode 1 (Single Molecule OCSR) only supports image files, not PDF files.")
 
     upload_id = uuid.uuid4().hex[:8]
     upload_dir = storage.cache_root / "uploads" / upload_id
     upload_dir.mkdir(parents=True, exist_ok=True)
-
-    valid_exts = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".pdf"}
-    saved_count = 0
-    for f in files:
-        if not f.filename:
-            continue
-        ext = Path(f.filename).suffix.lower()
-        if ext in valid_exts:
-            dest_path = upload_dir / Path(f.filename).name
-            content = await f.read()
-            with open(dest_path, "wb") as out_f:
-                out_f.write(content)
-            saved_count += 1
-
-    if saved_count == 0:
-        raise HTTPException(status_code=400, detail="No valid image files found in upload")
+    dest_path = upload_dir / Path(f.filename).name
+    content = await f.read()
+    with open(dest_path, "wb") as out_f:
+        out_f.write(content)
 
     stages = None
     if active_stages:
@@ -189,10 +193,10 @@ async def upload_session(
 
     try:
         session_id = storage.create_session(
-            input_path=str(upload_dir),
-            name=name or "Uploaded Batch",
+            input_path=str(dest_path),
+            name=name or "Uploaded File",
             export_path=export_path,
-            mode=pipeline_mode or mode or "full",
+            mode=eff_mode,
             active_stages=stages,
             auto_advance=auto_advance,
             async_tasks=async_tasks,
