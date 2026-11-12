@@ -12,6 +12,7 @@ from markushreco.core.assets import (
     download_public_asset,
     inspect_all_assets,
     load_assets_manifest,
+    resolve_canonical_asset_id,
 )
 
 
@@ -30,11 +31,14 @@ def run_assets_doctor(args: argparse.Namespace) -> int:
     for aid, a in assets.items():
         if a["category"] != "proprietary":
             continue
-        status_tag = "[READY]  " if a["ready"] else "[MISSING]"
+        status_tag = "[FALLBACK]" if a.get("using_fallback") else ("[READY]  " if a["ready"] else "[MISSING]")
         size_info = f"({a['actual_size_mb']} MB)" if a["ready"] else f"(期望约 {a['expected_size_mb']} MB)"
         label = a.get("name_zh") or a.get("name", aid)
         print(f"  {status_tag} {label:<36} {size_info}")
-        if not a["ready"]:
+        if a.get("using_fallback"):
+            print(f"            配置路径: {a['target_display']} (未找到)")
+            print(f"            实际回退: {a.get('actual_display') or a['actual_path']}")
+        elif not a["ready"]:
             print(f"            目标路径: {a['target_display']}")
             print(f"            放置指引: {a['guide']}")
 
@@ -43,11 +47,14 @@ def run_assets_doctor(args: argparse.Namespace) -> int:
     for aid, a in assets.items():
         if a["category"] == "proprietary":
             continue
-        status_tag = "[READY]  " if a["ready"] else "[DOWNLOADABLE]"
+        status_tag = "[FALLBACK]" if a.get("using_fallback") else ("[READY]  " if a["ready"] else "[DOWNLOADABLE]")
         size_info = f"({a['actual_size_mb']} MB)" if a["ready"] and a["actual_size_mb"] else ""
         label = a.get("name_zh") or a.get("name", aid)
         print(f"  {status_tag} {label:<36} {size_info}")
-        if not a["ready"]:
+        if a.get("using_fallback"):
+            print(f"            配置路径: {a['target_display']} (未找到)")
+            print(f"            实际回退: {a.get('actual_display') or a['actual_path']}")
+        elif not a["ready"]:
             print(f"            目标路径: {a['target_display']}")
             print(f"            安装命令: python -m markushreco.cli assets install {aid}")
 
@@ -62,8 +69,12 @@ def run_assets_doctor(args: argparse.Namespace) -> int:
 
     print("\n" + "-" * 70)
     summary = info["summary"]
+    fallback_cnt = len(summary.get("fallback_assets", []))
     if info["all_ready"]:
-        print("所有模型权重和 Python 依赖全部就绪，流水线可正常运作。")
+        if fallback_cnt:
+            print(f"所有模型权重和 Python 依赖可用 (其中 {fallback_cnt} 项通过备选路径回退加载，建议核对 configs/models.yaml)。")
+        else:
+            print("所有模型权重和 Python 依赖全部就绪，流水线可正常运作。")
         return 0
     else:
         print(f"状态摘要: 缺失 {len(summary['missing_proprietary'])} 个微调模型, "
@@ -82,15 +93,17 @@ def run_assets_list(args: argparse.Namespace) -> int:
     print("-" * 75)
     for aid, a in info["assets"].items():
         cat = "专有微调" if a["category"] == "proprietary" else "开源模型"
-        st = "[READY]" if a["ready"] else "[MISSING]"
+        st = "[FALLBACK]" if a.get("using_fallback") else ("[READY]" if a["ready"] else "[MISSING]")
         sz = f"{a['actual_size_mb']} MB" if a["ready"] else "-"
-        print(f"{aid:<18} {cat:<14} {st:<14} {sz:<10} {a['target_display']}")
+        path_disp = f"{a['target_display']} -> {a.get('actual_display') or a['actual_path']}" if a.get("using_fallback") else a["target_display"]
+        print(f"{aid:<18} {cat:<14} {st:<14} {sz:<10} {path_disp}")
     return 0
 
 
 def run_assets_install(args: argparse.Namespace) -> int:
     """Install missing open-source models or specified assets."""
-    target_ids = args.asset_ids
+    raw_ids = args.asset_ids or []
+    target_ids = list(dict.fromkeys(resolve_canonical_asset_id(aid) for aid in raw_ids))
     manifest = load_assets_manifest()
     assets = manifest.get("assets", {})
 

@@ -1,0 +1,102 @@
+# -*- coding: utf-8 -*-
+"""Public model asset download utilities (HTTP stream, ModelScope, and MinerU repo)."""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def download_http_stream(url: str, target_path: Path, emit: Callable[..., None]) -> None:
+    """Download URL to a .part temp file in 64KB chunks and atomically rename."""
+    part_file = target_path.with_suffix(target_path.suffix + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp, open(part_file, "wb") as out:
+            total_size = int(resp.headers.get("Content-Length") or 0)
+            downloaded = 0
+            last_pct = -5
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+                downloaded += len(chunk)
+                if total_size > 0:
+                    pct = min(95, int((downloaded / total_size) * 100))
+                    if pct - last_pct >= 2:
+                        last_pct = pct
+                        mb, tot_mb = downloaded / (1024 * 1024), total_size / (1024 * 1024)
+                        emit(pct, f"Downloading {mb:.1f} / {tot_mb:.1f} MB ({pct}%)")
+        part_file.replace(target_path)
+    except Exception:
+        part_file.unlink(missing_ok=True)
+        raise
+
+
+def download_mineru_builtin(emit: Callable[..., None]) -> bool:
+    """Download MinerU 4.0 ONNX model pack using MinerU's ModelRepo descriptor."""
+    emit(20, "Invoking MinerU official downloader for ONNX model repository...")
+    try:
+        from mineru.model.download import download_model_repo
+        from mineru.model.registry import MINERU_4_MODELS_ONNX
+
+        source = (os.getenv("MINERU_MODEL_SOURCE") or "").strip() or None
+        download_model_repo(
+            MINERU_4_MODELS_ONNX,
+            source=source,
+            local_as_auto=True,
+            reuse_ready=True,
+        )
+        emit(100, "MinerU ONNX model repository installed")
+        return True
+    except Exception as e:
+        logger.exception(f"MinerU download failed: {e}")
+        emit(-1, f"MinerU download failed: {e}", error=str(e))
+        raise
+
+
+def download_public_from_sources(
+    canonical_id: str,
+    ainfo: Dict[str, Any],
+    target_path: Path,
+    emit: Callable[..., None],
+    modelscope_fn: Callable[[str, str], Optional[str]],
+    http_fn: Callable[[str, Path, Callable[..., None]], None] = download_http_stream,
+) -> bool:
+    """Attempt ModelScope then HTTP sources in order, staging atomically via .part."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    part_file = target_path.with_suffix(target_path.suffix + ".part")
+
+    for src in ainfo.get("sources", []):
+        kind = src.get("kind")
+        if kind == "modelscope" and src.get("repo"):
+            repo, file_name = src["repo"], src.get("file", target_path.name)
+            emit(20, f"Downloading checkpoint from ModelScope ({repo})...")
+            try:
+                cached_file = modelscope_fn(repo, file_name)
+                if cached_file and Path(cached_file).exists():
+                    emit(85, "Checkpoint downloaded, installing atomically...")
+                    shutil.copy2(cached_file, part_file)
+                    part_file.replace(target_path)
+                    emit(100, "Model weights ready")
+                    return True
+            except Exception as e:
+                part_file.unlink(missing_ok=True)
+                logger.warning(f"ModelScope download failed from {repo}/{file_name}: {e}")
+        elif kind == "http" and src.get("url"):
+            emit(15, "Downloading checkpoint from public HTTP mirror...")
+            try:
+                http_fn(src["url"], target_path, emit)
+                emit(100, "Model weights ready")
+                return True
+            except Exception as e:
+                logger.warning(f"HTTP download failed from {src['url']}: {e}")
+
+    raise RuntimeError(f"Failed to download asset from any configured source: {canonical_id}")

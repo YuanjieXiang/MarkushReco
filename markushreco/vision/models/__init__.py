@@ -1,6 +1,7 @@
 import logging
 import sys
 import threading
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, Optional, Union, cast
@@ -108,7 +109,22 @@ class ModelLoader:
             config = settings.get_model_config(key_str)
 
             from markushreco.core.assets import ensure_asset_for_model
-            ensure_asset_for_model(key_str)
+            raw_mp = getattr(config, "model_path", None)
+            pref_path = Path(raw_mp) if raw_mp and str(raw_mp).strip() else None
+            resolved_asset = ensure_asset_for_model(key_str, preferred_path=pref_path)
+            if resolved_asset and resolved_asset.is_file():
+                try:
+                    same_path = bool(pref_path) and pref_path.resolve() == resolved_asset.resolve()
+                except OSError:
+                    same_path = str(resolved_asset) == str(config.model_path)
+                if not same_path:
+                    logger.warning(
+                        "[ModelLoader] Configured path '%s' for [%s] unavailable; overriding with resolved '%s'.",
+                        config.model_path,
+                        key_str,
+                        resolved_asset,
+                    )
+                    config = replace(config, model_path=str(resolved_asset))
 
             model_class = self._TYPE_MAP.get(key_enum)
 

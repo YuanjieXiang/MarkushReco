@@ -198,6 +198,8 @@ class ConfigManager:
             raw_path = config_dict["model_path"]
             if raw_path is None:
                 config_dict["model_path"] = None
+            elif isinstance(raw_path, str) and raw_path.strip() == "":
+                config_dict["model_path"] = ""
             else:
                 model_path_obj = Path(raw_path)
                 if not model_path_obj.is_absolute():

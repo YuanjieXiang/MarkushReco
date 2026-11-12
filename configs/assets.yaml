@@ -54,6 +54,11 @@ assets:
     category: "public_model"
     target_dir: "~/.mineru/models/MinerU-4_models_onnx"
     check_file: "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+    check_files:
+      - "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
+      - "OCR/paddleocr/ch_PP-OCRv6_tiny_det_infer.onnx"
+      - "Layout/PP-DocLayoutV2/inference.onnx"
+      - "Table/slanet-plus.onnx"
     expected_size_mb: 819
     downloader: "mineru_builtin"
     guide_zh: "开源组件，支持自动从官方仓库拉取或前端一键下载。"

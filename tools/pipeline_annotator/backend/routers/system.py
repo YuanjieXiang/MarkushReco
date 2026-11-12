@@ -346,11 +346,17 @@ def get_system_doctor():
 @router.post("/api/system/assets/install")
 def install_system_assets(req: Optional[AssetInstallRequest] = None):
     """Trigger background download/installation of open-source assets with SSE updates."""
-    from markushreco.core.assets import download_public_asset, inspect_all_assets, load_assets_manifest
+    from markushreco.core.assets import (
+        download_public_asset,
+        inspect_all_assets,
+        load_assets_manifest,
+        resolve_canonical_asset_id,
+    )
     engine = get_engine()
     manifest = load_assets_manifest()
     assets = manifest.get("assets", {})
-    requested = req.asset_ids if (req and req.asset_ids) else None
+    raw_req = req.asset_ids if (req and req.asset_ids) else None
+    requested = list(dict.fromkeys(resolve_canonical_asset_id(x) for x in raw_req)) if raw_req else None
 
     if not requested:
         info = inspect_all_assets()

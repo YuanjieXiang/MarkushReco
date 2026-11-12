@@ -248,21 +248,20 @@
       if (assetListEl && this._doctor?.assets) {
         assetListEl.innerHTML = Object.values(this._doctor.assets).map((a) => {
           const aName = isEn ? (a.name_en || a.name) : (a.name_zh || a.name);
-          const isDownloading = Boolean(this._downloadingAssets[a.id]);
-          const dlPct = typeof this._downloadingAssets[a.id] === 'number' && this._downloadingAssets[a.id] > 0
-            ? ` ${this._downloadingAssets[a.id]}%` : '';
-
+          const pct = typeof this._downloadingAssets[a.id] === 'number' && this._downloadingAssets[a.id] > 0 ? ` ${this._downloadingAssets[a.id]}%` : '';
           let actionHtml = '';
-          if (a.ready) {
+          if (a.ready && a.using_fallback) {
+            const fbTip = isEn ? `Configured: ${a.target_display || ''} -> ${a.actual_display || a.actual_path || ''}` : (a.missing_reason || '');
+            actionHtml = `<span class="res-asset-badge badge-fallback" title="${this._escape(fbTip)}">${t('resource.fallbackReady', '备选就绪', 'Fallback')}</span>`;
+          } else if (a.ready) {
             actionHtml = `<span class="res-asset-badge badge-ready">${t('resource.ready', '已就绪', 'Ready')}</span>`;
-          } else if (isDownloading) {
-            actionHtml = `<span class="res-asset-badge badge-downloading">${t('resource.downloading', '下载中...', 'Downloading...')}${dlPct}</span>`;
+          } else if (this._downloadingAssets[a.id]) {
+            actionHtml = `<span class="res-asset-badge badge-downloading">${t('resource.downloading', '下载中...', 'Downloading...')}${pct}</span>`;
           } else if (a.category === 'proprietary') {
             actionHtml = `<button type="button" class="res-asset-btn btn-manual" data-action="manual" data-asset-id="${a.id}">${t('resource.manualPlacement', '需手动放置', 'Manual Placement')}</button>`;
           } else {
             actionHtml = `<button type="button" class="res-asset-btn btn-download" data-action="download" data-asset-id="${a.id}">${t('resource.autoDownload', '自动下载', 'Auto Download')}</button>`;
           }
-
           return `<div class="res-asset-item"><span class="res-asset-name" title="${this._escape(aName)}">${this._escape(aName)}</span>${actionHtml}</div>`;
         }).join('');
       }

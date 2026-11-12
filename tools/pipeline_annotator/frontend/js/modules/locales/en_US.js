@@ -370,7 +370,7 @@ const MRLocaleEn = {
   'resource.assetStatus': "Model Assets", 'resource.assetAllReady': "All Ready", 'resource.assetMissing': "{n} Missing",
   'resource.doctor': "Asset Diagnostics", 'resource.doctorAllPass': "System inspection passed: all models and dependencies are ready!",
   'resource.autoDownload': "Auto Download", 'resource.downloading': "Downloading...", 'resource.manualPlacement': "Manual Placement",
-  'resource.ready': "Ready", 'resource.missing': "Missing", 'resource.downloadStarted': "Model weight download started in background...",
+  'resource.ready': "Ready", 'resource.fallbackReady': "Fallback", 'resource.missing': "Missing", 'resource.downloadStarted': "Model weight download started in background...",
   'resource.downloadSuccess': "Model weights downloaded and ready!",
   'resource.asset_mol_rec': "MolScribe-Markush Model", 'resource.asset_unified_obb_det': "BracketText-OBB Model",
   'resource.asset_mineru_onnx': "MinerU ONNX Engines", 'resource.asset_oxr_layout': "Document Layout Model Weights",
