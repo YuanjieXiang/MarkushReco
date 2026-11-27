@@ -290,3 +290,13 @@ $env:PYTHONPATH="e:\Desktop\MarkushReco"; pytest tools/pipeline_annotator/tests/
 | `ANNOTATOR_PASSWORD` | Access password for pipeline annotator web service | `markush2026` |
 | `MARKUSHRECO_ONNX_DEVICE` | Force ONNX runtime device (`cuda` or `cpu`) | `cuda` |
 | `MINERU_TABLE_DEVICE` | MinerU table extraction device (`cuda` or `cpu`) | `cuda` |
+
+---
+
+## 📄 License & Third-Party Notices
+
+* **MarkushReco Source Code**: Licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)), consistent with our sister project [RGReco](https://github.com/YuanjieXiang/RGReco).
+* **Markush-RFG Dataset**: Hosted on Hugging Face ([yuanjier/MarkushRFG](https://huggingface.co/datasets/yuanjier/MarkushRFG)) under **CC BY-NC-SA 4.0** (inherited from the upstream `MolParser-Real` corpus).
+* **Third-Party Components & Dependencies**:
+  * Adapted utilities in `external/molscribe/` (MolScribe) and `external/opsin/` (OPSIN) remain governed by their original **MIT License** notices; `external/MolRecBench-Wild/` and `PP-OCR` remain under **Apache-2.0**.
+  * Separately installed runtime packages (`ultralytics`, `PyMuPDF`, `mineru` under **AGPL-3.0**) and user-cloned optional extensions (`OXR` under the **OXR License**) are **not** bundled or re-licensed under Apache-2.0 and remain strictly governed by their respective upstream licenses.

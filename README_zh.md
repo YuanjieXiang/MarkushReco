@@ -292,3 +292,13 @@ python -m pytest tools/pipeline_annotator/tests/test_file_line_limits.py -v
 | `ANNOTATOR_PASSWORD` | 标注工作台局域网访问授权密码 | `markush2026` |
 | `MARKUSHRECO_ONNX_DEVICE` | 强制 ONNX 推理设备 (`cuda` 或 `cpu`) | `cuda` |
 | `MINERU_TABLE_DEVICE` | MinerU 表格推理设备 (`cuda` 或 `cpu`) | `cuda` |
+
+---
+
+## 📄 开源协议与第三方声明 (License & Third-Party Notices)
+
+* **MarkushReco 源代码**：统一采用 **Apache License, Version 2.0**（见 [LICENSE](LICENSE)），与团队前作 [RGReco](https://github.com/YuanjieXiang/RGReco) 保持一致。
+* **Markush-RFG 数据集**：托管于 Hugging Face（[yuanjier/MarkushRFG](https://huggingface.co/datasets/yuanjier/MarkushRFG)），沿用上游 `MolParser-Real` 衍生数据许可，采用 **CC BY-NC-SA 4.0**（署名-非商业性使用-相同方式共享 4.0 国际许可）。
+* **第三方组件与依赖声明**：
+  * `external/molscribe/`（MolScribe）与 `external/opsin/`（OPSIN）继续保留其原始 **MIT License** 版权声明；`external/MolRecBench-Wild/` 与 `PP-OCR` 遵循 **Apache-2.0**。
+  * 由用户通过 `pip` 另行安装的运行依赖（如基于 **AGPL-3.0** 的 `ultralytics`、`PyMuPDF`、`mineru`）及用户自行克隆的可选扩展（受 **OXR License** 约束的 `OXR`）均未打包或重许可于本仓库下，仍受其各自上游开源协议约束。
