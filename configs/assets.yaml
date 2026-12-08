@@ -11,7 +11,7 @@
 
 assets:
   # ========================================================
-  # 1. Core Tier: Proprietary Fine-Tuned Models (Manual placement required)
+  # 1. Core Tier: Fine-Tuned MarkushReco Models (Hugging Face)
   # ========================================================
   mol_rec:
     id: "mol_rec"
@@ -23,23 +23,23 @@ assets:
     target: "experiments/ckpts/molScribe_markush.pth"
     expected_size_mb: 1082
     min_size_mb: 900
-    guide_zh: "该模型为专有微调核心权重，请从团队存储或 Release 中获取权重文件并放置于 experiments/ckpts/ 目录下。"
-    guide_en: "This is a proprietary fine-tuned weight. Please obtain the checkpoint from team storage and place it in experiments/ckpts/."
+    guide_zh: "请从 Hugging Face 仓库下载微调权重：huggingface-cli download yuanjier/MarkushReco molScribe_markush.pth --local-dir experiments/ckpts （https://huggingface.co/yuanjier/MarkushReco）。"
+    guide_en: "Download the fine-tuned checkpoint from Hugging Face: huggingface-cli download yuanjier/MarkushReco molScribe_markush.pth --local-dir experiments/ckpts (https://huggingface.co/yuanjier/MarkushReco)."
     required_by:
       - "mol_rec"
 
   unified_obb_det:
     id: "unified_obb_det"
-    name_zh: "BracketText-OBB 支架与文本检测模型"
-    name_en: "BracketText-OBB Detection Model"
+    name_zh: "MarkushElem-OBB 马库什图元检测模型"
+    name_en: "MarkushElem-OBB Detection Model"
     category: "proprietary"
     tier: "core"
     env_var: "YOLO_OBB_PATH"
     target: "experiments/ckpts/yolo_obb_v2.pt"
     expected_size_mb: 41
     min_size_mb: 35
-    guide_zh: "该模型为专有微调检测权重，请从团队存储获取 yolo_obb_v2.pt 并放置于 experiments/ckpts/ 目录下。"
-    guide_en: "This is a proprietary fine-tuned weight. Please place yolo_obb_v2.pt into experiments/ckpts/."
+    guide_zh: "请从 Hugging Face 仓库下载微调权重：huggingface-cli download yuanjier/MarkushReco yolo_obb_v2.pt --local-dir experiments/ckpts （https://huggingface.co/yuanjier/MarkushReco）。"
+    guide_en: "Download the fine-tuned checkpoint from Hugging Face: huggingface-cli download yuanjier/MarkushReco yolo_obb_v2.pt --local-dir experiments/ckpts (https://huggingface.co/yuanjier/MarkushReco)."
     required_by:
       - "bracket_det"
       - "attach_det"
