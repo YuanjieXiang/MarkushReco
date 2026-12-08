@@ -157,13 +157,13 @@ def assemble_compounds(
 
     if isinstance(r_group_definitions, SubstituentExtractionResult):
         for entry in r_group_definitions.entries:
-            c_id = entry.compound_id or entry.id or f"cmpd_{len(normalized_items)+1}"
+            c_id = getattr(entry, "compound_id", None) or getattr(entry, "id", None) or f"cmpd_{len(normalized_items)+1}"
             props_dict = getattr(entry, "properties", {}) or {}
             normalized_items.append((c_id, entry.r_groups, props_dict))
     elif isinstance(r_group_definitions, list):
         for idx, item in enumerate(r_group_definitions):
             if isinstance(item, SubstituentTableEntry):
-                c_id = item.compound_id or item.id or f"cmpd_{idx+1}"
+                c_id = getattr(item, "compound_id", None) or getattr(item, "id", None) or f"cmpd_{idx+1}"
                 props_dict = getattr(item, "properties", {}) or {}
                 normalized_items.append((c_id, item.r_groups, props_dict))
             elif isinstance(item, Compound):

@@ -372,19 +372,19 @@
         ctx.save();
         ctx.beginPath();
         ctx.arc(anchor.x, anchor.y, 16 / scale, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(232, 121, 249, 0.28)';
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.25)';
         ctx.fill();
-        ctx.strokeStyle = '#e879f9';
+        ctx.strokeStyle = '#3b82f6';
         ctx.lineWidth = 2.2 / scale;
         ctx.setLineDash([4 / scale, 3 / scale]);
         ctx.stroke();
         ctx.restore();
 
         ctx.save();
-        ctx.strokeStyle = '#e879f9';
+        ctx.strokeStyle = '#2563eb';
         ctx.lineWidth = 2.2 / scale;
         ctx.setLineDash([4 / scale, 4 / scale]);
-        ctx.shadowColor = 'rgba(232, 121, 249, 0.7)';
+        ctx.shadowColor = 'rgba(59, 130, 246, 0.65)';
         ctx.shadowBlur = 8 / scale;
 
         const ringList = (edit.ringAtoms?.length ? edit.ringAtoms : edit.candidateAtoms) || [];
@@ -398,7 +398,7 @@
 
           ctx.beginPath();
           ctx.arc(centroid.x, centroid.y, 4 / scale, 0, Math.PI * 2);
-          ctx.fillStyle = '#e879f9';
+          ctx.fillStyle = '#2563eb';
           ctx.fill();
 
           for (const cIdx of edit.candidateAtoms) {
@@ -412,9 +412,9 @@
             ctx.save();
             ctx.beginPath();
             ctx.arc(target.x, target.y, 13 / scale, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(232, 121, 249, 0.35)';
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.30)';
             ctx.fill();
-            ctx.strokeStyle = '#e879f9';
+            ctx.strokeStyle = '#3b82f6';
             ctx.lineWidth = 1.6 / scale;
             ctx.setLineDash([]);
             ctx.stroke();
@@ -437,15 +437,15 @@
       const barX = (ctx.canvas.width / (editor.engine?.dpr || 1) - barW) / 2, barY = 12;
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = isDark ? 'rgba(30, 27, 75, 0.94)' : 'rgba(245, 243, 255, 0.96)';
-      ctx.strokeStyle = '#a855f7';
+      ctx.fillStyle = isDark ? 'rgba(23, 37, 84, 0.94)' : 'rgba(235, 243, 250, 0.96)';
+      ctx.strokeStyle = '#3b82f6';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(barX, barY, barW, barH, 6);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = isDark ? '#f3e8ff' : '#6b21a8';
+      ctx.fillStyle = isDark ? '#dbeafe' : '#1e40af';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(statusText, barX + 12, barY + barH / 2);

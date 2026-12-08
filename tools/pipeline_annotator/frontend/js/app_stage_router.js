@@ -137,6 +137,9 @@
       const task = this.getCurrentTask();
       if (this.currentStage !== stageName) {
         if (stageName === 'compound' && task?.id && window.API?.saveStageData) {
+          if (window.StageDocMarkush?._pendingRecalcPromise) {
+            await window.StageDocMarkush._pendingRecalcPromise.catch(() => {});
+          }
           const hasDirtyBoxes = Boolean(this.docBoxEditor?.boxes?.some(b => b?.is_dirty) || this.boxEditor?.boxes?.some(b => b?.is_dirty));
           const isDirty = Boolean(this._compoundDirtyTasks?.has(task.id) || hasDirtyBoxes);
           this._forceCompoundRefresh = isDirty;

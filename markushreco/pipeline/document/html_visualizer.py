@@ -14,8 +14,6 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
-from rdkit import Chem
-from rdkit.Chem import Draw
 
 from markushreco.pipeline.document.context import DocumentPipelineContext
 from markushreco.pipeline.document.html_template import build_pipeline_html_report
@@ -68,22 +66,16 @@ def _render_mol_image(
     output_path: Path,
     size: Tuple[int, int] = (300, 220),
 ) -> bool:
-    """Safely render a SMILES / CXSMILES string to a 2D depiction PNG using RDKit."""
+    """Render SMILES / CXSMILES to a 2D PNG via the unified Markush renderer."""
     if not smi_or_cxsmi or smi_or_cxsmi.startswith("ERROR:"):
         return False
     try:
-        clean_smi = smi_or_cxsmi.split()[0] if " " in smi_or_cxsmi else smi_or_cxsmi
-        mol = Chem.MolFromSmiles(clean_smi)
-        if mol is None:
-            mol = Chem.MolFromSmarts(clean_smi)
-        if mol is None:
-            return False
+        from markushreco.chemistry.visualization import normalize_to_visual_ir, render_2d_structure
 
-        opts = Draw.MolDrawOptions()
-        opts.addAtomIndices = False
-        opts.clearBackground = True
-        img = Draw.MolToImage(mol, size=size, options=opts)
-        img.save(str(output_path))
+        ir = normalize_to_visual_ir(smi_or_cxsmi, mode="standard_2d")
+        if ir.mol is None:
+            return False
+        render_2d_structure(ir, mode="standard_2d", size=size, output_format="pil", save_path=output_path)
         return True
     except Exception as e:
         log.debug("RDKit rendering warning for '%s': %s", smi_or_cxsmi[:30], e)

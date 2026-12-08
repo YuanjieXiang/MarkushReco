@@ -153,6 +153,11 @@
         activeMol.role = val;
         activeMol.is_scaffold = (val === 'scaffold');
         activeMol.is_confirmed = true;
+        const tid = (typeof this.getCurrentTask === 'function') ? this.getCurrentTask()?.id : this.currentTask?.id;
+        if (tid) {
+          if (!this._compoundDirtyTasks) this._compoundDirtyTasks = new Set();
+          this._compoundDirtyTasks.add(tid);
+        }
         const opt = document.querySelector(`#mol-select-dropdown option[value="${this.selectedMolIndex}"]`);
         if (opt) opt.textContent = `${getRoleTag(activeMol)} ${activeMol.mol_id || ('MOL_' + this.selectedMolIndex)}`;
         this.updatePipMinimap(molecules);
@@ -258,35 +263,11 @@
         () => {
           const mol = (this.currentStageData?.molecules || [])[this.selectedMolIndex];
           if (mol) this.updateMolSelectionInspector(mol);
+          // 选中不同键型的键时，键型按钮高亮要跟着变
+          if (typeof this.syncBondTypeButtons === 'function') this.syncBondTypeButtons();
         },
-        () => {
-          const mol = (this.currentStageData?.molecules || [])[this.selectedMolIndex];
-          if (!mol) return;
-          const curData = this.molEditor.getData();
-          mol.atoms = curData.atoms; mol.bonds = curData.bonds; mol.brackets = curData.brackets;
-          mol.position_variations = curData.position_variations || mol.position_variations || [];
-
-          const infoAtoms = document.getElementById('mol-info-atoms');
-          const infoBonds = document.getElementById('mol-info-bonds');
-          const infoPvs = document.getElementById('mol-info-pvs');
-          const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
-          if (infoAtoms) infoAtoms.textContent = (mol.atoms || []).length;
-          if (infoBonds) infoBonds.textContent = (mol.bonds || []).length;
-          if (infoPvs) infoPvs.textContent = (mol.position_variations || []).length + (isEn ? ' groups' : ' 组');
-
-          if (window.API?.calcSmiles) {
-            window.API.calcSmiles(curData.atoms, curData.bonds, curData.brackets, curData.position_variations).then((res) => {
-              mol.cxsmiles = res.cxsmiles; mol.smiles = res.smiles;
-              const preview = document.getElementById('mol-smiles-preview');
-              if (preview) {
-                preview.textContent = res.cxsmiles || res.smiles || (isEn ? 'None' : '无');
-                preview.classList.remove('highlight-flash');
-                void preview.offsetWidth;
-                preview.classList.add('highlight-flash');
-              }
-            }).catch(() => {});
-          }
-        }
+        () => this.pushMolDataChange(),
+        (type) => { if (typeof this.syncBondTypeButtons === 'function') this.syncBondTypeButtons(type); }
       );
       this.molEditor.onReocrAtomPatch = (bbox, center) => this.reocrAtomPatch(bbox, center);
       this.molEditor.onReIdentifyRoi = (localBox) => this.handleMolRoiReidentify(localBox);
@@ -489,7 +470,7 @@
     }
   };
 
-  [window.StageMolToolbar, window.StageMolSmiles, window.StageMolInspector, window.StageMolMinimap, window.StageMolTriage].forEach((m) => {
+  [window.StageMolToolbar, window.StageMolWriteback, window.StageMolSmiles, window.StageMolInspector, window.StageMolMinimap, window.StageMolTriage].forEach((m) => {
     if (m) Object.assign(PipelineStageMolModule, m);
   });
 

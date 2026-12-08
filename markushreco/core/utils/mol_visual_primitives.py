@@ -8,6 +8,7 @@ charges, and atomic nodes, as well as shared color palettes and image format hel
 from __future__ import annotations
 
 import math
+import re
 from typing import Dict, List, Optional, Tuple, Union
 
 import cv2
@@ -33,44 +34,87 @@ BOND_COLORS_BGR: Dict[int, Tuple[int, int, int]] = {
     6: (72, 29, 225),    # Hash Wedge (6): #e11d48 (Rose Red)
 }
 
-# Exact chemistry element color palette mirrored from tools/pipeline_annotator/frontend/js/chem_constants.js
+# Unified 4-role chemistry element/group color palette (paper-consistent BGR):
+# Carbon -> #1e293b | Heteroatoms -> #2563eb (Blue) | R-groups & * -> #7d5ba6 (Purple) | Superatoms -> #d97706 (Amber)
+_UNIFIED_BLUE_BGR: Tuple[int, int, int] = (235, 99, 37)     # #2563eb
+_UNIFIED_PURPLE_BGR: Tuple[int, int, int] = (166, 91, 125)  # #7d5ba6
+_UNIFIED_AMBER_BGR: Tuple[int, int, int] = (6, 119, 217)    # #d97706
+_VAR_SITE_RE = re.compile(r"^(?:[Rr]\d*[a-z']*|[XxYyZz]\d*|Ar|Het|Hal|\*|_AP)$")
+
 ELEMENT_COLORS_BGR: Dict[str, Tuple[int, int, int]] = {
-    "C": (59, 41, 30),      # Carbon: #1e293b
-    "N": (235, 99, 37),     # Nitrogen: #2563eb (Royal Blue)
-    "O": (38, 38, 220),     # Oxygen: #dc2626 (Red)
-    "S": (6, 119, 217),     # Sulfur: #d97706 (Amber)
-    "P": (12, 88, 234),     # Phosphorus: #ea580c (Orange)
-    "F": (74, 163, 22),     # Fluorine: #16a34a (Green)
-    "Cl": (105, 150, 5),    # Chlorine: #059669 (Emerald)
-    "Br": (136, 148, 13),   # Bromine: #0d9488 (Teal)
-    "I": (199, 132, 2),     # Iodine: #0284c7 (Sky Blue)
-    "H": (139, 116, 100),   # Hydrogen: #64748b (Slate)
-    "B": (234, 51, 147),    # Boron: #9333ea (Purple)
-    "Si": (13, 163, 101),   # Silicon: #65a30d (Lime)
-    "*": (12, 88, 234),     # Attachment point (*): #ea580c
-    "_AP": (12, 88, 234),   # Attachment point (_AP): #ea580c
-    "R": (119, 39, 219),    # Substituent (R): #db2777 (Pink/Magenta)
-    "R1": (119, 39, 219),
-    "R2": (211, 38, 192),
-    "R3": (234, 51, 147),
-    "X": (237, 58, 124),    # Variable Heteroatom/Halogen (X): #7c3aed
+    "C": (59, 41, 30),      # Carbon: #1e293b (Dark Slate)
+    "N": _UNIFIED_BLUE_BGR,
+    "O": _UNIFIED_BLUE_BGR,
+    "S": _UNIFIED_BLUE_BGR,
+    "P": _UNIFIED_BLUE_BGR,
+    "F": _UNIFIED_BLUE_BGR,
+    "Cl": _UNIFIED_BLUE_BGR,
+    "Br": _UNIFIED_BLUE_BGR,
+    "I": _UNIFIED_BLUE_BGR,
+    "H": _UNIFIED_BLUE_BGR,
+    "B": _UNIFIED_BLUE_BGR,
+    "Si": _UNIFIED_BLUE_BGR,
+    "Na": _UNIFIED_BLUE_BGR,
+    "K": _UNIFIED_BLUE_BGR,
+    "Li": _UNIFIED_BLUE_BGR,
+    "Mg": _UNIFIED_BLUE_BGR,
+    "Ca": _UNIFIED_BLUE_BGR,
+    "Al": _UNIFIED_BLUE_BGR,
+    "Fe": _UNIFIED_BLUE_BGR,
+    "Cu": _UNIFIED_BLUE_BGR,
+    "Zn": _UNIFIED_BLUE_BGR,
+    "Pd": _UNIFIED_BLUE_BGR,
+    "Pt": _UNIFIED_BLUE_BGR,
+    "Se": _UNIFIED_BLUE_BGR,
+    "As": _UNIFIED_BLUE_BGR,
+    "Sn": _UNIFIED_BLUE_BGR,
+    "Rb": _UNIFIED_BLUE_BGR,
+    "Re": _UNIFIED_BLUE_BGR,
+    "Rh": _UNIFIED_BLUE_BGR,
+    "Ru": _UNIFIED_BLUE_BGR,
+    "Ra": _UNIFIED_BLUE_BGR,
+    "Rn": _UNIFIED_BLUE_BGR,
+    "Xe": _UNIFIED_BLUE_BGR,
+    "Yb": _UNIFIED_BLUE_BGR,
+    "Zr": _UNIFIED_BLUE_BGR,
+    "*": _UNIFIED_PURPLE_BGR,
+    "_AP": _UNIFIED_PURPLE_BGR,
+    "R": _UNIFIED_PURPLE_BGR,
+    "R1": _UNIFIED_PURPLE_BGR,
+    "R2": _UNIFIED_PURPLE_BGR,
+    "R3": _UNIFIED_PURPLE_BGR,
+    "R4": _UNIFIED_PURPLE_BGR,
+    "X": _UNIFIED_PURPLE_BGR,
+    "Y": _UNIFIED_PURPLE_BGR,
+    "Z": _UNIFIED_PURPLE_BGR,
+    "Ar": _UNIFIED_PURPLE_BGR,
+    "Het": _UNIFIED_PURPLE_BGR,
+    "Hal": _UNIFIED_PURPLE_BGR,
+    "COOH": _UNIFIED_AMBER_BGR,
+    "NO2": _UNIFIED_AMBER_BGR,
+    "SO3Na": _UNIFIED_AMBER_BGR,
+    "OMe": _UNIFIED_AMBER_BGR,
+    "OEt": _UNIFIED_AMBER_BGR,
+    "CF3": _UNIFIED_AMBER_BGR,
+    "CN": _UNIFIED_AMBER_BGR,
+    "NH2": _UNIFIED_AMBER_BGR,
+    "Boc": _UNIFIED_AMBER_BGR,
+    "Ph": _UNIFIED_AMBER_BGR,
+    "Me": _UNIFIED_AMBER_BGR,
+    "Et": _UNIFIED_AMBER_BGR,
 }
 _ELEMENT_COLORS_BGR = ELEMENT_COLORS_BGR
 _BOND_COLORS_BGR = BOND_COLORS_BGR
 
 
 def get_element_color(sym: str) -> Tuple[int, int, int]:
-    """Resolve element / substituent text color from symbol."""
-    clean_sym = sym.strip("[]")
+    """Resolve element / substituent / superatom text color from symbol."""
+    clean_sym = str(sym or "").strip("[] ")
     if clean_sym in ELEMENT_COLORS_BGR:
         return ELEMENT_COLORS_BGR[clean_sym]
-    if clean_sym.startswith("R") or clean_sym.startswith("r"):
-        return ELEMENT_COLORS_BGR.get("R", (119, 39, 219))
-    if clean_sym in ("*", "_AP"):
-        return ELEMENT_COLORS_BGR.get("*", (12, 88, 234))
-    if clean_sym and clean_sym[0] in ELEMENT_COLORS_BGR:
-        return ELEMENT_COLORS_BGR[clean_sym[0]]
-    return ELEMENT_COLORS_BGR.get(clean_sym, (234, 51, 147))
+    if _VAR_SITE_RE.match(clean_sym):
+        return _UNIFIED_PURPLE_BGR
+    return _UNIFIED_AMBER_BGR
 
 
 def _draw_single_bond(

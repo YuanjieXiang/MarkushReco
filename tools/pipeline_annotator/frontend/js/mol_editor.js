@@ -4,10 +4,12 @@
  */
 
 class MolEditor {
-  constructor(canvasEngine, onSelectionChange, onDataChange) {
+  constructor(canvasEngine, onSelectionChange, onDataChange, onBondTypeChanged) {
     this.engine = canvasEngine;
     this.onSelectionChange = onSelectionChange;
     this.onDataChange = onDataChange;
+    // 键型变化回调：工具栏按钮高亮跟随（快捷键/按钮共用同一入口后必须同步）
+    this.onBondTypeChanged = onBondTypeChanged || null;
 
     // 分子结构与模块化括号数据
     this.atoms = [];
@@ -131,8 +133,7 @@ class MolEditor {
     if (targetBondIdx !== null && this.bonds[targetBondIdx]) {
       const b = this.bonds[targetBondIdx], num = parseInt(e.key, 10);
       if (num >= 1 && num <= 6) {
-        b[2] = num; b[3] = true;
-        this.onBondModified(targetBondIdx, isEn ? `Bond changed to type ${num}` : `化学键变更为 ${num} 型`);
+        this.applyBondType(num, isEn ? `Bond changed to type ${num}` : `化学键变更为 ${num} 型`);
         return true;
       }
       if (e.key === ' ' || e.code === 'Space') {
@@ -347,10 +348,14 @@ class MolEditor {
   updateCursor() {
     if (!this.engine || !this.engine.topCanvas) return;
     const canvas = this.engine.topCanvas;
+    const rectCursor = (window.MolBracketShape && (this.dragMode === 'bracket_rect_drag' || this.hoverBracketHandle))
+      ? window.MolBracketShape.cursorForHandle(this.dragMode === 'bracket_rect_drag' ? this.activeHandle : this.hoverBracketHandle) : null;
     if (this.spacePressed || this.dragMode === 'pan') canvas.style.cursor = 'grab';
     else if (this.activeTool === 're-roi') canvas.style.cursor = 'crosshair';
     else if (this.activeTool === 'var-pos') canvas.style.cursor = 'pointer';
     else if (this.hoverHandle === 'rot' || this.hoverBracketHandle === 'rot' || this.dragMode === 'bracket_rotate' || this.dragMode === 'transform_rotate') canvas.style.cursor = 'crosshair';
+    else if (this.hoverHandle === 'body' || this.dragMode === 'transform_translate') canvas.style.cursor = 'move';
+    else if (rectCursor) canvas.style.cursor = rectCursor;
     else if (this.hoverBracketHandle?.startsWith('vertex_') || this.dragMode === 'bracket_vertex_drag') canvas.style.cursor = 'move';
     else if (this.hoverAtomIdx !== null || this.hoverBondIdx !== null) canvas.style.cursor = 'pointer';
     else if (this.hoverBracketIdx !== null) canvas.style.cursor = 'move';
@@ -460,6 +465,10 @@ if (window.MolGeometry) {
 }
 
 // 混合鼠标与手柄交互模块
+if (window.MolSelection) {
+  Object.assign(MolEditor.prototype, window.MolSelection);
+}
+
 if (window.MolInteractions) {
   Object.assign(MolEditor.prototype, window.MolInteractions);
 }
@@ -467,6 +476,11 @@ if (window.MolInteractions) {
 // 混合化合价自检与告警气泡模块
 if (window.MolValenceWatchdog) {
   Object.assign(MolEditor.prototype, window.MolValenceWatchdog);
+}
+
+// 混合化学键键型修改入口（工具栏/快捷键/属性面板共用）
+if (window.MolBondType) {
+  Object.assign(MolEditor.prototype, window.MolBondType);
 }
 
 // 混合可变位置基团交互编辑与环探测模块

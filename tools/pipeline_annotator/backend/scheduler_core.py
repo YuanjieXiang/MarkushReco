@@ -34,8 +34,9 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from tools.pipeline_annotator.backend.batch_policy import DEFAULT_DETECTION_BATCH_PAGES
-from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
+from tools.pipeline_annotator.backend.schemas import StageName, TaskStatus
 from tools.pipeline_annotator.backend.stage_graph import next_stages
+from tools.pipeline_annotator.backend.task_archive import archive_empty_task, archive_ready_empty_tasks
 
 log = logging.getLogger(__name__)
 
@@ -200,8 +201,14 @@ def run_cycle(
     before_compound: Optional[Callable[[str], None]] = None,
 ) -> List[str]:
     """Plan one cycle and schedule it. Returns ``"<task_id>:<stage>"`` entries."""
+    # Settle empty-separator pages outside pure plan_session() so unarchived
+    # empty pages never leave downstream stages dangling as pending/invalidated.
+    archived_any = archive_ready_empty_tasks(
+        engine, session_id, tasks, active_stages=_active_stages(engine, session_id)
+    )
+    plan_tasks = None if archived_any else tasks
     scheduled: List[str] = []
-    for item in plan_session(engine, session_id, tasks):
+    for item in plan_session(engine, session_id, plan_tasks):
         try:
             if item.stage == CMPD and before_compound is not None:
                 before_compound(item.task_id)

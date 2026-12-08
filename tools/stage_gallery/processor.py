@@ -10,6 +10,7 @@ Responsibilities:
 from __future__ import annotations
 
 import copy
+import json
 import pickle
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -38,6 +39,7 @@ def find_sample_image_path(dataset: str, name: str, workspace: Path) -> Optional
     """根据数据集与文件名查找图像物理路径。"""
     candidates = [
         workspace / "data" / "benchmark" / dataset / name,
+        workspace / "data" / "benchmark" / dataset / "images" / name,
         workspace / "data" / "benchmark" / "ip5" / name,
         workspace / "data" / "benchmark" / "uspto_markush" / name,
         workspace / "data" / "benchmark" / "journal" / name,
@@ -47,6 +49,26 @@ def find_sample_image_path(dataset: str, name: str, workspace: Path) -> Optional
         if c.exists():
             return c
     return None
+
+
+_DATASET_STRUCTURES_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _get_dataset_native_structure(workspace: Path, dataset: str, name: str) -> Optional[Dict[str, Any]]:
+    """获取缓存的基准原生分子图结构字典（含 2D 坐标），若无则返回 None。"""
+    if not dataset:
+        return None
+    if dataset not in _DATASET_STRUCTURES_CACHE:
+        struct_p = workspace / "data" / "benchmark" / dataset / "mol_structures.json"
+        if struct_p.exists():
+            try:
+                with open(struct_p, "r", encoding="utf-8") as f:
+                    _DATASET_STRUCTURES_CACHE[dataset] = json.load(f)
+            except Exception:
+                _DATASET_STRUCTURES_CACHE[dataset] = {}
+        else:
+            _DATASET_STRUCTURES_CACHE[dataset] = {}
+    return _DATASET_STRUCTURES_CACHE.get(dataset, {}).get(name)
 
 
 def scale_image_and_obb(
@@ -226,21 +248,34 @@ def process_single_gallery_sample(
         for d in [gallery_img_dir, local_img_dir]:
             cv2.imwrite(str(d / f"{stem}_col1_orig.png"), col1_canvas)
 
-    # Col 2: 渲染 GT 真值
+    # Col 2: 渲染 GT 真值 (优先复用带物理坐标的原生图结构，更方便与底图精准对比)
     col2_p = gallery_img_dir / f"{stem}_col2_gt.png"
     if force or not col2_p.exists():
+        native_gt = _get_dataset_native_structure(workspace, sample_meta.get("dataset", ""), name)
+        gt_render_input = native_gt if native_gt else gt_cx
+        render_mode = "real_coords" if native_gt else "standard_2d"
         for d in [gallery_img_dir, local_img_dir]:
             try:
                 render_markush_structure(
-                    gt_cx,
-                    mode="standard_2d",
+                    gt_render_input,
+                    mode=render_mode,
                     is_gt=True,
                     show_atom_indices=False,
                     size=(650, 650),
                     save_path=d / f"{stem}_col2_gt.png",
                 )
-            except Exception as e_draw:
-                print(f"Warning: failed to render GT for {stem}: {e_draw}")
+            except Exception:
+                try:
+                    render_markush_structure(
+                        gt_cx,
+                        mode="standard_2d",
+                        is_gt=True,
+                        show_atom_indices=False,
+                        size=(650, 650),
+                        save_path=d / f"{stem}_col2_gt.png",
+                    )
+                except Exception as e_draw:
+                    print(f"Warning: failed to render GT for {stem}: {e_draw}")
 
     # Stage 1: 原生预测
     s1 = copy.deepcopy(raw_pred)

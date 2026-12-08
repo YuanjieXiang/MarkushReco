@@ -403,7 +403,7 @@ class CompoundAdapter:
                         entry_props_list.append(dict(ent.properties or {}))
 
                     core_mol = build_mol_with_predicted_coords(mol)
-                    core_svg = render_clean_svg(core_mol if core_mol is not None else raw_smi, width=360, height=240)
+                    core_svg = render_clean_svg(raw_smi if raw_smi else core_mol, width=360, height=240)
                     core_props = calculate_mol_props(raw_smi)
 
                     derivatives: List[Dict[str, Any]] = []
@@ -457,7 +457,7 @@ class CompoundAdapter:
                     m_label = label_map.get(m_id) or explicit_mol_lbl or (f"Molecule {discrete_seq}" if is_mol_extract else f"Compound {discrete_seq}")
                     props = calculate_mol_props(raw_smi)
                     disc_mol = build_mol_with_predicted_coords(mol)
-                    d_svg = render_clean_svg(disc_mol if disc_mol is not None else raw_smi, width=320, height=220)
+                    d_svg = render_clean_svg(raw_smi if raw_smi else disc_mol, width=320, height=220)
                     disc_props: Dict[str, str] = dict(mol.get("properties") or {})
                     for tr in (r for r in regions if r.get("category") == "text" and m_id in _region_linked_ids(r)):
                         for ent in (tr.get("markush_entries") or []):

@@ -240,14 +240,21 @@ def resolve_brackets_to_repeat_units(
     atoms: List[Any],
     brackets: List[Any],
     image_shape: Optional[Tuple[int, int]] = None,
+    bonds: Optional[List[Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Infer atoms enclosed within bracket boundaries (inside_atoms) from detected bracket pairs,
     constructing a list of ChemAxon-compliant repeat_units dictionaries.
 
+    Each left/right pair is paired geometrically inside its group, and the enclosed atoms are
+    obtained by cutting the molecular graph at both bracket planes (see
+    :mod:`markushreco.chemistry.variations.bracket_region`). Without ``bonds`` the legacy
+    bounding-box rule is used, so the function stays usable for coordinates-only callers.
+
     :param atoms: List of atoms (dicts or AtomNodes)
     :param brackets: List of bracket components (left, right, subscript)
     :param image_shape: Optional image dimensions (height, width)
+    :param bonds: Optional bond list (index pairs or dicts) enabling the graph-cut region
     :return: List of repeat_units dictionaries
     """
     if not brackets or not atoms:
@@ -312,56 +319,52 @@ def resolve_brackets_to_repeat_units(
 
     scaled_atom_coords = [(c[0] * scale_x, c[1] * scale_y) for c in atom_coords]
 
+    from .bracket_region import band_inside_atoms, inside_atoms_for_pair, pair_group_brackets
+
     repeat_units: List[Dict[str, Any]] = []
     for gid, items in groups.items():
         left_items = [it for it in items if "left" in it["type"] or it["type"] == "0"]
         right_items = [it for it in items if "right" in it["type"] or it["type"] == "1"]
         sub_items = [it for it in items if "sub" in it["type"] or it["type"] == "2"]
 
-        sub_label = ""
-        for s in sub_items:
-            if s.get("text"):
-                sub_label = str(s["text"]).strip()
-                break
-
-        if not left_items or not right_items:
-            continue
-
-        l_pts = _extract_pts(left_items[0]["polygon"])
-        r_pts = _extract_pts(right_items[0]["polygon"])
-        if not l_pts or not r_pts:
-            continue
-
-        l_cx, l_cy = float(np.mean([p[0] for p in l_pts])), float(np.mean([p[1] for p in l_pts]))
-        r_cx, r_cy = float(np.mean([p[0] for p in r_pts])), float(np.mean([p[1] for p in r_pts]))
-
-        dx = abs(r_cx - l_cx)
-        dy = abs(r_cy - l_cy)
-        all_pts = l_pts + r_pts
-        xs = [p[0] for p in all_pts]
-        ys = [p[1] for p in all_pts]
-
-        inside = []
-        if dx >= dy:
-            x_min, x_max = min(l_cx, r_cx), max(l_cx, r_cx)
-            y_min, y_max = min(ys), max(ys)
-            margin_y = max(y_max - y_min, 10.0) * 0.35
-            for i, (ax, ay) in enumerate(scaled_atom_coords):
-                if x_min <= ax <= x_max and (y_min - margin_y) <= ay <= (y_max + margin_y):
-                    inside.append(i)
-        else:
-            y_min, y_max = min(l_cy, r_cy), max(l_cy, r_cy)
-            x_min, x_max = min(xs), max(xs)
-            margin_x = max(x_max - x_min, 10.0) * 0.35
-            for i, (ax, ay) in enumerate(scaled_atom_coords):
-                if y_min <= ay <= y_max and (x_min - margin_x) <= ax <= (x_max + margin_x):
-                    inside.append(i)
-
-        if inside:
+        pairs = pair_group_brackets(left_items, right_items, _extract_pts)
+        for pair in pairs:
+            inside = inside_atoms_for_pair(
+                scaled_atom_coords, bonds, pair["left_pts"], pair["right_pts"]
+            )
+            if not inside:
+                inside = band_inside_atoms(scaled_atom_coords, pair["left_pts"], pair["right_pts"])
+            if not inside:
+                continue
             repeat_units.append({
                 "group_id": gid,
-                "subscript_label": sub_label,
+                "subscript_label": _nearest_subscript_label(sub_items, pair["right_pts"], _extract_pts),
                 "inside_atoms": sorted(inside),
             })
 
     return repeat_units
+
+
+def _nearest_subscript_label(
+    sub_items: List[Dict[str, Any]],
+    anchor_pts: List[Tuple[float, float]],
+    extract_pts,
+) -> str:
+    """Label of the subscript bracket closest to the pair (each pair keeps its own label)."""
+    if not sub_items or not anchor_pts:
+        return ""
+    anchor_x = float(np.mean([p[0] for p in anchor_pts]))
+    anchor_y = float(np.mean([p[1] for p in anchor_pts]))
+    best_label = ""
+    best_dist = float("inf")
+    for item in sub_items:
+        pts = extract_pts(item.get("polygon"))
+        if not pts:
+            continue
+        dx = float(np.mean([p[0] for p in pts])) - anchor_x
+        dy = float(np.mean([p[1] for p in pts])) - anchor_y
+        dist = (dx * dx + dy * dy) ** 0.5
+        if dist < best_dist:
+            best_dist = dist
+            best_label = str(item.get("text") or "").strip()
+    return best_label

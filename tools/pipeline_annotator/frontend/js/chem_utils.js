@@ -20,39 +20,49 @@ const ChemUtils = {
 
   getAtomColor(symbol, label) {
     const isDark = this.isDarkTheme();
-    if (label && (label.startsWith('R') || label.startsWith('r'))) {
-      return isDark ? '#ec4899' : '#db2777';
+    const cleanSym = (symbol || '').replace(/[\[\]]/g, '').trim();
+    const cleanLbl = (label || '').replace(/[\[\]]/g, '').trim();
+    const varSiteRe = /^(?:[Rr]\d*[a-z']*|[XxYyZz]\d*|Ar|Het|Hal|\*|_AP)$/;
+
+    const isElem = (s) => {
+      if (!s) return false;
+      if (typeof ChemValence !== 'undefined' && ChemValence.isStandardPeriodicElement) {
+        return ChemValence.isStandardPeriodicElement(s);
+      }
+      const forced = ChemConstants.FORCED_SUPERATOMS;
+      if (forced && forced.has(s)) return false;
+      return Boolean(ChemConstants.STANDARD_ELEMENTS && ChemConstants.STANDARD_ELEMENTS.has(s));
+    };
+
+    // 1. Variable R-groups / attachment points (*, _AP, R, R1.., X, Y, Z, Ar, Het, Hal) -> Purple
+    if (cleanLbl && !(ChemConstants.STANDARD_ELEMENTS && ChemConstants.STANDARD_ELEMENTS.has(cleanLbl) && !ChemConstants.FORCED_SUPERATOMS?.has(cleanLbl)) && varSiteRe.test(cleanLbl)) {
+      return isDark ? '#a855f7' : '#7d5ba6';
     }
-    if (label && label === '_AP') {
-      return isDark ? '#f97316' : '#ea580c';
+    if (!cleanLbl && cleanSym && !(ChemConstants.STANDARD_ELEMENTS && ChemConstants.STANDARD_ELEMENTS.has(cleanSym) && !ChemConstants.FORCED_SUPERATOMS?.has(cleanSym)) && varSiteRe.test(cleanSym)) {
+      return isDark ? '#a855f7' : '#7d5ba6';
     }
-    if (label && label.length > 0) {
-      return isDark ? '#a855f7' : '#7c3aed';
+
+    // 2. Superatoms / functional abbreviations (COOH, NO2, SO3Na, OMe, etc.) -> Amber
+    if (cleanLbl && !isElem(cleanLbl)) {
+      return isDark ? '#f59e0b' : '#d97706';
     }
-    if (symbol === '*' || symbol === '_AP') {
-      return isDark ? '#f97316' : '#ea580c';
+
+    // 3. Standard carbon vs unified Blue heteroatoms
+    const effectiveSym = cleanLbl || cleanSym;
+    if (effectiveSym === 'C') {
+      return isDark ? '#94a3b8' : '#1e293b';
     }
-    const colorPair = (ChemConstants.ELEMENT_COLORS || {})[symbol];
+    const colorPair = (ChemConstants.ELEMENT_COLORS || {})[effectiveSym];
     if (colorPair) {
       return isDark ? colorPair.dark : colorPair.light;
     }
-    const pElem = this.getPeriodicElement(symbol);
-    if (pElem) {
-      const catColors = {
-        alkali: isDark ? '#c084fc' : '#9333ea',
-        alkaline_earth: isDark ? '#a855f7' : '#7c3aed',
-        transition_metal: isDark ? '#f59e0b' : '#d97706',
-        post_transition: isDark ? '#38bdf8' : '#0284c7',
-        metalloid: isDark ? '#4ade80' : '#16a34a',
-        nonmetal: isDark ? '#94a3b8' : '#334155',
-        halogen: isDark ? '#34d399' : '#059669',
-        noble_gas: isDark ? '#818cf8' : '#4f46e5',
-        lanthanide: isDark ? '#fb7185' : '#e11d48',
-        actinide: isDark ? '#f43f5e' : '#be123c',
-      };
-      return catColors[pElem.category] || (isDark ? '#38bdf8' : '#0284c7');
+    if (isElem(effectiveSym)) {
+      return isDark ? '#3b82f6' : '#2563eb';
     }
-    return isDark ? '#38bdf8' : '#0284c7';
+    if (effectiveSym) {
+      return isDark ? '#f59e0b' : '#d97706';
+    }
+    return isDark ? '#3b82f6' : '#2563eb';
   },
 
   getBondColor(bType = 1, isSelected = false, isHovered = false) {

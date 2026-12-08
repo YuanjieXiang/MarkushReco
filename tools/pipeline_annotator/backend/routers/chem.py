@@ -63,6 +63,7 @@ def calc_smiles(req: CalcSmilesRequest) -> Dict[str, Any]:
             req.repeat_units = resolve_brackets_to_repeat_units(
                 atoms=req.atoms,
                 brackets=req.brackets,
+                bonds=req.bonds,
             )
         except Exception as e:
             log.warning(f"resolve_brackets_to_repeat_units in calc_smiles failed: {e}")
@@ -82,6 +83,7 @@ def calc_smiles(req: CalcSmilesRequest) -> Dict[str, Any]:
             "smiles": smi or "",
             "cxsmiles": cxsmi or smi or "",
             "warning": validation_warning,
+            "repeat_units": req.repeat_units or [],
         }
     except Exception as e:
         log.warning(f"calc_smiles MolGraph conversion failed: {e}")
@@ -95,10 +97,20 @@ def calc_smiles(req: CalcSmilesRequest) -> Dict[str, Any]:
             expand_superatoms=False,
         )
         smi = cxsmi.split(" |")[0] if cxsmi else ""
-        return {"smiles": smi, "cxsmiles": cxsmi or smi, "warning": validation_warning}
+        return {
+            "smiles": smi,
+            "cxsmiles": cxsmi or smi,
+            "warning": validation_warning,
+            "repeat_units": req.repeat_units or [],
+        }
     except Exception as e2:
         log.warning(f"calc_smiles fallback failed: {e2}")
-        return {"smiles": "", "cxsmiles": "", "warning": validation_warning or str(e2)}
+        return {
+            "smiles": "",
+            "cxsmiles": "",
+            "warning": validation_warning or str(e2),
+            "repeat_units": req.repeat_units or [],
+        }
 
 
 router.include_router(coords_router)

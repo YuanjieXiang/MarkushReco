@@ -414,17 +414,15 @@ class PipelineEngine:
                     )
                     return
 
-            if stage_name == StageName.SEPARATOR.value and not output.get("boxes"):
-                self.storage.set_task_archived(task_id, True)
-                self.broadcast_event("task_archived", {"task_id": task_id, "session_id": session_id, "is_archived": True})
-
             self.storage.update_stage_status(task_id, stage_name, StageStatus.AWAITING_REVIEW)
-            self.storage.update_task_status(task_id, TaskStatus.AWAITING_REVIEW, current_stage=stage_name)
             self.broadcast_event("stage_status", {
                 "task_id": task_id, "stage": stage_name,
                 "status": StageStatus.AWAITING_REVIEW.value, "version": expected_version,
             })
-            if stage_name != StageName.SEPARATOR.value or bool(output.get("boxes")):
+            if stage_name == StageName.SEPARATOR.value and not output.get("boxes"):
+                TaskOrchestrator.archive_empty_task(self, task_id)
+            else:
+                self.storage.update_task_status(task_id, TaskStatus.AWAITING_REVIEW, current_stage=stage_name)
                 DAGResolver.schedule_downstream_in_background_mode(self, task_id, stage_name)
             DAGResolver.feed_next_downstream_tasks(self, session_id)
         except PageImageUnavailable as e:

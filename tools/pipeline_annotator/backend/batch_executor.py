@@ -122,17 +122,16 @@ class BatchExecutor:
 
         def _post(task_id: str, exp_ver: int, output: dict, session_id: str):
             engine.storage.update_stage_status(task_id, StageName.SEPARATOR.value, StageStatus.AWAITING_REVIEW)
-            engine.storage.update_task_status(task_id, TaskStatus.AWAITING_REVIEW, current_stage=StageName.SEPARATOR.value)
             has_boxes = bool(output.get("boxes"))
-            if not has_boxes:
-                engine.storage.set_task_archived(task_id, True)
-                engine.broadcast_event("task_archived", {"task_id": task_id, "session_id": session_id, "is_archived": True})
             engine.broadcast_event("stage_status", {
                 "task_id": task_id, "stage": StageName.SEPARATOR.value,
                 "status": StageStatus.AWAITING_REVIEW.value, "version": exp_ver,
             })
             if has_boxes:
+                engine.storage.update_task_status(task_id, TaskStatus.AWAITING_REVIEW, current_stage=StageName.SEPARATOR.value)
                 DAGResolver.schedule_downstream_in_background_mode(engine, task_id, StageName.SEPARATOR.value)
+            else:
+                TaskOrchestrator.archive_empty_task(engine, task_id)
             DAGResolver.feed_next_downstream_tasks(engine, session_id)
 
         cls._execute_batch_stage(engine, runnable, StageName.SEPARATOR.value, items, engine.runner.run_separator_batch, _post)

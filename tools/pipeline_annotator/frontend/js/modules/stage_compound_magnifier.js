@@ -27,10 +27,18 @@
   function normalizeLargeSvg(rawSvg) {
     if (!rawSvg || typeof rawSvg !== 'string' || !rawSvg.includes('<svg')) return rawSvg || '';
     return rawSvg.replace(/<svg\b([^>]*)>/i, (match, attrs) => {
+      let viewBoxAttr = '';
+      if (!/\bviewBox\s*=/i.test(attrs)) {
+        const wMatch = attrs.match(/\bwidth\s*=\s*['"]?([0-9.]+)(?:px)?['"]?/i);
+        const hMatch = attrs.match(/\bheight\s*=\s*['"]?([0-9.]+)(?:px)?['"]?/i);
+        if (wMatch && hMatch) {
+          viewBoxAttr = ` viewBox="0 0 ${wMatch[1]} ${hMatch[1]}"`;
+        }
+      }
       const cleaned = attrs
         .replace(/\bwidth\s*=\s*['"][^'"]*['"]/gi, '')
         .replace(/\bheight\s*=\s*['"][^'"]*['"]/gi, '');
-      return `<svg ${cleaned} width="100%" height="100%" style="max-width:100%;max-height:100%;width:100%;height:100%;display:block;">`;
+      return `<svg ${cleaned}${viewBoxAttr} width="100%" height="100%" style="max-width:100%;max-height:100%;width:100%;height:100%;display:block;">`;
     });
   }
 

@@ -13,7 +13,6 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from rdkit import Chem
 from rdkit.Chem import Descriptors, rdDepictor, rdMolDescriptors
-from rdkit.Chem.Draw import rdMolDraw2D
 
 # Enable CoordGen globally
 rdDepictor.SetPreferCoordGen(True)
@@ -177,30 +176,12 @@ def render_2d_svg(
     size: Tuple[int, int] = (300, 300),
     clear_background: bool = True,
 ) -> str:
-    """Generate clean 2D vector SVG depiction (preserving superatom/substituent labels and predicted coordinates)."""
+    """Generate clean 2D vector SVG depiction via unified ``render_2d_structure``."""
     if mol_or_smiles is None:
         return ""
-
     try:
-        if isinstance(mol_or_smiles, str):
-            mol = _parse_cx_or_smiles(mol_or_smiles)
-        else:
-            mol = mol_or_smiles
-
-        if mol is None:
-            return ""
-
-        mol_copy = Chem.Mol(mol)
-        if mol_copy.GetNumConformers() == 0:
-            rdDepictor.Compute2DCoords(mol_copy)
-        drawer = rdMolDraw2D.MolDraw2DSVG(int(size[0]), int(size[1]))
-        if clear_background:
-            opts = drawer.drawOptions()
-            opts.clearBackground = True
-            opts.setBackgroundColour((1.0, 1.0, 1.0, 1.0))
-        drawer.DrawMolecule(mol_copy)
-        drawer.FinishDrawing()
-        return drawer.GetDrawingText()
+        from markushreco.chemistry.visualization.depict_engine import render_2d_structure
+        return str(render_2d_structure(mol_or_smiles, mode="standard_2d", size=size, output_format="svg"))
     except Exception as e:
         log.debug("SVG generation failed: %s", e)
         return ""

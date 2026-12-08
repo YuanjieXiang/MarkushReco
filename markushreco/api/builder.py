@@ -94,6 +94,7 @@ def pred_to_molgraph(
                 atoms=pred_atoms,
                 brackets=brackets_input,
                 image_shape=image_shape,
+                bonds=pred_bonds,
             )
         except (ValueError, KeyError, TypeError, IndexError) as e:
             logger.debug("Resolving brackets to repeat units skipped due to invalid input: %s", e)

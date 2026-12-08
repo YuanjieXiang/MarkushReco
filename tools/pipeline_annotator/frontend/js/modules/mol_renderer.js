@@ -13,23 +13,13 @@
     drawAtoms(ctx, scale, editor) {
       if (!editor.atoms || editor.atoms.length === 0) return;
 
-      // 计算当前激活括号对所涵盖的内含原子集合 (Contained Atoms)
-      let containedAtomIndices = new Set();
-      let activeBracketGid = 1;
-      const activeBracketIdx = editor.selectedBracket !== null ? editor.selectedBracket : editor.hoverBracketIdx;
-      if (activeBracketIdx !== null && editor.brackets && editor.brackets[activeBracketIdx] && window.MolBrackets) {
-        const b = editor.brackets[activeBracketIdx];
-        activeBracketGid = b.group_id || 1;
-        containedAtomIndices = window.MolBrackets.getContainedAtomsForBracketGroup(
-          editor.brackets,
-          editor.atoms,
-          activeBracketGid,
-          editor.repeat_units,
-          editor.bonds
-        );
-      }
+      // 当前激活括号对涵盖的内含原子集合（解析逻辑集中在 MolBracketRegion）
+      const activeRegion = window.MolBracketRegion
+        ? window.MolBracketRegion.resolveActiveRegion(editor)
+        : { indices: new Set(), groupId: 1 };
+      const containedAtomIndices = activeRegion.indices;
 
-      const glowColor = (activeBracketGid % 2 === 1) ? '#8b5cf6' : '#06b6d4';
+      const glowColor = (activeRegion.groupId % 2 === 1) ? '#8b5cf6' : '#06b6d4';
       const isDark = (window.ChemUtils && window.ChemUtils.isDarkTheme) ? window.ChemUtils.isDarkTheme() : document.body.classList.contains('theme-dark');
 
       // 动态逆缩放：无论放大到 200% 还是 500%，尺寸保持屏幕固定像素
@@ -53,16 +43,8 @@
         ctx.save();
 
         // 1. 括号内含原子柔和光晕高亮 (Soft Glow for Contained Atoms in Repeat Unit)
-        if (isContained) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(a.x, a.y, 17 / scale, 0, Math.PI * 2);
-          ctx.fillStyle = (window.MolBrackets && window.MolBrackets.hexToRgba) ? window.MolBrackets.hexToRgba(glowColor, 0.28) : 'rgba(6, 182, 212, 0.28)';
-          ctx.fill();
-          ctx.strokeStyle = glowColor;
-          ctx.lineWidth = 1.6 / scale;
-          ctx.stroke();
-          ctx.restore();
+        if (isContained && window.MolBracketRegion) {
+          window.MolBracketRegion.drawRegionGlow(ctx, scale, a, glowColor);
         }
 
         // 2. AI vs Human 留痕着色 (AI: 浅绿 / 人工: 亮橙)
@@ -118,17 +100,14 @@
           ctx.stroke();
         }
 
-        // 5. 节点圆盘
+        // 5. 节点圆盘与标签统一配色 (碳深灰黑 / 杂原子蓝 / 超原子橙黄 / 可变基团紫)
+        const atomColor = (window.ChemUtils && window.ChemUtils.getAtomColor)
+          ? window.ChemUtils.getAtomColor(a.symbol, a.label)
+          : (isAP ? '#7d5ba6' : (isSuper ? '#d97706' : (a.symbol === 'C' ? '#1e293b' : '#2563eb')));
+
         ctx.beginPath();
         ctx.arc(a.x, a.y, nodeRadius, 0, Math.PI * 2);
-
-        let fillColor = '#10b981';
-        if (isAP) fillColor = '#ef4444';
-        else if (isSuper) fillColor = '#8b5cf6';
-        else if (a.symbol === 'C') fillColor = '#0f172a';
-        else fillColor = window.ChemUtils ? window.ChemUtils.getAtomColor(a.symbol, a.label) : '#10b981';
-
-        ctx.fillStyle = fillColor;
+        ctx.fillStyle = atomColor;
         ctx.fill();
         ctx.strokeStyle = isInvalid ? '#ef4444' : '#ffffff';
         ctx.lineWidth = 1.5 / scale;
@@ -149,7 +128,7 @@
           ctx.roundRect(lx - 2 / scale, ly - fontSize, metrics.width + 4 / scale, fontSize + 3 / scale, 3 / scale);
           ctx.fill();
 
-          ctx.fillStyle = isAP ? '#ef4444' : (isSuper ? '#7c3aed' : (isDark ? '#f3f4f6' : '#0f172a'));
+          ctx.fillStyle = atomColor;
           ctx.textAlign = 'left';
           ctx.textBaseline = 'bottom';
           ctx.fillText(displayLabel, lx, ly + 2 / scale);
@@ -352,11 +331,16 @@
       for (const h of handles) {
         ctx.fillRect(h.x - hSize / 2, h.y - hSize / 2, hSize, hSize);
       }
+
+      // 必须与开头的 ctx.save() 严格配对：漏掉此 restore 会让画布变换矩阵
+      // 在多选包围盒绘制时永久滞留，导致后续每一帧都再叠加一次 translate/scale，
+      // 分子图因此不断向右下角漂移直至画布不可用。
+      ctx.restore();
     },
 
     /**
-     * 绘制可变位置基团专用渲染层 (Position Variation Dashed Connections & Halos)
-     * 默认视图：从锚点 (anchor_idx) 向母环中心 (Centroid) 绘制单根整洁的紫色虚线连接，杜绝视觉杂乱
+     * 绘制可变位置基团专用渲染层 (Position Variation Dashed Connections & Halos - Unified Blue)
+     * 默认视图：从锚点 (anchor_idx) 向母环中心 (Centroid) 绘制单根整洁的蓝色虚线连接，与重复单元紫色彻底区分
      * 交互视图 (悬停/选中/编辑)：动态高亮环心虚线，并辐射展开候选环原子的定位光环与发散细线
      */
     drawPositionVariations(ctx, scale, editor) {
@@ -367,9 +351,9 @@
 
       const isDark = document.body.classList.contains('theme-dark') ||
                      (window.ChemUtils && window.ChemUtils.isDarkTheme && window.ChemUtils.isDarkTheme());
-      const baseDashColor = isDark ? 'rgba(192, 132, 252, 0.85)' : 'rgba(147, 51, 234, 0.75)';
-      const activeDashColor = isDark ? 'rgba(232, 121, 249, 0.95)' : 'rgba(217, 70, 239, 0.95)';
-      const activeHaloFill = isDark ? 'rgba(232, 121, 249, 0.38)' : 'rgba(217, 70, 239, 0.32)';
+      const baseDashColor = isDark ? 'rgba(96, 165, 250, 0.85)' : 'rgba(37, 99, 235, 0.80)';
+      const activeDashColor = isDark ? 'rgba(147, 197, 253, 0.95)' : 'rgba(59, 130, 246, 0.95)';
+      const activeHaloFill = isDark ? 'rgba(59, 130, 246, 0.35)' : 'rgba(59, 130, 246, 0.25)';
 
       ctx.save();
       for (let pvIdx = 0; pvIdx < editor.position_variations.length; pvIdx++) {
@@ -415,7 +399,7 @@
         ctx.lineCap = 'round';
         ctx.setLineDash([4 / scale, 4 / scale]);
         if (isActive) {
-          ctx.shadowColor = isDark ? 'rgba(232, 121, 249, 0.7)' : 'rgba(217, 70, 239, 0.65)';
+          ctx.shadowColor = isDark ? 'rgba(59, 130, 246, 0.7)' : 'rgba(37, 99, 235, 0.55)';
           ctx.shadowBlur = 8 / scale;
         }
         ctx.beginPath();
@@ -446,7 +430,7 @@
             ctx.restore();
 
             ctx.save();
-            ctx.strokeStyle = isDark ? 'rgba(232, 121, 249, 0.55)' : 'rgba(217, 70, 239, 0.55)';
+            ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.55)' : 'rgba(37, 99, 235, 0.55)';
             ctx.lineWidth = 1.2 / scale;
             ctx.setLineDash([3 / scale, 3 / scale]);
             ctx.beginPath();
@@ -461,7 +445,7 @@
         ctx.save();
         ctx.beginPath();
         ctx.arc(anchor.x, anchor.y, (isActive ? 15 : 13) / scale, 0, Math.PI * 2);
-        ctx.fillStyle = isActive ? 'rgba(232, 121, 249, 0.16)' : 'rgba(147, 51, 234, 0.10)';
+        ctx.fillStyle = isActive ? 'rgba(59, 130, 246, 0.18)' : 'rgba(37, 99, 235, 0.10)';
         ctx.fill();
         ctx.setLineDash([3 / scale, 2.5 / scale]);
         ctx.strokeStyle = strokeColor;
@@ -471,7 +455,7 @@
         const badgeX = anchor.x + 9 / scale, badgeY = anchor.y - 10 / scale;
         const bw = 15 / scale, bh = 10 / scale;
         ctx.setLineDash([]);
-        ctx.fillStyle = isActive ? (isDark ? '#e879f9' : '#d946ef') : (isDark ? '#a855f7' : '#9333ea');
+        ctx.fillStyle = isActive ? (isDark ? '#60a5fa' : '#3b82f6') : (isDark ? '#3b82f6' : '#2563eb');
         ctx.beginPath();
         ctx.roundRect(badgeX - bw / 2, badgeY - bh / 2, bw, bh, 3 / scale);
         ctx.fill();

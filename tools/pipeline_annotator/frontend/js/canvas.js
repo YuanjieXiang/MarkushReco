@@ -233,10 +233,25 @@ class CanvasEngine {
     });
   }
 
+  /**
+   * Hard-reset a layer context to the device-pixel base transform.
+   *
+   * Draw callbacks are expected to balance save()/restore(), but a single leaked
+   * save() (or an exception thrown between save() and restore()) makes the matrix
+   * accumulate frame after frame: every renderTop() then translates/scales the
+   * already transformed matrix, so the molecule drifts to the bottom-right until
+   * nothing is left on screen. Never inherit transform state from a previous frame.
+   */
+  resetLayerTransform(ctx) {
+    if (!ctx) return;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
   renderBottom() {
     const ctx = this.ctxBottom;
     const w = this.bottomCanvas.width / this.dpr;
     const h = this.bottomCanvas.height / this.dpr;
+    this.resetLayerTransform(ctx);
     ctx.clearRect(0, 0, w, h);
 
     const isDark = typeof ChemUtils !== 'undefined' && ChemUtils.isDarkTheme ? ChemUtils.isDarkTheme() : true;
@@ -274,13 +289,19 @@ class CanvasEngine {
     const ctx = this.ctxTop;
     const w = this.topCanvas.width / this.dpr;
     const h = this.topCanvas.height / this.dpr;
+    this.resetLayerTransform(ctx);
     ctx.clearRect(0, 0, w, h);
     ctx.save();
-    ctx.translate(this.panX, this.panY);
-    ctx.scale(this.scale, this.scale);
-    ctx.globalAlpha = this.molOpacity;
-    if (typeof this.onRenderTop === 'function') this.onRenderTop(ctx, this.scale);
-    ctx.restore();
+    try {
+      ctx.translate(this.panX, this.panY);
+      ctx.scale(this.scale, this.scale);
+      ctx.globalAlpha = this.molOpacity;
+      if (typeof this.onRenderTop === 'function') this.onRenderTop(ctx, this.scale);
+    } finally {
+      // Always unwind, even when a draw module throws mid-frame, otherwise the
+      // viewport transform leaks into the next render pass (see resetLayerTransform).
+      ctx.restore();
+    }
   }
 
   drawGrid(ctx, w, h, isDark) {

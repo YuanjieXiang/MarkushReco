@@ -291,12 +291,9 @@
 
         document.getElementById('mol-edit-bond-type')?.addEventListener('change', (e) => {
           if (isLocked) return;
-          b[2] = parseInt(e.target.value) || 1;
-          b[3] = true;
-          this.molEditor.pushHistory();
-          this.canvasEngine?.renderTop();
-          this.molEditor.onDataChange?.();
-          this.molEditor.triggerValenceCheck();
+          // 与工具栏按钮/数字快捷键共用同一入口，避免三处各改一遍
+          this.molEditor.applyBondType(parseInt(e.target.value) || 1);
+          if (typeof this.syncBondTypeButtons === 'function') this.syncBondTypeButtons(parseInt(e.target.value) || 1);
         });
         document.getElementById('mol-btn-del-bond')?.addEventListener('click', () => { if (!isLocked) this.molEditor.deleteSelected(); });
 

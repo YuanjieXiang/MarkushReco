@@ -23,8 +23,8 @@ from markushreco.chemistry.visualization import (
 
 log = logging.getLogger(__name__)
 
-# Default pastel highlight color (soft cyan-teal)
-DEFAULT_HIGHLIGHT_RGB = (0.28, 0.72, 0.90)
+# Default pastel highlight color (Soft Green/Teal for substituent variation & derivatives)
+DEFAULT_HIGHLIGHT_RGB = (0.40, 0.86, 0.75)
 
 
 def calculate_mol_props(smiles: str) -> Dict[str, Any]:
@@ -72,6 +72,7 @@ def render_clean_svg(
         highlight_bonds=highlight_bonds,
         highlight_rgb=highlight_rgb,
         output_format="svg",
+        pos_vars=undetermined_pos_vars,
     )
 
 
@@ -79,7 +80,7 @@ def render_aligned_svg(
     cmpd_mol: Any,
     core_mol: Optional[Any] = None,
     size: Tuple[int, int] = (220, 160),
-    highlight_color: Tuple[float, float, float] = (0.13, 0.77, 0.88),
+    highlight_color: Tuple[float, float, float] = DEFAULT_HIGHLIGHT_RGB,
 ) -> str:
     """Backward-compatible wrapper around render_clean_svg with core alignment."""
     return render_clean_svg(

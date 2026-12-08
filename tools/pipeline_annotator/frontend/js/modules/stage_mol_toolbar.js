@@ -92,9 +92,37 @@
 
     setMolBondType(type) {
       if (!this.molEditor || this.molEditor.locked) return;
-      this.molEditor.activeBondType = type;
-      this.el.stageMol.querySelectorAll('.bond-type-btn[data-bond]').forEach((btn) => {
-        btn.classList.toggle('active', parseInt(btn.dataset.bond, 10) === type);
+      const nextType = parseInt(type, 10) || 1;
+      const isEn = window.MRI18n ? window.MRI18n.currentLang === 'en-US' : true;
+      // 有选中的键就直接改键（与数字快捷键同一入口）；没有选中时只作为后续绘制的默认键型
+      if (typeof this.molEditor.applyBondType === 'function') {
+        this.molEditor.applyBondType(nextType, isEn ? `Bond type set to ${nextType}` : `化学键变更为 ${nextType} 型`);
+      } else {
+        this.molEditor.activeBondType = nextType;
+      }
+      this.syncBondTypeButtons(nextType);
+    },
+
+    /**
+     * 同步键型按钮高亮：显式类型 > 唯一选中键的键型 > 多选一致时的键型 > 当前默认键型
+     * @param {number|null} type 已知的目标键型
+     */
+    syncBondTypeButtons(type = null) {
+      const container = this.el && this.el.stageMol;
+      if (!container) return;
+      const ed = this.molEditor;
+      let activeType = parseInt(type, 10) || null;
+      if (activeType === null && ed) {
+        const sel = ed.selectedBonds ? Array.from(ed.selectedBonds) : [];
+        if (sel.length > 0) {
+          const orders = new Set(sel.map((i) => (ed.bonds[i] ? (parseInt(ed.bonds[i][2], 10) || 1) : 1)));
+          activeType = orders.size === 1 ? Array.from(orders)[0] : -1;
+        } else {
+          activeType = parseInt(ed.activeBondType, 10) || 1;
+        }
+      }
+      container.querySelectorAll('.bond-type-btn[data-bond]').forEach((btn) => {
+        btn.classList.toggle('active', parseInt(btn.dataset.bond, 10) === activeType);
       });
     },
 

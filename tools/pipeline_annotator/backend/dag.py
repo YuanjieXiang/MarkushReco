@@ -65,10 +65,7 @@ class DAGResolver:
             sep_data = engine.storage.load_stage_data(task_id, StageName.SEPARATOR.value, prefer_confirmed=True)
             boxes = sep_data.get("boxes", []) if sep_data else []
             if not boxes:
-                engine.storage.set_task_archived(task_id, True)
-                for s in (StageName.MOL.value, StageName.COMPOUND.value, StageName.DOC.value, StageName.DOC_LAYOUT.value, StageName.DOC_OCR.value):
-                    if s in active_stages:
-                        engine.storage.update_stage_status(task_id, s, StageStatus.SKIPPED)
+                TaskOrchestrator.archive_empty_task(engine, task_id, active_stages)
                 DAGResolver.check_task_completed(engine, task_id, active_stages)
                 return
 
@@ -127,15 +124,8 @@ class DAGResolver:
             sep_data = engine.storage.load_stage_data(task_id, StageName.SEPARATOR.value, prefer_confirmed=True)
             boxes = sep_data.get("boxes", []) if sep_data else []
             if not boxes:
-                if getattr(engine, "auto_archive_empty", True):
-                    engine.storage.set_task_archived(task_id, True)
-                    for s in (StageName.MOL.value, StageName.COMPOUND.value, StageName.DOC.value, StageName.DOC_LAYOUT.value, StageName.DOC_OCR.value):
-                        if s in active_stages:
-                            engine.storage.update_stage_status(task_id, s, StageStatus.SKIPPED)
-                    DAGResolver.check_background_task_completed(engine, task_id, active_stages)
-                    engine.broadcast_event(
-                        "task_archived", {"task_id": task_id, "session_id": session_id, "is_archived": True}
-                    )
+                TaskOrchestrator.archive_empty_task(engine, task_id, active_stages)
+                DAGResolver.check_background_task_completed(engine, task_id, active_stages)
                 if session and getattr(session, "auto_advance", True) and session.status != "paused":
                     TaskOrchestrator.refill_speculative_window(engine, session_id)
                 return

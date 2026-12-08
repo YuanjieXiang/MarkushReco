@@ -14,21 +14,18 @@ import contextlib
 import csv
 import io
 import os
-import sys
-from collections import defaultdict
 from textwrap import wrap
 
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
-from matplotlib import colormaps, font_manager
+from matplotlib import font_manager
 from matplotlib.font_manager import FontProperties
 from PIL import Image, ImageOps
 from rdkit import Chem, RDLogger
-from rdkit.Chem.Draw import rdMolDraw2D
 import logging
 logger = logging.getLogger(__name__)
 
-from markushreco.chemistry.serialization.cxsmiles_tokenizer import CXSMILESTokenizer
+from markushreco.chemistry.visualization import normalize_to_visual_ir, render_2d_structure
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -67,9 +64,6 @@ plt.rcParams["font.family"] = "sans-serif"
 plt.rcParams["axes.unicode_minus"] = False
 
 
-_TOKENIZER = CXSMILESTokenizer()
-
-
 def _safe_parse_molecule(cxsmiles):
     """Permissively parse CXSMILES into RDKit Mol; returns None on failure."""
     if not cxsmiles or not isinstance(cxsmiles, str):
@@ -90,114 +84,24 @@ def _safe_parse_molecule(cxsmiles):
         return None
 
 
-def _drop_invalid_sections(cxsmiles, mol):
-    """Prune out-of-bounds m: and Sg: sections to avoid segfaults in DrawMoleculeWithHighlights."""
-    if "|" not in cxsmiles:
-        return cxsmiles
-    body = cxsmiles.split("|")[1]
-    n_atoms = mol.GetNumAtoms()
-    cleaned = cxsmiles
-    for section in _TOKENIZER.parse_sections(body):
-        section_ok = True
-        if section.startswith("m:"):
-            ms = _TOKENIZER.parse_m_section(section)
-            indices = [ms[1]] + [idx for idx in ms[2:] if idx != "."]
-            for idx in indices:
-                try:
-                    if int(idx) not in range(n_atoms):
-                        section_ok = False
-                        break
-                except (TypeError, ValueError):
-                    section_ok = False
-                    break
-        elif len(section) >= 2 and section[:2] == "Sg":
-            sg = _TOKENIZER.parse_sg_section(section)
-            for idx in sg[2:]:
-                if idx in (",", "<atom_list_end>"):
-                    if idx == "<atom_list_end>":
-                        break
-                    continue
-                try:
-                    if int(idx) not in range(n_atoms):
-                        section_ok = False
-                        break
-                except (TypeError, ValueError):
-                    section_ok = False
-                    break
-        if not section_ok:
-            cleaned = cleaned.replace(section, "")
-    return cleaned
-
-
 def render_cxsmiles_to_image(cxsmiles, image_size=(700, 700), alpha=0.55,
                              show_atom_indices=True):
-    """Render a single CXSMILES string into a 2D molecular depiction.
-
-    Highlight conventions:
-        - m: section colored uniformly (atom connector and candidate ring atoms)
-        - Sg section colored uniformly (with Sg:label annotated on bonds)
-        - R-groups ([*]) temporarily replaced with carbon while preserving atomLabel
-
-    Returns placeholder image with diagnostic text on failure to keep grid aligned.
-    """
+    """Render a CXSMILES string into a 2D PIL Image via unified ``render_2d_structure``."""
     placeholder = Image.new("RGB", image_size, (245, 245, 245))
-    if not cxsmiles:
+    if not cxsmiles or not isinstance(cxsmiles, str) or not cxsmiles.strip():
         return _annotate_placeholder(placeholder, "<empty CXSMILES>")
 
-    mol = _safe_parse_molecule(cxsmiles)
-    if mol is None:
-        return _annotate_placeholder(placeholder, "RDKit failed to parse CXSMILES")
-
-    cxsmiles = _drop_invalid_sections(cxsmiles, mol)
-    mol = _safe_parse_molecule(cxsmiles)
-    if mol is None:
-        return _annotate_placeholder(placeholder, "Parsing failed after cleaning")
-
-    # Temporarily convert * to C so R-group atomLabel renders cleanly
-    for atom in mol.GetAtoms():
-        if atom.GetSymbol() == "*":
-            atom.SetAtomicNum(6)
-
-    if show_atom_indices:
-        for atom in mol.GetAtoms():
-            atom.SetProp("atomNote", str(atom.GetIdx()))
-
-    palette = [(c[0], c[1], c[2], alpha) for c in colormaps["Accent"].colors]
-    color_idx = 0
-    highlights = defaultdict(list)
-
-    # m: section
-    if "|" in cxsmiles:
-        for section in _TOKENIZER.parse_sections(cxsmiles.split("|")[1]):
-            if not section.startswith("m:"):
-                continue
-            ms = _TOKENIZER.parse_m_section(section)
-            connector = int(ms[1])
-            ring_atoms = [int(idx) for idx in ms[2:] if idx != "."]
-            color = palette[color_idx % len(palette)]
-            highlights[connector].append(color)
-            for r in ring_atoms:
-                highlights[r].append(color)
-            color_idx += 1
-
-    # Sg section (using RDKit parsed SubstanceGroups)
-    for sgroup in Chem.rdchem.GetMolSubstanceGroups(mol):
-        color = palette[color_idx % len(palette)]
-        for atom_idx in sgroup.GetAtoms():
-            highlights[int(atom_idx)].append(color)
-        sg_label = sgroup.GetProp("LABEL") if sgroup.HasProp("LABEL") else ""
-        for bond_idx in sgroup.GetBonds():
-            bond = mol.GetBondWithIdx(int(bond_idx))
-            existing = bond.GetProp("bondNote") if bond.HasProp("bondNote") else ""
-            bond.SetProp("bondNote", (existing + f" Sg:{sg_label}").strip())
-        color_idx += 1
-
     try:
-        drawer = rdMolDraw2D.MolDraw2DCairo(image_size[0], image_size[1])
-        drawer.DrawMoleculeWithHighlights(mol, "", dict(highlights), {}, {}, {})
-        drawer.FinishDrawing()
-        png_bytes = drawer.GetDrawingText()
-        img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
+        ir = normalize_to_visual_ir(cxsmiles, mode="standard_2d", is_gt=True)
+        if ir.mol is None:
+            return _annotate_placeholder(placeholder, "RDKit failed to parse CXSMILES")
+        img = render_2d_structure(
+            ir,
+            mode="standard_2d",
+            size=image_size,
+            show_atom_indices=show_atom_indices,
+            output_format="pil",
+        )
         return ImageOps.contain(img, image_size)
     except Exception as exc:
         return _annotate_placeholder(placeholder, f"Rendering failed: {exc}")

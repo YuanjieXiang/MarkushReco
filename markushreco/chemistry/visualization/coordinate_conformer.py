@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from rdkit import Chem
 
 from .atom_normalizer import normalize_atom_dict, parse_charged_element
+from .markush_svg_overlay import extract_position_variations, extract_repeating_units
 from .valence_guard import detach_pos_var_bonds_safe, sanitize_mol_safe
 
 log = logging.getLogger(__name__)
@@ -103,6 +104,23 @@ def build_mol_with_coordinates(
             atom_idx_map[i] = idx
             coords[idx] = (float(a.get("x", 0.0)), float(a.get("y", 0.0)))
 
+        # Precompute atom degrees so wedge/dash bond tips always originate at the higher-degree chiral center
+        atom_deg: Dict[int, int] = {}
+        for b in bonds:
+            if isinstance(b, (list, tuple)) and len(b) >= 2:
+                u0, v0 = b[0], b[1]
+            elif isinstance(b, dict):
+                ep0 = b.get("endpoint_atoms", (b.get("source", b.get("u", 0)), b.get("target", b.get("v", 1))))
+                u0, v0 = ep0[0], ep0[1]
+            else:
+                continue
+            try:
+                ui0, vi0 = int(u0), int(v0)
+                atom_deg[ui0] = atom_deg.get(ui0, 0) + 1
+                atom_deg[vi0] = atom_deg.get(vi0, 0) + 1
+            except (TypeError, ValueError):
+                continue
+
         # Build chemical bonds
         for b in bonds:
             if isinstance(b, (list, tuple)) and len(b) >= 2:
@@ -123,22 +141,32 @@ def build_mol_with_coordinates(
 
             if u_i in atom_idx_map and v_i in atom_idx_map and u_i != v_i:
                 ru, rv = atom_idx_map[u_i], atom_idx_map[v_i]
+                is_dash = (ord_i == 6) or ("dash" in b_str) or ("hash" in b_str)
+                is_wedge = (not is_dash) and ((ord_i == 5) or ("wedge" in b_str) or ("solid" in b_str))
+                # Orient stereo bond so BeginAtom (narrow tip) is the chiral center (higher degree)
+                if (is_dash or is_wedge) and atom_deg.get(v_i, 0) > atom_deg.get(u_i, 0):
+                    ru, rv = rv, ru
                 if not rw.GetBondBetweenAtoms(ru, rv):
                     b_type = BOND_TYPE_MAP.get(ord_i, Chem.BondType.SINGLE)
                     rw.AddBond(ru, rv, b_type)
                     b_obj = rw.GetBondBetweenAtoms(ru, rv)
                     if b_obj is not None:
-                        if ord_i == 5 or "wedge" in b_str or "solid" in b_str:
-                            b_obj.SetBondDir(Chem.BondDir.BEGINWEDGE)
-                        elif ord_i == 6 or "dash" in b_str or "hash" in b_str:
+                        if is_dash:
                             b_obj.SetBondDir(Chem.BondDir.BEGINDASH)
+                        elif is_wedge:
+                            b_obj.SetBondDir(Chem.BondDir.BEGINWEDGE)
                     if ord_i == 4:
                         rw.GetAtomWithIdx(ru).SetIsAromatic(True)
                         rw.GetAtomWithIdx(rv).SetIsAromatic(True)
 
         # Extract position variations & repeat units if not explicitly provided
-        effective_pos_vars = pos_vars if pos_vars is not None else mol_dict.get("position_variations", [])
-        effective_repeat_units = repeat_units if repeat_units is not None else mol_dict.get("repeat_units", [])
+        raw_cx = str(mol_dict.get("cxsmiles") or mol_dict.get("smiles") or "").strip()
+        effective_pos_vars = list(pos_vars) if pos_vars is not None else list(mol_dict.get("position_variations") or [])
+        effective_repeat_units = list(repeat_units) if repeat_units is not None else list(mol_dict.get("repeat_units") or [])
+        if not effective_pos_vars and "m:" in raw_cx:
+            effective_pos_vars = extract_position_variations(mol_dict, raw_cx)
+        if not effective_repeat_units and "Sg:n:" in raw_cx:
+            effective_repeat_units = extract_repeating_units(mol_dict, raw_cx)
 
         # Map atom indices in pos_vars
         mapped_pos_vars: List[Dict[str, Any]] = []
@@ -223,8 +251,16 @@ def build_mol_with_coordinates(
             mol.SetProp("_markush_pos_vars", json.dumps(mapped_pos_vars))
         if effective_repeat_units:
             mol.SetProp("_markush_repeat_units", json.dumps(effective_repeat_units))
+        if raw_cx:
+            mol.SetProp("_raw_cxsmiles", raw_cx)
 
         mol = sanitize_mol_safe(mol)
+        if mapped_pos_vars and not mol.HasProp("_markush_pos_vars"):
+            mol.SetProp("_markush_pos_vars", json.dumps(mapped_pos_vars))
+        if effective_repeat_units and not mol.HasProp("_markush_repeat_units"):
+            mol.SetProp("_markush_repeat_units", json.dumps(effective_repeat_units))
+        if raw_cx and not mol.HasProp("_raw_cxsmiles"):
+            mol.SetProp("_raw_cxsmiles", raw_cx)
         if mol.GetNumConformers() > 0:
             try:
                 Chem.AssignChiralTypesFromBondDirs(mol)

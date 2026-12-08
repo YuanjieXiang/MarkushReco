@@ -8,6 +8,10 @@ import re
 from rdkit import Chem
 from markushreco.eval.markush_graph import split_cxsmiles
 from markushreco.core.constants.abbreviations import CSV_ABBREVIATIONS_MAP
+from markushreco.eval.anchor_normalizer import (
+    normalize_unlabeled_stick_anchors,
+    normalize_placeholder_carbon_anchors,
+)
 
 _M_SEC_RE = re.compile(r"m:(\d+):([0-9.]+)")
 _M_PART_RE = re.compile(r"m:(\d+):([0-9.]+)")
@@ -298,107 +302,6 @@ def expand_all_superatoms_in_cxsmiles(cxsmiles: str, max_rounds: int = 5) -> str
     return cur
 
 
-@lru_cache(maxsize=2048)
-def normalize_unlabeled_stick_anchors(cxsmiles: str, to_wildcard: bool = True) -> str | None:
-    """Normalize degree-1 unlabeled dummy anchors for variable-position groups (m: block).
-
-    In benchmark ground truths, variable-position unlabeled sticks (e.g. methyl)
-    are inconsistently represented across ChemAxon versions: some use '*' (atomic_num 0)
-    for the ring-side dummy anchor, while others use 'C' (atomic_num 6).
-    This function unifies the anchor representation for fair topological graph matching.
-    """
-    if not cxsmiles or not isinstance(cxsmiles, str) or "|" not in cxsmiles:
-        return None
-    core, ext = split_cxsmiles(cxsmiles)
-    if not ext or "m:" not in ext:
-        return None
-
-    m_matches = list(_M_SEC_RE.finditer(ext))
-    if not m_matches:
-        return None
-
-    params = Chem.SmilesParserParams()
-    params.removeHs = False
-    mol = Chem.MolFromSmiles(core, params)
-    if mol is None:
-        return None
-
-    dollar_match = _DOLLAR_SEC_RE.search(ext)
-    labels = dollar_match.group(1).split(";") if dollar_match else []
-
-    target_atomic_num = 0 if to_wildcard else 6
-    target_anchors = set()
-
-    for m in m_matches:
-        anc_idx = int(m.group(1))
-        cands = set(int(x) for x in m.group(2).split(".") if x)
-        if anc_idx >= mol.GetNumAtoms():
-            continue
-        anc_atom = mol.GetAtomWithIdx(anc_idx)
-        if len(anc_atom.GetBonds()) == 1:
-            other_idx = anc_atom.GetBonds()[0].GetOtherAtomIdx(anc_idx)
-            if other_idx not in cands:
-                other_atom = mol.GetAtomWithIdx(other_idx)
-                other_lbl = labels[other_idx] if other_idx < len(labels) else ""
-                anc_lbl = labels[anc_idx] if anc_idx < len(labels) else ""
-                # Only when anchor has NO label, and neighbor is an UNLABELED CARBON
-                if (not anc_lbl or anc_lbl.upper() in ("*", "[*]", "_AP")) and (not other_lbl) and other_atom.GetSymbol() == "C":
-                    if anc_atom.GetAtomicNum() in (0, 6) and anc_atom.GetAtomicNum() != target_atomic_num:
-                        target_anchors.add(anc_idx)
-
-    if not target_anchors:
-        return None
-
-    rw = Chem.RWMol(mol)
-    for idx in target_anchors:
-        rw.GetAtomWithIdx(idx).SetAtomicNum(target_atomic_num)
-
-    try:
-        canonical_core = Chem.MolToSmiles(rw)
-        order_prop = rw.GetProp("_smilesAtomOutputOrder")
-        order_ints = [int(x) for x in order_prop.strip("[]").split(",") if x.strip()]
-        smi_map = {orig_i: canon_i for canon_i, orig_i in enumerate(order_ints)}
-    except Exception:
-        return None
-
-    new_ext_parts = []
-    for part in ext.split(","):
-        if part.startswith("$") and part.endswith("$"):
-            lbl_list = part[1:-1].split(";")
-            new_labels = [""] * len(order_ints)
-            for orig_i, lbl in enumerate(lbl_list):
-                if orig_i in smi_map and smi_map[orig_i] < len(new_labels):
-                    new_labels[smi_map[orig_i]] = lbl
-            new_ext_parts.append("$" + ";".join(new_labels) + "$")
-        elif part.startswith("m:"):
-            m_m = _M_PART_RE.match(part)
-            if m_m:
-                a_idx = int(m_m.group(1))
-                r_idxs = [int(x) for x in m_m.group(2).split(".") if x]
-                if a_idx in smi_map and all(r in smi_map for r in r_idxs):
-                    new_a = smi_map[a_idx]
-                    new_r = sorted(smi_map[r] for r in r_idxs)
-                    new_ext_parts.append(f"m:{new_a}:{'.'.join(map(str, new_r))}")
-                else:
-                    new_ext_parts.append(part)
-            else:
-                new_ext_parts.append(part)
-        elif part.startswith("Sg:"):
-            sg_m = _SG_PART_COLON_RE.match(part)
-            if sg_m:
-                prefix = sg_m.group(1)
-                sg_atoms = [int(x) for x in sg_m.group(2).split(",") if x]
-                suffix = sg_m.group(3)
-                new_sg_atoms = sorted(smi_map[x] for x in sg_atoms if x in smi_map)
-                new_ext_parts.append(f"{prefix}{','.join(map(str, new_sg_atoms))}{suffix}")
-            else:
-                new_ext_parts.append(part)
-        else:
-            new_ext_parts.append(part)
-
-    return f"{canonical_core} |{','.join(new_ext_parts)}|"
-
-
 def markush_equal_with_superatom_fairness(gt_cx: str, pred_cx: str, remove_stereo: bool = True):
     """Fair superatom equivalence test: verify isomorphism after bidirectional/unidirectional expansion and anchor normalization."""
     from markushreco.eval.markush_graph import markush_graph_equal
@@ -431,7 +334,7 @@ def markush_equal_with_superatom_fairness(gt_cx: str, pred_cx: str, remove_stere
         if res_pred.equal and res_pred.valid_gt and res_pred.valid_pred:
             return res_pred
 
-    # 4. Position variation virtual anchor normalization (* and C equivalence)
+    # 4. Position variation virtual anchor normalization (* and C equivalence, placeholder pruning)
     norm_pred_star = normalize_unlabeled_stick_anchors(pred_cx, to_wildcard=True)
     if norm_pred_star:
         res_norm = markush_graph_equal(gt_cx, norm_pred_star, remove_stereo=remove_stereo)
@@ -449,6 +352,28 @@ def markush_equal_with_superatom_fairness(gt_cx: str, pred_cx: str, remove_stere
         res_norm = markush_graph_equal(norm_gt_star, norm_pred_star, remove_stereo=remove_stereo)
         if res_norm.equal and res_norm.valid_gt and res_norm.valid_pred:
             return res_norm
+
+    # Check placeholder carbon pruning on pred (*C. -> *.)
+    pruned_pred = normalize_placeholder_carbon_anchors(pred_cx)
+    if pruned_pred:
+        res_pruned = markush_graph_equal(gt_cx, pruned_pred, remove_stereo=remove_stereo)
+        if res_pruned.equal and res_pruned.valid_gt and res_pruned.valid_pred:
+            return res_pruned
+        if exp_gt != gt_cx:
+            res_pruned_exp = markush_graph_equal(exp_gt, pruned_pred, remove_stereo=remove_stereo)
+            if res_pruned_exp.equal and res_pruned_exp.valid_gt and res_pruned_exp.valid_pred:
+                return res_pruned_exp
+
+    # Check placeholder carbon pruning on gt (*C. -> *.)
+    pruned_gt = normalize_placeholder_carbon_anchors(gt_cx)
+    if pruned_gt:
+        res_pruned = markush_graph_equal(pruned_gt, pred_cx, remove_stereo=remove_stereo)
+        if res_pruned.equal and res_pruned.valid_gt and res_pruned.valid_pred:
+            return res_pruned
+        if exp_pred != pred_cx:
+            res_pruned_exp = markush_graph_equal(pruned_gt, exp_pred, remove_stereo=remove_stereo)
+            if res_pruned_exp.equal and res_pruned_exp.valid_gt and res_pruned_exp.valid_pred:
+                return res_pruned_exp
 
     # 5. Repeat unit default subscript normalization (:ht and :n:ht equivalence)
     if "Sg:" in gt_cx or "Sg:" in pred_cx:

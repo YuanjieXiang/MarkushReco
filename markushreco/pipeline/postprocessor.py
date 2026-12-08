@@ -32,7 +32,7 @@ from markushreco.markush import (
     extract_brackets_and_repeat_units,
 )
 from markushreco.chemistry.serialization.convert2cxsmiles import convert_to_cxsmiles
-from markushreco.pipeline.universal_repair import has_markush_features
+from markushreco.pipeline.universal_repair import apply_universal_repairs, has_markush_features
 from markushreco.pipeline.attach_matcher import match_attach_polygons_to_terminal_atoms
 from markushreco.vision.adapters.molscribe import fix_molscribe_nc_misrecognition
 from markushreco.chemistry.variations.fragment_filter import filter_noise_fragments as _filter_noise_fragments
@@ -85,6 +85,14 @@ def postprocess_mol_pred(
     """Master orchestrator executing default processing, multimodal corrections, and Markush integration."""
     # Stage 1: Default Postprocessing + Chemical Heuristics (pure single-molecule rules)
     shape = orig_img.shape[:2] if orig_img is not None else None
+    mol_pred, universal_stats = apply_universal_repairs(
+        mol_pred,
+        image_shape=shape,
+        dedup_coincident_atoms_flag=dedup_coincident_atoms,
+        dedup_thr_px=dedup_thr_px,
+        filter_noise_fragments_flag=False,
+        normalize_explicit_hydrogen_flag=normalize_explicit_hydrogen,
+    )
     mol_pred = MolRecognition.default_postprocess(
         mol_pred,
         img_rgb=orig_img,
@@ -114,7 +122,10 @@ def postprocess_mol_pred(
         mol_pred["attachment_points"] = []
         if isinstance(mol_pred, dict):
             from markushreco.corrections import CorrectionStats
-            mol_pred["_correction_stats"] = CorrectionStats().model_dump()
+            dumped = CorrectionStats().model_dump()
+            dumped.update(universal_stats)
+            mol_pred["_correction_stats"] = dumped
+            mol_pred["_repair_stats"] = dumped
         return mol_pred, [], [], {}, []
 
     # Stage 2: Multimodal Corrections (OCR text competition & wavy cleavage snapping)
@@ -137,7 +148,10 @@ def postprocess_mol_pred(
         text_det_result=text_det_result,
     )
     if isinstance(mol_pred, dict):
-        mol_pred["_correction_stats"] = stats.model_dump()
+        dumped = stats.model_dump()
+        dumped.update(universal_stats)
+        mol_pred["_correction_stats"] = dumped
+        mol_pred["_repair_stats"] = dumped
 
     # Stage 3: Markush Structure Integration (Brackets, Crossing Bonds, Position Variations)
     mol_pred, repeat_units, pos_variations, attachment_points = MarkushIntegrator.integrate(

@@ -23,11 +23,20 @@ logger = logging.getLogger(__name__)
 _RE_PREFIX_DIGITS = re.compile(r"^(\d+)(.+)$")
 
 
+class NormalizedAttachmentResult(tuple):
+    """Backward-compatible result tuple supporting 2-element unpacking and normalized_count."""
+
+    def __new__(cls, mol_pred: Dict[str, Any], valid_aps: List[Dict[str, Any]], normalized_count: int = 0):
+        obj = super().__new__(cls, (mol_pred, valid_aps))
+        obj.normalized_count = normalized_count
+        return obj
+
+
 def normalize_atom_labels_and_attachments(
     mol_pred: Dict[str, Any],
     attachment_points: List[Dict[str, Any]],
     normalize_r_labels: bool = True,
-) -> Tuple[Dict[str, Any], List[Dict[str, Any]], int]:
+) -> NormalizedAttachmentResult:
     """Standardize atom symbols and attachment labels.
 
     1. Strip leading digits (e.g. 1R1 -> R1, 1* -> *, 1R -> R) if enabled;
@@ -35,12 +44,12 @@ def normalize_atom_labels_and_attachments(
     3. Degree guard: if atom is marked _AP/AP but degree != 1, fall back to carbon 'C';
     4. Filter attachment_points list, pruning invalid points with degree != 1 or OCR-overridden atoms.
 
-    :return: (mol_pred, valid_attachment_points, normalized_r_count)
+    :return: NormalizedAttachmentResult (mol_pred, valid_attachment_points) with .normalized_count
     """
     atoms = mol_pred.get("atoms", [])
     bonds = mol_pred.get("bonds", [])
     if not atoms:
-        return mol_pred, [], 0
+        return NormalizedAttachmentResult(mol_pred, [], 0)
 
     atom_degrees = [0] * len(atoms)
     for b in bonds:
@@ -136,7 +145,7 @@ def normalize_atom_labels_and_attachments(
             if inner_lbl:
                 a["label"] = inner_lbl
 
-    return mol_pred, valid_aps, normalized_count
+    return NormalizedAttachmentResult(mol_pred, valid_aps, normalized_count)
 
 
 class WavyRectifier:
@@ -170,9 +179,10 @@ class WavyRectifier:
             )
             stats.wavy_lines_snapped += len(raw_aps)
 
-        mol_pred, valid_aps, norm_count = normalize_atom_labels_and_attachments(
+        res = normalize_atom_labels_and_attachments(
             mol_pred, raw_aps, normalize_r_labels=self.config.normalize_r_labels
         )
-        stats.r_labels_normalized += norm_count
+        mol_pred, valid_aps = res
+        stats.r_labels_normalized += getattr(res, "normalized_count", 0)
 
         return mol_pred, valid_aps, stats

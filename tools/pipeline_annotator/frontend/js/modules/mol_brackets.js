@@ -6,20 +6,21 @@
 (function (window) {
   'use strict';
 
+  // Unified Purple palette for Repeat Unit brackets & enclosed atoms (distinct from Blue position variations)
   const GROUP_COLORS = [
-    '#8b5cf6', // 1: 紫罗兰
-    '#06b6d4', // 2: 青空蓝 (高对比成对色)
-    '#10b981', // 3: 翡翠绿
-    '#f59e0b', // 4: 琥珀黄
-    '#ec4899', // 5: 魅惑粉
-    '#3b82f6', // 6: 科技蓝
-    '#84cc16', // 7: 柠檬绿
-    '#f97316', // 8: 活力橙
+    '#7d5ba6', // 1: Unified Purple
+    '#6b4a94', // 2: Deep Purple
+    '#8b5cf6', // 3: Soft Violet
+    '#9333ea', // 4: Vivid Purple
+    '#a855f7', // 5: Lavender Purple
+    '#5b3e82', // 6: Muted Plum
+    '#7c3aed', // 7: Royal Purple
+    '#6d28d9', // 8: Dark Violet
   ];
 
   function getGroupColor(gid) {
     const g = parseInt(gid) || 1;
-    return GROUP_COLORS[(g - 1) % GROUP_COLORS.length] || '#8b5cf6';
+    return GROUP_COLORS[(g - 1) % GROUP_COLORS.length] || '#7d5ba6';
   }
 
   function hexToRgba(hex, alpha) {
@@ -30,23 +31,11 @@
   }
 
   function getPolygonBBox(polygon) {
-    if (!polygon || polygon.length === 0) {
-      return { minX: 0, minY: 0, maxX: 0, maxY: 0, cx: 0, cy: 0, width: 0, height: 0 };
+    // 包围盒唯一实现在 MolBracketRegion（先于本文件加载），此处只做转发以免两套算法漂移
+    if (window.MolBracketRegion && window.MolBracketRegion.polygonBBox) {
+      return window.MolBracketRegion.polygonBBox(polygon);
     }
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const pt of polygon) {
-      if (pt[0] < minX) minX = pt[0];
-      if (pt[0] > maxX) maxX = pt[0];
-      if (pt[1] < minY) minY = pt[1];
-      if (pt[1] > maxY) maxY = pt[1];
-    }
-    return {
-      minX, minY, maxX, maxY,
-      cx: (minX + maxX) / 2,
-      cy: (minY + maxY) / 2,
-      width: maxX - minX,
-      height: maxY - minY,
-    };
+    return { minX: 0, minY: 0, maxX: 0, maxY: 0, cx: 0, cy: 0, width: 0, height: 0 };
   }
 
   function isPointInPolygon(x, y, polygon) {
@@ -69,92 +58,64 @@
 
     /**
      * 计算某括号组所涵盖的内含原子集合 (Contained Atoms)
-     * 优先复用后端/拓扑已识别的 repeat_units 连通图；若无则通过双门跨度与连通子图广度搜索确定完整片段
+     * 几何优先：括号是用户此刻的编辑意图，实时解析才不会被历史 repeat_units 误导；
+     * 仅在括号缺少多边形等几何失效时，才回退到 group_id 精确匹配的语义重复单元。
      */
-    getContainedAtomsForBracketGroup(brackets, atoms, groupId, repeatUnits = null, bonds = null) {
-      const contained = new Set();
-      if (!atoms || atoms.length === 0) return contained;
+    getContainedAtomsForBracketGroup(brackets, atoms, groupId, repeatUnits = null, bonds = null, bracketIdx = null) {
+      if (!atoms || atoms.length === 0) return new Set();
 
-      // 1. 优先使用语义层已判定的完整连通重复单元 (Ground Truth / Topological Inside Atoms)
-      if (Array.isArray(repeatUnits) && repeatUnits.length > 0) {
-        const ru = repeatUnits.find(u => (u.group_id || 1) === groupId) || repeatUnits[0];
+      if (window.MolBracketRegion && Array.isArray(brackets) && brackets.length > 0) {
+        const region = window.MolBracketRegion.getContainedAtoms(brackets, atoms, groupId, bonds, bracketIdx);
+        if (region && region.size > 0) return region;
+      }
+
+      const contained = new Set();
+      if (Array.isArray(repeatUnits)) {
+        const ru = repeatUnits.find(u => (u.group_id || 1) === groupId);
         const insideList = ru ? (ru.inside_atoms || ru.atom_indices) : null;
-        if (Array.isArray(insideList) && insideList.length > 0) {
+        if (Array.isArray(insideList)) {
           insideList.forEach(idx => {
             const num = parseInt(idx, 10);
             if (!isNaN(num) && num >= 0 && num < atoms.length) contained.add(num);
           });
-          if (contained.size > 0) return contained;
         }
       }
-
-      if (!brackets || brackets.length === 0) return contained;
-
-      const left = brackets.find(b => (b.group_id || 1) === groupId && b.type === 'left');
-      const right = brackets.find(b => (b.group_id || 1) === groupId && b.type === 'right');
-
-      if (!left || !right || !left.polygon || !right.polygon) {
-        return contained;
-      }
-
-      const bboxL = getPolygonBBox(left.polygon);
-      const bboxR = getPolygonBBox(right.polygon);
-      const isHoriz = Math.abs(bboxR.cx - bboxL.cx) >= Math.abs(bboxR.cy - bboxL.cy);
-
-      // 2. 种子节点判定 (门跨度内切点)
-      const seedAtoms = [];
-      const leftBound = Math.min(bboxL.cx, bboxR.cx) - 15;
-      const rightBound = Math.max(bboxL.cx, bboxR.cx) + 15;
-      const topBound = Math.min(bboxL.cy, bboxR.cy) - 15;
-      const bottomBound = Math.max(bboxL.cy, bboxR.cy) + 15;
-
-      for (let i = 0; i < atoms.length; i++) {
-        const a = atoms[i];
-        if (!a) continue;
-        const inGate = isHoriz
-          ? (a.x >= leftBound && a.x <= rightBound)
-          : (a.y >= topBound && a.y <= bottomBound);
-        if (inGate) {
-          seedAtoms.push(i);
-          contained.add(i);
-        }
-      }
-
-      // 3. 沿连通图扩展，保证完整连通子图段全部高亮
-      if (Array.isArray(bonds) && seedAtoms.length > 0) {
-        const adj = new Map();
-        for (const b of bonds) {
-          const u = Array.isArray(b) ? b[0] : (b.u !== undefined ? b.u : b.atom1);
-          const v = Array.isArray(b) ? b[1] : (b.v !== undefined ? b.v : b.atom2);
-          if (u === undefined || v === undefined) continue;
-          if (!adj.has(u)) adj.set(u, []);
-          if (!adj.has(v)) adj.set(v, []);
-          adj.get(u).push(v);
-          adj.get(v).push(u);
-        }
-
-        const queue = [...seedAtoms];
-        const visited = new Set(seedAtoms);
-        while (queue.length > 0) {
-          const curr = queue.shift();
-          const neighbors = adj.get(curr) || [];
-          for (const nb of neighbors) {
-            if (visited.has(nb)) continue;
-            const nbAtom = atoms[nb];
-            if (!nbAtom) continue;
-            const beyondOuter = isHoriz
-              ? (nbAtom.x < Math.min(bboxL.minX, bboxR.minX) - 25 || nbAtom.x > Math.max(bboxL.maxX, bboxR.maxX) + 25)
-              : (nbAtom.y < Math.min(bboxL.minY, bboxR.minY) - 25 || nbAtom.y > Math.max(bboxL.maxY, bboxR.maxY) + 25);
-            if (!beyondOuter) {
-              visited.add(nb);
-              contained.add(nb);
-              queue.push(nb);
-            }
-          }
-        }
-      }
-
       return contained;
+    },
+
+    /**
+     * 为新画的括号分配 group_id：新的一对永远自增，绝不与前一组共用。
+     * - 左括号：一律 maxGid + 1 开启新基团（绝不因"仍有括号处于选中态"而复用上一对）
+     * - 右括号：补齐最近的、尚无右括号的那一组（显式选中且该组还没有右括号时优先）
+     * - 下标：跟随选中括号，否则归入最近一个还没有下标的组
+     */
+    nextGroupId(brackets, bType, selectedIdx = null) {
+      const list = Array.isArray(brackets) ? brackets : [];
+      const gidOf = b => ((b && (b.group_id || 1)) || 1);
+      const maxGid = list.reduce((m, b) => (b ? Math.max(m, gidOf(b)) : m), 0);
+      const groupHas = (gid, type) => list.some(b => b && b.type === type && gidOf(b) === gid);
+      const selected = (selectedIdx !== null && selectedIdx !== undefined) ? list[selectedIdx] : null;
+      const selGid = selected ? gidOf(selected) : null;
+
+      if (bType === 'left') return maxGid + 1;
+
+      if (bType === 'right') {
+        if (selGid !== null && !groupHas(selGid, 'right')) return selGid;
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const b = list[i];
+          if (b && b.type === 'left' && !groupHas(gidOf(b), 'right')) return gidOf(b);
+        }
+        return selGid !== null ? selGid : maxGid + 1;
+      }
+
+      if (selGid !== null) return selGid;
+      if (bType === 'subscript') {
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const b = list[i];
+          if (b && !groupHas(gidOf(b), 'subscript')) return gidOf(b);
+        }
+      }
+      return maxGid + 1;
     },
 
     /**
@@ -296,16 +257,26 @@
           this.drawSubscriptBadge(ctx, scale, b.text, b.group_id || 1, bbox.maxX + 3 / scale, bbox.maxY - 4 / scale, isSel);
         }
 
-        // 选中时绘制顶点把手与变换边框
+        // 选中时绘制把手与变换边框（矩形括号：4 个角 + 4 条边中点）
         if (isSel) {
+          const shape = window.MolBracketShape ? window.MolBracketShape.handlePoints(b.polygon, scale) : null;
           const vSize = 6 / scale;
           ctx.fillStyle = '#ffffff';
           ctx.strokeStyle = '#2563eb';
           ctx.lineWidth = 1.5 / scale;
-          for (let k = 0; k < b.polygon.length; k++) {
-            const pt = b.polygon[k];
-            ctx.fillRect(pt[0] - vSize / 2, pt[1] - vSize / 2, vSize, vSize);
-            ctx.strokeRect(pt[0] - vSize / 2, pt[1] - vSize / 2, vSize, vSize);
+          const cornerPts = shape ? shape.corners : b.polygon.map(pt => ({ x: pt[0], y: pt[1] }));
+          for (const pt of cornerPts) {
+            ctx.fillRect(pt.x - vSize / 2, pt.y - vSize / 2, vSize, vSize);
+            ctx.strokeRect(pt.x - vSize / 2, pt.y - vSize / 2, vSize, vSize);
+          }
+          if (shape) {
+            const eSize = 3 / scale;
+            for (const pt of shape.edges) {
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, eSize, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
           }
 
           ctx.strokeStyle = '#2563eb';
@@ -335,7 +306,7 @@
       ctx.restore();
     },
 
-    hitTestBracketHandles(bracket, worldX, worldY, scale) {
+    hitTestBracketHandles(bracket, worldX, worldY, scale, options) {
       if (!bracket || !bracket.polygon || bracket.polygon.length < 3) return null;
       const bbox = getPolygonBBox(bracket.polygon);
       const rSq = (8 / scale) ** 2;
@@ -344,7 +315,14 @@
       const rotY = bbox.minY - 20 / scale;
       if ((bbox.cx - worldX) ** 2 + (rotY - worldY) ** 2 <= rSq) return 'rot';
 
-      // 2. 顶点把手
+      // 2. 矩形模式：4 个角 + 4 条边中点（按矩形缩放，不会拖成梯形）
+      //    Alt 键强制走顶点模式，便于临时自由变形
+      if (window.MolBracketShape && !(options && options.forceVertex)) {
+        const rectHandle = window.MolBracketShape.hitHandle(bracket.polygon, worldX, worldY, scale);
+        if (rectHandle) return rectHandle;
+      }
+
+      // 3. 顶点把手
       for (let k = 0; k < bracket.polygon.length; k++) {
         const pt = bracket.polygon[k];
         if ((pt[0] - worldX) ** 2 + (pt[1] - worldY) ** 2 <= rSq) return `vertex_${k}`;

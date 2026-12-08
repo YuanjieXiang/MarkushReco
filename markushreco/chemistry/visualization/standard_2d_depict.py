@@ -21,6 +21,8 @@ from rdkit.Geometry import Point3D
 # Enable Schrödinger's CoordGen layout engine to prevent bridged macrocycle/biaryl ring collapses (e.g. Case #91)
 rdDepictor.SetPreferCoordGen(True)
 
+from .markush_svg_overlay import resolve_full_target_ring_atoms
+from .ring_edge_allocator import allocate_ring_edges
 from .valence_guard import detach_pos_var_bonds_safe, sanitize_mol_safe
 
 log = logging.getLogger(__name__)
@@ -48,8 +50,19 @@ def compute_coords_safe(mol: Chem.Mol, clear_confs: bool = True) -> None:
     legacy depictor if degenerate zero-length bonds or layout errors occur."""
     if mol is None or mol.GetNumAtoms() == 0:
         return
+
+    # Check for extreme degenerate ring network (e.g. malformed model output with > 12 fused rings)
+    # CoordGen has exponential template-matching complexity and freezes indefinitely in C++ on > 12 rings.
+    use_coordgen = True
     try:
-        rdDepictor.SetPreferCoordGen(True)
+        Chem.FastFindRings(mol)
+        if mol.GetRingInfo().NumRings() > 12:
+            use_coordgen = False
+    except Exception:
+        use_coordgen = False
+
+    try:
+        rdDepictor.SetPreferCoordGen(use_coordgen)
         rdDepictor.Compute2DCoords(mol, clearConfs=clear_confs)
         conf = mol.GetConformer() if mol.GetNumConformers() > 0 else None
         has_zero_bond = False
@@ -60,7 +73,7 @@ def compute_coords_safe(mol: Chem.Mol, clear_confs: bool = True) -> None:
                 if math.hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4:
                     has_zero_bond = True
                     break
-        if has_zero_bond:
+        if has_zero_bond and use_coordgen:
             rdDepictor.SetPreferCoordGen(False)
             rdDepictor.Compute2DCoords(mol, clearConfs=True)
     except Exception:
@@ -278,6 +291,31 @@ def arrange_variable_positions_standard_2d(
         rw_clean.RemoveBond(u, v)
 
     final_mol = rw_clean.GetMol()
+
+    # Align single-atom variable-position anchors perpendicular to open ring edge midpoints
+    conf_edge = final_mol.GetConformer() if final_mol.GetNumConformers() > 0 else None
+    if conf_edge is not None:
+        all_pv_sub_atoms: Set[int] = set()
+        for cands_key, pvs_in_ring in by_ring.items():
+            full_ring = resolve_full_target_ring_atoms(final_mol, cands_key) or list(cands_key)
+            for pv in pvs_in_ring:
+                all_pv_sub_atoms |= _extract_substituent_subgraph(final_mol, int(pv["anchor_idx"]), set(full_ring))
+        b_lens = [
+            math.hypot(
+                conf_edge.GetAtomPosition(b.GetBeginAtomIdx()).x - conf_edge.GetAtomPosition(b.GetEndAtomIdx()).x,
+                conf_edge.GetAtomPosition(b.GetBeginAtomIdx()).y - conf_edge.GetAtomPosition(b.GetEndAtomIdx()).y,
+            )
+            for b in final_mol.GetBonds()
+        ]
+        med_len = sorted(b_lens)[len(b_lens) // 2] if b_lens else 1.5
+        for cands_key, pvs_in_ring in by_ring.items():
+            full_ring = resolve_full_target_ring_atoms(final_mol, cands_key) or list(cands_key)
+            allocs = allocate_ring_edges(final_mol, full_ring, pvs_in_ring, all_pv_sub_atoms)
+            for pv, (mx, my), (nx, ny) in allocs:
+                anc = int(pv["anchor_idx"])
+                sub_g = _extract_substituent_subgraph(final_mol, anc, set(full_ring))
+                if len(sub_g) == 1:
+                    conf_edge.SetAtomPosition(anc, Point3D(mx + 1.05 * med_len * nx, my + 1.05 * med_len * ny, 0.0))
 
     # Aromaticity & Kekulize Preservation Guard
     try:

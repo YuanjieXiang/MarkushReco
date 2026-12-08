@@ -75,6 +75,16 @@
 
     async recalcStructuredMarkush(app, box, options = {}) {
       if (!box || !window.API?.extractStructuredMarkush) return;
+      const p = this._doRecalcStructuredMarkush(app, box, options);
+      this._pendingRecalcPromise = p;
+      try {
+        return await p;
+      } finally {
+        if (this._pendingRecalcPromise === p) this._pendingRecalcPromise = null;
+      }
+    },
+
+    async _doRecalcStructuredMarkush(app, box, options = {}) {
       const { useLlm = false, forceRule = false, container = null } = options;
       if (!useLlm && !forceRule && box.markush_manual_override && Array.isArray(box.markush_entries)) {
         if (container) this.renderMarkushSection(container, app, box);

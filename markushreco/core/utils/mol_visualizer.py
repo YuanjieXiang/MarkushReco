@@ -184,7 +184,7 @@ def visualize_mol_graph(
     # 3.5. Position variation candidate dashed lines
     pos_variations = prediction.get("position_variations") or []
     if pos_variations:
-        pv_color = BOND_COLORS_BGR[4]  # Purple (#7c3aed in BGR)
+        pv_color = (235, 99, 37)  # Unified Blue (#2563eb in BGR)
         existing_bond_pairs = set()
         for b in bonds:
             if isinstance(b, (list, tuple)) and len(b) >= 2:
@@ -256,8 +256,43 @@ def visualize_mol_graph(
     return canvas
 
 
+def render_image_overlay(
+    image: Union[Image.Image, np.ndarray],
+    data: Any,
+    bond_color: Optional[Tuple[int, int, int]] = None,
+    double_bond_dist: float = 3.2,
+    bond_thickness: int = 2,
+    on_white_canvas: bool = False,
+    output_format: str = "bgr",
+    save_path: Optional[Union[str, Path]] = None,
+    **kwargs: Any,
+) -> Union[np.ndarray, Image.Image, str]:
+    """Unified pixel-coordinate overlay renderer (Core Renderer #2) with multi-format export."""
+    if isinstance(data, dict):
+        pred_dict = data
+    elif hasattr(data, "raw_graph") and isinstance(data.raw_graph, dict):
+        pred_dict = data.raw_graph
+    elif hasattr(data, "to_pred"):
+        pred_dict = data.to_pred()
+    else:
+        pred_dict = {}
+
+    bgr = visualize_mol_graph(
+        image=image,
+        prediction=pred_dict,
+        bond_color=bond_color,
+        double_bond_dist=double_bond_dist,
+        bond_thickness=bond_thickness,
+        on_white_canvas=on_white_canvas,
+        **kwargs,
+    )
+    from markushreco.chemistry.visualization.format_exporter import export_bgr_as
+    return export_bgr_as(bgr, output_format=output_format, save_path=save_path)
+
+
 __all__ = [
     "visualize_mol_graph",
+    "render_image_overlay",
     "_to_bgr",
     "BOND_COLORS_BGR",
     "_BOND_COLORS_BGR",

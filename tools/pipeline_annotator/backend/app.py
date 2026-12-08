@@ -117,7 +117,13 @@ async def gatekeeper_middleware(request: Request, call_next):
                     "role": "guest",
                 },
             )
-    return await call_next(request)
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/js/") or path.startswith("/css/") or path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
 
 
 @app.exception_handler(RequestValidationError)

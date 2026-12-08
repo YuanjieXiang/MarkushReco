@@ -62,21 +62,36 @@ def generate_gallery_html(samples_data: List[Dict[str, Any]], output_path: Path)
     """生成具有自适应多布局、单列显隐、搜索与阶段差异遥测的单页 HTML 画廊。"""
     html = render_stage_gallery_html(samples_data)
     for p in [output_path, GALLERY_DIR / "index.html", LOCAL_GALLERY_DIR / "index.html"]:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(html)
-        print(f"[+] 画廊页面已成功生成: {p}", flush=True)
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(html)
+            print(f"[+] 画廊页面已成功生成: {p}", flush=True)
+        except Exception:
+            pass
 
 
-def load_benchmark_samples(workspace: Path) -> List[Dict[str, Any]]:
-    """加载公开基准数据集样本 (Journal 49 + USPTO 74 + IP5 878 = 1001)。"""
+def load_benchmark_samples(
+    workspace: Path,
+    target_dataset: Optional[str] = None,
+    gt_filename: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """加载公开基准数据集样本 (Journal 49 + USPTO 74 + IP5 878 = 1001, 或指定自定义数据集)。"""
     raw_samples = []
-    for ds in ["journal", "uspto_markush", "ip5"]:
-        gt_file = workspace / "data" / "benchmark" / ds / "gt.csv"
-        pred_file = workspace / "experiments" / "eval" / f"{ds}_v3.csv"
+    datasets = [target_dataset] if target_dataset else ["journal", "uspto_markush", "ip5"]
+    for ds in datasets:
+        if gt_filename:
+            gt_file = workspace / "data" / "benchmark" / ds / gt_filename
+        else:
+            gt_file = workspace / "data" / "benchmark" / ds / "gt.csv"
+            if not gt_file.exists():
+                gt_file = workspace / "data" / "benchmark" / ds / "gt_tier1.csv"
+        pred_file = workspace / "experiments" / "runs" / "predict" / f"{ds}_pred.csv"
+        if not pred_file.exists():
+            pred_file = workspace / "experiments" / "eval" / f"{ds}_v3.csv"
         if not pred_file.exists():
             pred_file = workspace / "experiments" / "eval" / f"{ds}_v3_new.csv"
-        gt_dict = MarkushEvaluator._load_csv(gt_file)
+        gt_dict = MarkushEvaluator._load_csv(gt_file) if gt_file.exists() else {}
         pred_dict = MarkushEvaluator._load_csv(pred_file) if pred_file.exists() else {}
         for name, gt_cx in gt_dict.items():
             raw_samples.append({
@@ -124,6 +139,7 @@ def run_stage_analysis_gallery(
     specific_names: Optional[List[str]] = None,
     force: bool = False,
     force_model: bool = False,
+    gt_filename: Optional[str] = None,
 ):
     """构建 Markush 四阶段切片与标准对比画廊 (纯内存即时流转，零后处理旧缓存)。"""
     print("=" * 70, flush=True)
@@ -133,7 +149,7 @@ def run_stage_analysis_gallery(
     GALLERY_IMG_DIR.mkdir(parents=True, exist_ok=True)
     LOCAL_IMG_DIR.mkdir(parents=True, exist_ok=True)
 
-    raw_samples = load_benchmark_samples(WORKSPACE)
+    raw_samples = load_benchmark_samples(WORKSPACE, target_dataset=target_dataset, gt_filename=gt_filename)
     print(f"[+] 从 data/benchmark 加载了 {len(raw_samples)} 个全集基准样本", flush=True)
 
     selected_samples = select_samples(raw_samples, specific_names, target_dataset, max_samples)
@@ -236,7 +252,8 @@ def run_stage_analysis_gallery(
 def main():
     parser = argparse.ArgumentParser(description="Build 4-stage slice analysis gallery with unified chemistry depiction")
     parser.add_argument("--max_samples", type=int, default=0, help="Max samples (0 = all)")
-    parser.add_argument("--dataset", type=str, default=None, help="Filter by dataset (journal, uspto_markush, ip5)")
+    parser.add_argument("--dataset", type=str, default=None, help="Filter by dataset (journal, uspto_markush, ip5, molrecbench_markush)")
+    parser.add_argument("--gt_filename", type=str, default=None, help="Specific GT CSV filename (e.g. gt.csv, gt_tier1.csv)")
     parser.add_argument("--specific", type=str, nargs="+", default=None, help="Specific sample name(s) to process")
     parser.add_argument("--force", action="store_true", help="Force regenerate slices even if cached")
     parser.add_argument("--force_model", action="store_true", help="Force rerun deep learning models (ignore raw model cache)")
@@ -248,6 +265,7 @@ def main():
         specific_names=args.specific,
         force=args.force,
         force_model=args.force_model,
+        gt_filename=args.gt_filename,
     )
 
 

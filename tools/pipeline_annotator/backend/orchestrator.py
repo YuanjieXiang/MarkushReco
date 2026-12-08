@@ -1,7 +1,7 @@
 """Unified Task Orchestrator (TaskOrchestrator): Prerequisite Gate, Speculative Window, Diamond DAG, Relation Join."""
 import logging
 from typing import Any, List, Optional
-from tools.pipeline_annotator.backend import session_pacing as pacing
+from tools.pipeline_annotator.backend import scheduler_core, session_pacing as pacing
 from tools.pipeline_annotator.backend.scheduler import PRIORITY_NORMAL
 from tools.pipeline_annotator.backend.schemas import StageName, StageStatus, TaskStatus
 from tools.pipeline_annotator.backend.stage_graph import (
@@ -21,19 +21,25 @@ class TaskOrchestrator:
     """Unified orchestrator: manages precondition gating, stages 2/3 diamond parallelism, fast relation merge, and 3-page prefetch window"""
 
     @staticmethod
+    def archive_empty_task(
+        engine: Any, task_id: str, active_stages: Optional[List[str]] = None
+    ) -> bool:
+        """Archive an empty-separator task and mark its downstream stages SKIPPED."""
+        return scheduler_core.archive_empty_task(engine, task_id, active_stages=active_stages)
+
+    @staticmethod
     def resolve_executable_stage(engine: Any, task_id: str, requested_stage: str, active_stages: List[str]) -> Optional[str]:
         """Precondition gating: redirects to separator if incomplete; auto-archives if no molecule boxes detected."""
         if requested_stage != StageName.SEPARATOR.value and StageName.SEPARATOR.value in active_stages:
             sep_rec = engine.storage.get_stage_record(task_id, StageName.SEPARATOR.value)
             sep_status = sep_rec.get("status") if sep_rec else StageStatus.PENDING.value
-            sep_data = engine.storage.load_stage_data(task_id, StageName.SEPARATOR.value, prefer_confirmed=True)
-            if sep_data is None and sep_status not in _READY_STATUSES:
-                log.info(f"Orchestrator: Redirecting {task_id}:{requested_stage} -> separator")
+            if sep_status not in _READY_STATUSES:
+                log.info(f"Orchestrator: Redirecting {task_id}:{requested_stage} -> separator (sep_status={sep_status})")
                 return StageName.SEPARATOR.value
+            sep_data = engine.storage.load_stage_data(task_id, StageName.SEPARATOR.value, prefer_confirmed=True)
             boxes = sep_data.get("boxes", []) if sep_data else []
             if not boxes and sep_status != StageStatus.SKIPPED.value:
-                if getattr(engine, "auto_archive_empty", True):
-                    engine.storage.set_task_archived(task_id, True)
+                TaskOrchestrator.archive_empty_task(engine, task_id, active_stages)
                 return None
 
         if requested_stage in (StageName.DOC.value, StageName.DOC_LAYOUT.value, StageName.DOC_OCR.value) and StageName.MOL.value in active_stages:

@@ -196,19 +196,15 @@ class MarkushMolecule:
         )
 
     def draw_svg(self, size: Tuple[int, int] = (400, 400)) -> str:
-        """Generate high-quality SVG vector graphic depiction."""
+        """Generate high-quality SVG vector graphic depiction via unified ``render_2d_structure``."""
         try:
-            from markushreco.chemistry.visualization.depict_engine import render_markush_structure
+            from markushreco.chemistry.visualization import render_2d_structure
             inp = self.to_dict() if (self.atoms and self.bonds) else (self.cxsmiles or self.smiles)
             if not inp:
                 return ""
-            return str(render_markush_structure(inp, size=size, output_format="svg"))
+            return str(render_2d_structure(inp, mode="standard_2d", size=size, output_format="svg"))
         except Exception:
-            try:
-                from markushreco.chemistry.depict import render_2d_svg
-                return render_2d_svg(self.cxsmiles or self.smiles or self.to_rdkit(sanitize=False), size=size)
-            except Exception:
-                return ""
+            return ""
 
     def prune_placeholders(self) -> "MarkushMolecule":
         """Prune in-ring placeholder carbon atoms if position variations are present."""

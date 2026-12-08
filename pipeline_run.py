@@ -212,7 +212,7 @@ def main():
     # 2. CLI arguments override config
     if args.eval_mode:
         config["connect_position_variations"] = False
-        config["prune_placeholders"] = False
+        config["prune_placeholders"] = True
         config["include_occupied_ring_atoms"] = True
         config["expand_superatoms"] = False
         logger.info("==> [Evaluation Mode Activated] Enforcing benchmark evaluation specs (aligned with IP5/USPTO/Journal)")

@@ -362,17 +362,10 @@
       }
     },
 
-    returnToWorkbench(maybeApp) {
+    async returnToWorkbench(maybeApp) {
       const app = resolveApp(maybeApp);
       if (!app || typeof app.switchStage !== 'function') return;
-      if (app.molEditor && app.currentStageData?.molecules?.[app.selectedMolIndex]) {
-        const curMol = app.currentStageData.molecules[app.selectedMolIndex];
-        const savedLocked = curMol.locked;
-        Object.assign(curMol, app.molEditor.getData());
-        if (savedLocked !== undefined) curMol.locked = savedLocked;
-        if (!app.stageData) app.stageData = {};
-        app.stageData.mol = app.currentStageData;
-      }
+      if (window.StageMolWriteback?.persistPendingMol) await window.StageMolWriteback.persistPendingMol(app);
       const active = app.currentSession?.active_stages || [];
       const fallback = active.includes('doc') ? 'doc' : (active.includes('doc_ocr') ? 'doc_ocr' : 'separator');
       return app.switchStage(window._returnWorkbenchStage || fallback);
