@@ -9,7 +9,7 @@
 
 Official implementation of **MarkushReco**, an optical chemical structure recognition (OCSR) framework for Markush structures in chemical patents and medicinal chemistry literature.
 
-MarkushReco decouples coordinate-preserving 2D molecular graph perception from deterministic geometric and chemical-valence reconstruction. Instead of flattening 2D diagrams into coordinate-free 1D token sequences, the pipeline runs three perception modules (`MolScribe-Markush` ~88M, `MarkushElem-OBB` based on `YOLOv11m-OBB` ~20.9M, and `PP-OCRv6` ~10M; ~120M parameters in total) followed by planar ray-casting, valence-conservation checks, and cut-edge restricted graph search. It outputs standard ChemAxon **CXSMILES** covering substituent variations, cross-ring position variations (`m:`), and bracketed frequency variations (`Sg:n:`), while retaining atom-level 2D pixel coordinates for 1:1 overlay verification (`tools/pipeline_annotator/`) and full-page document extraction prototypes.
+MarkushReco decouples coordinate-preserving 2D molecular graph perception from deterministic geometric and chemical-valence reconstruction. Instead of flattening 2D diagrams into coordinate-free 1D token sequences, the pipeline runs three perception modules (`MolScribe-Markush` ~88M, `MarkushElem-OBB` based on `YOLOv11m-OBB` ~20.9M, and `PP-OCRv6 Small Rec` ~5.2M; ~114M parameters in total) followed by planar ray-casting, valence-conservation checks, and cut-edge restricted graph search. It outputs standard ChemAxon **CXSMILES** covering substituent variations, cross-ring position variations (`m:`), and bracketed frequency variations (`Sg:n:`), while retaining atom-level 2D pixel coordinates for 1:1 overlay verification (`tools/pipeline_annotator/`) and full-page document parsing workflows.
 
 ## Benchmark Results
 
@@ -20,8 +20,9 @@ Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning
 | MarkushGrapher-2 | 44.57 | 47.95 | 59.82 | 62.6 / 31.0 / 32.1 / 21.6 | 7.74 / 58.6 |
 | MarkushGlyph | 45.74 | 44.90 | 62.32 | 72.3 / 29.5 / 26.4 / 21.0 | 7.55 / 56.3 |
 | MolParser-Mobile V2 | 50.34 | 53.47 | 61.88 | 50.4 / 35.4 / 36.2 / 25.8 | 7.46 / 61.7 |
-| **MarkushReco (Ours)** | **65.70** | **63.31** | **77.47** | **80.3 / 70.5 / 66.7 / 47.4** | **3.77 / 77.0** |
+| **MarkushReco (Ours)** | **66.47** | **63.38** | **77.42** | **80.2 / 69.5 / 66.3 / 51.0** | **3.77 / 77.0** |
 
+- MarkushReco ranks first on all six evaluation subsets under both Strict Graph Match and Subgraph Score, with exact two-sided paired McNemar's tests confirming $p < 10^{-51}$ against all three baselines on the pooled 5,637 benchmark ($p < 10^{-26}$ on the 1,001-sample Markush-Dense union); differentiated margin-padded and constrained-vocabulary subscript decoding achieves **58.6%** Frequency-Subscript $F_1$ and **51.0%** Frequency-Overall $F_1$ (nearly $2\times$ the runner-up at 25.8%).
 - Median Human Edit Distance (HED) is **0.0 operations** across all 5,637 figures, with **77.0%** of predictions requiring at most two edits and severe failures ($>5$ edits) reduced to **14.8%**.
 - End-to-end inference on the 5,024 MolRecBench-Wild figures takes **1,436.86 s** (`0.286 s/image`, `3.50 images/s`) on a single 12 GB NVIDIA GeForce RTX 3060 GPU.
 - Ground-truth tables (`data/benchmark/*/gt.csv`) and per-model prediction files (`experiments/eval/*.csv`) are included for reproduction.
@@ -43,7 +44,7 @@ huggingface-cli download yuanjier/MarkushReco molScribe_markush.pth yolo_obb_v2.
 | Markush-RFG (118,539 graphs) | [yuanjier/MarkushRFG](https://huggingface.co/datasets/yuanjier/MarkushRFG) | CC BY-NC-SA 4.0 | Coordinate-aligned fine-tuning corpus |
 | MolScribe (base architecture & 1m680k init) | [thomas0809/MolScribe](https://github.com/thomas0809/MolScribe) | MIT | Molecular graph perception backbone |
 | Ultralytics YOLOv11m-OBB | [ultralytics/ultralytics](https://github.com/ultralytics/ultralytics) | AGPL-3.0 | Oriented Markush-element detector |
-| PP-OCRv6 (ONNX) | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 | Localized short-text OCR |
+| PP-OCRv6 Small Rec (ONNX) | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 | Localized short-text OCR (~5.2M) |
 | MolDetv2 (optional Tier 2) | [dptech-corp/MolParser](https://github.com/dptech-corp/MolParser) | Apache-2.0 | Full-page molecular region detection |
 | SoMarkAI/OXR (optional Tier 2) | [SoMarkAI/OXR](https://github.com/SoMarkAI/OXR) | OXR License | D-FINE document layout analysis |
 | OPSIN (optional Tier 2) | [dan2097/opsin](https://github.com/dan2097/opsin) | MIT | IUPAC name-to-SMILES fallback |
@@ -67,7 +68,7 @@ python -m markushreco.cli assets install
 huggingface-cli download yuanjier/MarkushReco molScribe_markush.pth yolo_obb_v2.pt --local-dir experiments/ckpts
 ```
 
-### Tier 2: Full-Page Document Extraction Prototype (Optional)
+### Tier 2: Full-Page Document Parsing Workflow (Optional)
 
 ```bash
 pip install -r requirements-doc.txt -c constraints.txt
@@ -105,7 +106,7 @@ with MarkushRecognizer() as recognizer:
 | Command | Script | Function |
 | :--- | :--- | :--- |
 | `markush-reco` | [pipeline_run.py](pipeline_run.py) | Single and batch Markush OCSR inference (`--save_vis`, `--batch_size`) |
-| `markush-doc` | [run_document_pipeline.py](run_document_pipeline.py) | Prototype six-stage full-page document extraction (`-i page.png -o out/`) |
+| `markush-doc` | [run_document_pipeline.py](run_document_pipeline.py) | Six-stage full-page document parsing workflow (`-i page.png -o out/`) |
 | `markush-ui` | [tools/pipeline_annotator/run.py](tools/pipeline_annotator/run.py) | Web-based 1:1 overlay verification workbench (`--port 8788`) |
 | `markush-eval` | [tools/evaluate.py](tools/evaluate.py) | Unified four-source benchmark evaluation (`--gt`, `--pred`) |
 
@@ -132,14 +133,14 @@ MarkushReco/
 ├── requirements.txt             # Core Tier 1 dependencies
 ├── requirements-doc.txt         # Optional Tier 2 document dependencies
 ├── pipeline_run.py              # Single/batch Markush OCSR CLI
-├── run_document_pipeline.py     # Prototype full-page document extraction CLI
+├── run_document_pipeline.py     # Full-page document parsing workflow CLI
 ├── configs/                     # Pipeline and asset YAML configurations
 ├── markushreco/                 # Core package
 │   ├── api/                     # MarkushRecognizer facade and builders
 │   ├── chemistry/               # Cheminformatics core, variations, OPSIN bridge, rendering
 │   ├── core/                    # Geometry utilities, contracts, asset manager
 │   ├── eval/                    # Strict Graph Match, Scaffold InChI, Entity F1, and HED evaluators
-│   ├── pipeline/                # Post-processing modules and document prototype stages
+│   ├── pipeline/                # Post-processing modules and document workflow stages
 │   └── vision/                  # Model wrappers (MolScribe-Markush, MarkushElem-OBB, PP-OCRv6)
 ├── tools/                       # Standalone evaluation CLI and 1:1 verification workbench
 │   ├── evaluate.py              # Unified benchmark evaluator

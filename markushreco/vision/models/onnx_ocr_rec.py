@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -24,6 +24,10 @@ from markushreco.core.utils.onnx_gpu import (
 )
 
 logger = logging.getLogger(__name__)
+
+SUBSCRIPT_ALLOWED_CHARS: FrozenSet[str] = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+~,. "
+)
 
 
 def load_character_dict(dict_path: str | Path) -> List[str]:
@@ -115,6 +119,7 @@ class NativeTextRecognizerONNX:
 
         chars = load_character_dict(dict_path)
         self.character = ["blank"] + chars + [" "]
+        self._allowed_mask_cache: Dict[FrozenSet[str], np.ndarray] = {}
         outputs = self.session.get_outputs()
         classes = outputs[0].shape[-1]
         if isinstance(classes, int) and classes != len(self.character):
@@ -122,16 +127,37 @@ class NativeTextRecognizerONNX:
                 f"OCR CTC output has {classes} classes but dictionary requires {len(self.character)}"
             )
 
+    def _get_allowed_mask(self, allowed_chars: Optional[AbstractSet[str]]) -> Optional[np.ndarray]:
+        if not allowed_chars:
+            return None
+        key = frozenset(allowed_chars)
+        mask = self._allowed_mask_cache.get(key)
+        if mask is None:
+            mask = np.zeros(len(self.character), dtype=bool)
+            mask[0] = True  # Preserve CTC blank token
+            for idx, ch in enumerate(self.character):
+                if idx > 0 and ch in key:
+                    mask[idx] = True
+            self._allowed_mask_cache[key] = mask
+        return mask
+
     def _resize_norm_img(self, img: np.ndarray, max_wh_ratio: float) -> np.ndarray:
         return resize_text_recognition_image(
             img, max_wh_ratio, (self.img_c, self.img_h, self.img_w)
         )
 
-    def _decode(self, pred: np.ndarray) -> Tuple[str, float]:
+    def _decode(
+        self,
+        pred: np.ndarray,
+        allowed_mask: Optional[np.ndarray] = None,
+    ) -> Tuple[str, float]:
         if pred.ndim != 2 or pred.shape[1] != len(self.character):
             raise ValueError(
                 f"Unexpected OCR CTC output shape: {pred.shape}; expected (*, {len(self.character)})"
             )
+        if allowed_mask is not None:
+            pred = pred.copy()
+            pred[:, ~allowed_mask] = -1e9
         idx = pred.argmax(axis=1)
         prob = pred.max(axis=1)
         selection = np.ones(len(idx), dtype=bool)
@@ -139,7 +165,7 @@ class NativeTextRecognizerONNX:
         selection &= idx != 0
         chars = [self.character[i] for i in idx[selection]]
         text = "".join(chars)
-        conf = float(prob[selection].mean()) if selection.any() else 1.0
+        conf = float(prob[selection].mean()) if selection.any() else 0.0
         return text, conf
 
     def __call__(
@@ -148,6 +174,7 @@ class NativeTextRecognizerONNX:
         tqdm_enable: bool = False,
         tqdm_desc: str = "OCR-rec Predict",
         tqdm_progress_bar: Optional[Any] = None,
+        allowed_chars: Optional[AbstractSet[str]] = None,
     ) -> Tuple[List[Tuple[str, float]], float]:
         if not img_list:
             return [], 0.0
@@ -157,6 +184,7 @@ class NativeTextRecognizerONNX:
         width_list = [img.shape[1] / float(max(1, img.shape[0])) for img in img_list]
         indices = np.argsort(np.array(width_list))
         rec_res: List[Tuple[str, float]] = [("", 0.0)] * img_num
+        allowed_mask = self._get_allowed_mask(allowed_chars)
 
         batch_num = max(1, self.rec_batch_num)
         for beg in range(0, img_num, batch_num):
@@ -172,9 +200,14 @@ class NativeTextRecognizerONNX:
             preds = self.session.run(None, {self.input_name: batch_tensor})[0]
 
             for i, idx in enumerate(batch_indices):
-                rec_res[idx] = self._decode(preds[i])
+                rec_res[idx] = self._decode(preds[i], allowed_mask=allowed_mask)
 
         return rec_res, time.perf_counter() - t0
 
 
-__all__ = ["NativeTextRecognizerONNX", "load_character_dict", "resize_text_recognition_image"]
+__all__ = [
+    "NativeTextRecognizerONNX",
+    "SUBSCRIPT_ALLOWED_CHARS",
+    "load_character_dict",
+    "resize_text_recognition_image",
+]

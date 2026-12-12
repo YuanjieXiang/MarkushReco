@@ -9,7 +9,7 @@
 
 **MarkushReco** 是面向化学专利与药物化学文献中复杂马库什结构的光学化学结构识别（OCSR）框架。
 
-系统将保留二维原子坐标的分子图像感知与确定性几何-化学重构解耦，避免将二维分子图压平为一维无坐标字符序列。感知前端由三个模块组成：`MolScribe-Markush`（约 88M）、基于 `YOLOv11m-OBB` 的 `MarkushElem-OBB`（约 20.9M）以及 `PP-OCRv6`（约 10M），合计约 120M 参数；后端结合平面射线求交、价态守恒校验与割边受限图搜索，直接输出标准 ChemAxon **CXSMILES**（覆盖取代基变异、跨环位置变异 `m:` 与括号频率变异 `Sg:n:`），同时完整保留原子级二维像素坐标，用于 1:1 原位交互核验工作台（`tools/pipeline_annotator/`）及整页文档抽取原型流程。
+系统将保留二维原子坐标的分子图像感知与确定性几何-化学重构解耦，避免将二维分子图压平为一维无坐标字符序列。感知前端由三个模块组成：`MolScribe-Markush`（约 88M）、基于 `YOLOv11m-OBB` 的 `MarkushElem-OBB`（约 20.9M）以及 `PP-OCRv6 Small Rec`（约 5.2M），合计约 114M 参数；后端结合平面射线求交、价态守恒校验与割边受限图搜索，直接输出标准 ChemAxon **CXSMILES**（覆盖取代基变异、跨环位置变异 `m:` 与括号频率变异 `Sg:n:`），同时完整保留原子级二维像素坐标，用于 1:1 原位交互核验工作台（`tools/pipeline_annotator/`）及整页文档解析工作流。
 
 ## 基准评测结果
 
@@ -20,8 +20,9 @@
 | MarkushGrapher-2 | 44.57 | 47.95 | 59.82 | 62.6 / 31.0 / 32.1 / 21.6 | 7.74 / 58.6 |
 | MarkushGlyph | 45.74 | 44.90 | 62.32 | 72.3 / 29.5 / 26.4 / 21.0 | 7.55 / 56.3 |
 | MolParser-Mobile V2 | 50.34 | 53.47 | 61.88 | 50.4 / 35.4 / 36.2 / 25.8 | 7.46 / 61.7 |
-| **MarkushReco（本文）** | **65.70** | **63.31** | **77.47** | **80.3 / 70.5 / 66.7 / 47.4** | **3.77 / 77.0** |
+| **MarkushReco（本文）** | **66.47** | **63.38** | **77.42** | **80.2 / 69.5 / 66.3 / 51.0** | **3.77 / 77.0** |
 
+- MarkushReco 在全部六个评测子集的严格图同构与子图重叠两项协议上均位列第一，精确双侧 McNemar 配对检验在 5,637 全集上相对三款基线均达到 $p < 10^{-51}$（1,001 例马库什密集子集均 $p < 10^{-26}$）；结合针对极小角标的留白预处理与受限字符集解码，频率角标 $F_1$ 达到 **58.6%**、频率综合 $F_1$ 达到 **51.0%**（接近次优基线 25.8% 的两倍）。
 - 在 5,637 幅测试图像上，人工编辑距离（HED）中位数为 **0.0 步**，**77.0%** 的结果最多需 2 步微调即可完全修正，重度错误（$>5$ 步）比例降至 **14.8%**。
 - 在单张 12 GB NVIDIA GeForce RTX 3060 上，端到端处理 5,024 幅 MolRecBench-Wild 图像耗时 **1,436.86 s**（平均 `0.286 s/图`，吞吐 `3.50 图/秒`）。
 - 仓库内置四源真值表（`data/benchmark/*/gt.csv`）与各模型预测结果（`experiments/eval/*.csv`），可直接复现评测指标。
@@ -43,7 +44,7 @@ huggingface-cli download yuanjier/MarkushReco molScribe_markush.pth yolo_obb_v2.
 | Markush-RFG（118,539 图） | [yuanjier/MarkushRFG](https://huggingface.co/datasets/yuanjier/MarkushRFG) | CC BY-NC-SA 4.0 | 坐标对齐的真实分子微调语料 |
 | MolScribe（基础架构与 1m680k 权重） | [thomas0809/MolScribe](https://github.com/thomas0809/MolScribe) | MIT | 分子图感知主干网络 |
 | Ultralytics YOLOv11m-OBB | [ultralytics/ultralytics](https://github.com/ultralytics/ultralytics) | AGPL-3.0 | 定向马库什图元检测器 |
-| PP-OCRv6（ONNX） | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 | 局部短文本识别 |
+| PP-OCRv6 Small Rec（ONNX） | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 | 局部短文本识别（约 5.2M） |
 | MolDetv2（可选 Tier 2） | [dptech-corp/MolParser](https://github.com/dptech-corp/MolParser) | Apache-2.0 | 整页分子区域检测 |
 | SoMarkAI/OXR（可选 Tier 2） | [SoMarkAI/OXR](https://github.com/SoMarkAI/OXR) | OXR License | D-FINE 文档版面分析 |
 | OPSIN（可选 Tier 2） | [dan2097/opsin](https://github.com/dan2097/opsin) | MIT | IUPAC 命名转 SMILES 回退 |
@@ -67,7 +68,7 @@ python -m markushreco.cli assets install
 huggingface-cli download yuanjier/MarkushReco molScribe_markush.pth yolo_obb_v2.pt --local-dir experiments/ckpts
 ```
 
-### Tier 2：整页文档抽取原型（可选）
+### Tier 2：整页文档解析工作流（可选）
 
 ```bash
 pip install -r requirements-doc.txt -c constraints.txt
@@ -105,7 +106,7 @@ with MarkushRecognizer() as recognizer:
 | 命令 | 对应脚本 | 说明 |
 | :--- | :--- | :--- |
 | `markush-reco` | [pipeline_run.py](pipeline_run.py) | 单图与批量马库什 OCSR 推理（`--save_vis`, `--batch_size`） |
-| `markush-doc` | [run_document_pipeline.py](run_document_pipeline.py) | 六阶段整页文档抽取原型（`-i page.png -o out/`） |
+| `markush-doc` | [run_document_pipeline.py](run_document_pipeline.py) | 六阶段整页文档解析工作流（`-i page.png -o out/`） |
 | `markush-ui` | [tools/pipeline_annotator/run.py](tools/pipeline_annotator/run.py) | 1:1 原位叠加交互核验工作台（`--port 8788`） |
 | `markush-eval` | [tools/evaluate.py](tools/evaluate.py) | 四源基准统一评测脚本（`--gt`, `--pred`） |
 
@@ -132,14 +133,14 @@ MarkushReco/
 ├── requirements.txt             # 核心 Tier 1 依赖
 ├── requirements-doc.txt         # 可选 Tier 2 文档抽取依赖
 ├── pipeline_run.py              # 单图/批量马库什 OCSR 入口
-├── run_document_pipeline.py     # 整页文档抽取原型入口
+├── run_document_pipeline.py     # 整页文档解析工作流入口
 ├── configs/                     # 流水线与资产 YAML 配置
 ├── markushreco/                 # 核心算法包
 │   ├── api/                     # MarkushRecognizer 公共接口与构建器
 │   ├── chemistry/               # 化学信息学核心、变异解析、OPSIN 桥接与渲染
 │   ├── core/                    # 平面几何、数据契约与资产管理
 │   ├── eval/                    # 严格图匹配、母核 InChI、实体 F1 与 HED 评测器
-│   ├── pipeline/                # 后处理重构模块与文档抽取原型阶段
+│   ├── pipeline/                # 后处理重构模块与文档工作流阶段
 │   └── vision/                  # 模型封装（MolScribe-Markush, MarkushElem-OBB, PP-OCRv6）
 ├── tools/                       # 独立评测脚本与 1:1 交互核验工作台
 │   ├── evaluate.py              # 四源统一评测脚本

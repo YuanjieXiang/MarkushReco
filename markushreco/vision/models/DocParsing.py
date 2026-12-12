@@ -81,10 +81,8 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
         instance = cls(config)
         # ONNX GPU bootstrap: CUDA libraries must be preloaded before ORT session creation
         gpu_ready = enable_mineru_onnx_cuda()
-        try:
-            from mineru.model.ocr.pp_ocr_v6_onnx import TextRecognizerONNX
-        except ImportError:
-            from markushreco.vision.models.onnx_ocr_rec import NativeTextRecognizerONNX as TextRecognizerONNX
+        # Use unified native ONNX recognizer so constrained CTC masking works consistently
+        from markushreco.vision.models.onnx_ocr_rec import NativeTextRecognizerONNX as TextRecognizerONNX
 
         onnx_path, yml_path = _resolve_onnx_rec_paths(config.model_path)
         if not onnx_path or not yml_path:
@@ -152,8 +150,12 @@ class OnnxTextRecEngine(BaseTextRecognitionModel):
             is_empty_mask.append(False)
             np_imgs.append(mat)
 
-        # Call TextRecognizerONNX inference: returns ([(text, score), ...], elapsed)
-        rec_res, elapsed = self.model(np_imgs)
+        # Call NativeTextRecognizerONNX inference with optional constrained CTC vocabulary
+        allowed_chars = kwargs.get("allowed_chars")
+        if allowed_chars is not None:
+            rec_res, elapsed = self.model(np_imgs, allowed_chars=allowed_chars)
+        else:
+            rec_res, elapsed = self.model(np_imgs)
         for i, is_empty in enumerate(is_empty_mask):
             if is_empty and i < len(rec_res):
                 rec_res[i] = None
