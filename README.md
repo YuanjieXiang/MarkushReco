@@ -7,13 +7,13 @@
 [![Dataset: Markush-RFG](https://img.shields.io/badge/HuggingFace-Markush--RFG-yellow.svg)](https://huggingface.co/datasets/yuanjier/MarkushRFG)
 [![Models: MarkushReco](https://img.shields.io/badge/HuggingFace-MarkushReco-orange.svg)](https://huggingface.co/yuanjier/MarkushReco)
 
-Official implementation of **MarkushReco**, an optical chemical structure recognition (OCSR) framework for Markush structures in chemical patents and medicinal chemistry literature.
+Official implementation of **MarkushReco**, an optical chemical structure recognition (OCSR) framework for Markush structures in chemical patents and academic articles.
 
-MarkushReco decouples coordinate-preserving 2D molecular graph perception from deterministic geometric and chemical-valence reconstruction. Instead of flattening 2D diagrams into coordinate-free 1D token sequences, the pipeline runs three perception modules (`MolScribe-Markush` ~88M, `MarkushElem-OBB` based on `YOLOv11m-OBB` ~20.9M, and `PP-OCRv6 Small Rec` ~5.2M; ~114M parameters in total) followed by planar ray-casting, valence-conservation checks, and cut-edge restricted graph search. It outputs standard ChemAxon **CXSMILES** covering substituent variations, cross-ring position variations (`m:`), and bracketed frequency variations (`Sg:n:`), while retaining atom-level 2D pixel coordinates for 1:1 overlay verification (`tools/pipeline_annotator/`) and full-page document parsing workflows.
+MarkushReco decouples coordinate-preserving 2D molecular graph perception from deterministic geometric and chemical-valence reconstruction. Instead of flattening 2D diagrams into coordinate-free 1D token sequences, the pipeline runs three perception modules (`MolScribe-Markush` ~88M, `MarkushElem-OBB` based on `YOLOv11m-OBB` ~20.9M, and `PP-OCRv6 Small Rec` ~5.2M; ~114M parameters in total) followed by planar ray-casting, valence-conservation checks, and cut-edge restricted graph search. It outputs standard ChemAxon **CXSMILES** covering substituent variations, cross-ring position variations (`m:`), and bracketed frequency variations (`Sg:n:`), while retaining atom-level 2D pixel coordinates for in-situ interactive verification (`tools/pipeline_annotator/`) and full-page document parsing workflows.
 
 ## Benchmark Results
 
-Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning IP5 patents ($N=878$), USPTO patents ($N=74$), a chemical journal split ($N=49$), and MolRecBench-Wild ($N=4,636$; stratified into MRB-A $1,917$, MRB-B $1,798$, and MRB-C $921$) using unified syntax adapters and shared evaluation scripts:
+Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning IP5-M ($N=878$), USPTO-M ($N=74$), Journal-M ($N=49$), and MolRecBench-Wild ($N=4,636$; stratified into MRB-A $1,917$, MRB-B $1,798$, and MRB-C $921$) using unified syntax adapters and shared evaluation scripts:
 
 | Model | Six-Subset Macro Strict Match (%) | Pooled Full (5,637) Strict Match (%) | Pooled Scaffold InChI (%) | Substituent / Position / Freq-Scope / Freq-Overall $F_1$ (%) | Mean HED / $\le 2$ Edits (%) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -22,7 +22,7 @@ Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning
 | MolParser-Mobile V2 | 50.34 | 53.47 | 61.88 | 50.4 / 35.4 / 36.2 / 25.8 | 7.46 / 61.7 |
 | **MarkushReco (Ours)** | **66.47** | **63.38** | **77.42** | **80.2 / 69.5 / 66.3 / 51.0** | **3.77 / 77.0** |
 
-- MarkushReco ranks first on all six evaluation subsets under both Strict Graph Match and Subgraph Score, with exact two-sided paired McNemar's tests confirming $p < 10^{-51}$ against all three baselines on the pooled 5,637 benchmark ($p < 10^{-26}$ on the 1,001-sample Markush-Dense union); differentiated margin-padded and constrained-vocabulary subscript decoding achieves **58.6%** Frequency-Subscript $F_1$ and **51.0%** Frequency-Overall $F_1$ (nearly $2\times$ the runner-up at 25.8%).
+- MarkushReco ranks first on all six evaluation subsets under both Strict Graph Match and Subgraph Score, with exact two-sided paired McNemar's tests confirming $p < 10^{-51}$ against all three baselines on the pooled 5,637 benchmark ($p < 10^{-26}$ on the 1,001-sample Markush-Dense union), while attaining **58.6%** Frequency-Subscript $F_1$ and **51.0%** Frequency-Overall $F_1$ (nearly $2\times$ the runner-up at 25.8%).
 - Median Human Edit Distance (HED) is **0.0 operations** across all 5,637 figures, with **77.0%** of predictions requiring at most two edits and severe failures ($>5$ edits) reduced to **14.8%**.
 - End-to-end inference on the 5,024 MolRecBench-Wild figures takes **1,436.86 s** (`0.286 s/image`, `3.50 images/s`) on a single 12 GB NVIDIA GeForce RTX 3060 GPU.
 - Ground-truth tables (`data/benchmark/*/gt.csv`) and per-model prediction files (`experiments/eval/*.csv`) are included for reproduction.
@@ -107,7 +107,7 @@ with MarkushRecognizer() as recognizer:
 | :--- | :--- | :--- |
 | `markush-reco` | [pipeline_run.py](pipeline_run.py) | Single and batch Markush OCSR inference (`--save_vis`, `--batch_size`) |
 | `markush-doc` | [run_document_pipeline.py](run_document_pipeline.py) | Six-stage full-page document parsing workflow (`-i page.png -o out/`) |
-| `markush-ui` | [tools/pipeline_annotator/run.py](tools/pipeline_annotator/run.py) | Web-based 1:1 overlay verification workbench (`--port 8788`) |
+| `markush-ui` | [tools/pipeline_annotator/run.py](tools/pipeline_annotator/run.py) | Web-based in-situ interactive verification workbench (`--port 8788`) |
 | `markush-eval` | [tools/evaluate.py](tools/evaluate.py) | Unified four-source benchmark evaluation (`--gt`, `--pred`) |
 
 ### Reproducing Benchmark Results
@@ -142,9 +142,9 @@ MarkushReco/
 │   ├── eval/                    # Strict Graph Match, Scaffold InChI, Entity F1, and HED evaluators
 │   ├── pipeline/                # Post-processing modules and document workflow stages
 │   └── vision/                  # Model wrappers (MolScribe-Markush, MarkushElem-OBB, PP-OCRv6)
-├── tools/                       # Standalone evaluation CLI and 1:1 verification workbench
-│   ├── evaluate.py              # Unified benchmark evaluator
-│   └── pipeline_annotator/      # FastAPI + HTML5 Canvas 1:1 review interface
+├── tools/                       # Standalone evaluation CLI and in-situ verification workbench
+│   ├── evaluate.py              # Four-source benchmark evaluator
+│   └── pipeline_annotator/      # FastAPI + HTML5 Canvas in-situ verification interface
 ├── tutorials/                   # Jupyter walkthroughs
 ├── data/benchmark/              # Four-source ground-truth CSVs (gt.csv)
 └── experiments/eval/            # Per-model prediction CSVs across 5,637 figures

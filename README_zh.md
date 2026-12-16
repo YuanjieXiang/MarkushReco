@@ -7,13 +7,13 @@
 [![Dataset: Markush-RFG](https://img.shields.io/badge/HuggingFace-Markush--RFG-yellow.svg)](https://huggingface.co/datasets/yuanjier/MarkushRFG)
 [![Models: MarkushReco](https://img.shields.io/badge/HuggingFace-MarkushReco-orange.svg)](https://huggingface.co/yuanjier/MarkushReco)
 
-**MarkushReco** 是面向化学专利与药物化学文献中复杂马库什结构的光学化学结构识别（OCSR）框架。
+**MarkushReco** 是面向化学专利与学术论文中复杂马库什结构的光学化学结构识别（OCSR）框架。
 
-系统将保留二维原子坐标的分子图像感知与确定性几何-化学重构解耦，避免将二维分子图压平为一维无坐标字符序列。感知前端由三个模块组成：`MolScribe-Markush`（约 88M）、基于 `YOLOv11m-OBB` 的 `MarkushElem-OBB`（约 20.9M）以及 `PP-OCRv6 Small Rec`（约 5.2M），合计约 114M 参数；后端结合平面射线求交、价态守恒校验与割边受限图搜索，直接输出标准 ChemAxon **CXSMILES**（覆盖取代基变异、跨环位置变异 `m:` 与括号频率变异 `Sg:n:`），同时完整保留原子级二维像素坐标，用于 1:1 原位交互核验工作台（`tools/pipeline_annotator/`）及整页文档解析工作流。
+系统将保留二维原子坐标的分子图像感知与确定性几何-化学重构解耦，避免将二维分子图压平为一维无坐标字符序列。感知前端由三个模块组成：`MolScribe-Markush`（约 88M）、基于 `YOLOv11m-OBB` 的 `MarkushElem-OBB`（约 20.9M）以及 `PP-OCRv6 Small Rec`（约 5.2M），合计约 114M 参数；后端结合平面射线求交、价态守恒校验与割边受限图搜索，直接输出标准 ChemAxon **CXSMILES**（覆盖取代基变异、跨环位置变异 `m:` 与括号频率变异 `Sg:n:`），同时完整保留原子级二维像素坐标，用于原位交互核验工作台（`tools/pipeline_annotator/`）及整页文档解析工作流。
 
 ## 基准评测结果
 
-在包含 **5,637 幅真实化学结构图像**的四源统一评测基准上——涵盖 IP5 专利（$N=878$）、USPTO 专利（$N=74$）、化学期刊测试集（$N=49$）及 MolRecBench-Wild（$N=4,636$，细分为 MRB-A $1,917$、MRB-B $1,798$、MRB-C $921$）——使用统一语法适配器与评测脚本的对比结果如下：
+在包含 **5,637 幅真实化学结构图像**的四源多域基准上——涵盖 IP5-M（$N=878$）、USPTO-M（$N=74$）、Journal-M（$N=49$）及 MolRecBench-Wild（$N=4,636$，细分为 MRB-A $1,917$、MRB-B $1,798$、MRB-C $921$）——使用统一语法适配器与评测脚本的对比结果如下：
 
 | 模型 | 六子集宏平均严格匹配 (%) | 全量汇总 (5,637) 严格匹配 (%) | 全量母核 InChI (%) | 取代基 / 位置 / 频率范围 / 频率整体 $F_1$ (%) | 平均 HED / $\le 2$ 步占比 (%) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -22,7 +22,7 @@
 | MolParser-Mobile V2 | 50.34 | 53.47 | 61.88 | 50.4 / 35.4 / 36.2 / 25.8 | 7.46 / 61.7 |
 | **MarkushReco（本文）** | **66.47** | **63.38** | **77.42** | **80.2 / 69.5 / 66.3 / 51.0** | **3.77 / 77.0** |
 
-- MarkushReco 在全部六个评测子集的严格图同构与子图重叠两项协议上均位列第一，精确双侧 McNemar 配对检验在 5,637 全集上相对三款基线均达到 $p < 10^{-51}$（1,001 例马库什密集子集均 $p < 10^{-26}$）；结合针对极小角标的留白预处理与受限字符集解码，频率角标 $F_1$ 达到 **58.6%**、频率综合 $F_1$ 达到 **51.0%**（接近次优基线 25.8% 的两倍）。
+- MarkushReco 在全部六个评测子集的严格图同构与子图重叠两项协议上均位列第一，精确双侧 McNemar 配对检验在 5,637 全集上相对三款基线均达到 $p < 10^{-51}$（1,001 例马库什密集子集均 $p < 10^{-26}$），频率角标 $F_1$ 达到 **58.6%**、频率综合 $F_1$ 达到 **51.0%**（接近次优基线 25.8% 的两倍）。
 - 在 5,637 幅测试图像上，人工编辑距离（HED）中位数为 **0.0 步**，**77.0%** 的结果最多需 2 步微调即可完全修正，重度错误（$>5$ 步）比例降至 **14.8%**。
 - 在单张 12 GB NVIDIA GeForce RTX 3060 上，端到端处理 5,024 幅 MolRecBench-Wild 图像耗时 **1,436.86 s**（平均 `0.286 s/图`，吞吐 `3.50 图/秒`）。
 - 仓库内置四源真值表（`data/benchmark/*/gt.csv`）与各模型预测结果（`experiments/eval/*.csv`），可直接复现评测指标。
@@ -107,7 +107,7 @@ with MarkushRecognizer() as recognizer:
 | :--- | :--- | :--- |
 | `markush-reco` | [pipeline_run.py](pipeline_run.py) | 单图与批量马库什 OCSR 推理（`--save_vis`, `--batch_size`） |
 | `markush-doc` | [run_document_pipeline.py](run_document_pipeline.py) | 六阶段整页文档解析工作流（`-i page.png -o out/`） |
-| `markush-ui` | [tools/pipeline_annotator/run.py](tools/pipeline_annotator/run.py) | 1:1 原位叠加交互核验工作台（`--port 8788`） |
+| `markush-ui` | [tools/pipeline_annotator/run.py](tools/pipeline_annotator/run.py) | 原位叠加交互核验工作台（`--port 8788`） |
 | `markush-eval` | [tools/evaluate.py](tools/evaluate.py) | 四源基准统一评测脚本（`--gt`, `--pred`） |
 
 ### 复现论文评测指标
@@ -142,9 +142,9 @@ MarkushReco/
 │   ├── eval/                    # 严格图匹配、母核 InChI、实体 F1 与 HED 评测器
 │   ├── pipeline/                # 后处理重构模块与文档工作流阶段
 │   └── vision/                  # 模型封装（MolScribe-Markush, MarkushElem-OBB, PP-OCRv6）
-├── tools/                       # 独立评测脚本与 1:1 交互核验工作台
-│   ├── evaluate.py              # 四源统一评测脚本
-│   └── pipeline_annotator/      # FastAPI + HTML5 Canvas 1:1 核验界面
+├── tools/                       # 独立评测脚本与原位交互核验工作台
+│   ├── evaluate.py              # 四源多域评测脚本
+│   └── pipeline_annotator/      # FastAPI + HTML5 Canvas 原位核验界面
 ├── tutorials/                   # Jupyter 使用示例
 ├── data/benchmark/              # 四源基准真值表（gt.csv）
 └── experiments/eval/            # 5,637 例各模型预测结果 CSV

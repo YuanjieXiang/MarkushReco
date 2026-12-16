@@ -35,10 +35,6 @@ def get_project_root() -> Path:
     if (cwd / "markushreco").exists() or (cwd / "data").exists():
         return cwd
 
-    default_root = Path("e:/Desktop/MarkushReco").resolve()
-    if default_root.exists():
-        return default_root
-
     return cwd
 
 
