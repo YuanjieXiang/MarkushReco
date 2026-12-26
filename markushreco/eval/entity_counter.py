@@ -11,6 +11,7 @@ via straightforward counting (Precision, Recall, F1):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Any, Sequence
 from rdkit import Chem
 
@@ -73,7 +74,55 @@ def _normalize_label(label: str) -> str:
     return (label or "").strip().lower()
 
 
+# Genuine Markush variable placeholders (excluding ordinary expandable superatoms such as OMe, Ph, Boc, CF3)
+_MARKUSH_VAR_RE = re.compile(
+    r"^(?:"
+    r"R\d*['′′`]*|"
+    r"R[αβγδε]|GROUP[αβγδε]|"
+    r"(?:O|N|S|CO|CO2|COO)R\d*['′]*|"
+    r"[ABDEGJLMPQTUVWXYZ]\d*['′]*|"
+    r"Ar\d*['′]*|Het\d*['′]*|Hal|Alk|EWG|EDG|LG|PG|FG|DG|"
+    r"_AP\d*|\*"
+    r")$",
+    re.IGNORECASE,
+)
 
+
+def is_markush_variable_label(label: str) -> bool:
+    """Return True if label represents a Markush variable placeholder rather than an expandable superatom."""
+    s = (label or "").strip()
+    if not s:
+        return False
+    # Exclude exact single chemical element symbols that are not generic Markush variables
+    # (Wait: B, P, S, O, N, C, F, I, H are real elements; only keep standard Markush letters + R/Ar/Het/_AP)
+    if s in {"C", "H", "N", "O", "F", "P", "S", "I", "K", "B"}:
+        return False
+    return bool(_MARKUSH_VAR_RE.match(s))
+
+
+def _filter_markush_labels(atom_labels: dict[int, str]) -> dict[int, str]:
+    """Filter CXSMILES $...$ atom_labels to genuine Markush variable placeholders."""
+    return {idx: lbl for idx, lbl in atom_labels.items() if is_markush_variable_label(lbl)}
+
+
+def _get_connector_equiv_label(graph: ParsedMarkushGraph, conn_idx: int) -> str:
+    """Normalize cross-ring position-variation connector label across single-atom `*` and two-atom `*C` sticks."""
+    if conn_idx in graph.atom_labels:
+        return _normalize_label(graph.atom_labels[conn_idx])
+    if graph.mol is None or conn_idx < 0 or conn_idx >= graph.mol.GetNumAtoms():
+        return ""
+    atom = graph.mol.GetAtomWithIdx(conn_idx)
+    nbrs = [n.GetIdx() for n in atom.GetNeighbors()]
+    # Two-atom stick convention: `*C.` where `C` is the degree-1 connector attached to labeled `*`
+    if len(nbrs) == 1:
+        nb = nbrs[0]
+        if nb in graph.atom_labels:
+            return _normalize_label(graph.atom_labels[nb])
+        nb_sym = graph.mol.GetAtomWithIdx(nb).GetSymbol()
+        if nb_sym == "*":
+            return "*"
+    sym = atom.GetSymbol()
+    return "*" if sym in ("*", "C") and len(nbrs) == 0 else sym.lower()
 
 
 def count_single_sample_entities(
@@ -82,6 +131,12 @@ def count_single_sample_entities(
 ) -> dict[str, dict[str, Any]]:
     """Count entity matches (TP, FP, FN) between a prediction and ground truth.
 
+    Fairness normalizations:
+    - Substituent variation filters `$...$` labels to genuine Markush variable placeholders
+      (excluding expandable chemical superatom abbreviations such as `-OMe`, `-Ph`, `-Boc`).
+    - Position variation equates single-atom (`*.`) and two-atom stick (`*C.`) cross-ring
+      anchor conventions when candidate ring atom sets and attached substituent labels agree.
+
     Returns:
         Dict with keys: 'substituents', 'position_variations', 'repeat_scope',
         'repeat_subscript', 'repeat_variations'.
@@ -89,7 +144,10 @@ def count_single_sample_entities(
     g_graph = parse_markush_graph(gt_cxsmiles)
     p_graph = parse_markush_graph(pred_cxsmiles) if not is_degenerate_cxsmiles(pred_cxsmiles) else None
 
-    sub_stats = EntityStats(gt_count=len(g_graph.atom_labels))
+    g_markush_labels = _filter_markush_labels(g_graph.atom_labels)
+    p_markush_labels = _filter_markush_labels(p_graph.atom_labels) if p_graph else {}
+
+    sub_stats = EntityStats(gt_count=len(g_markush_labels))
     pos_stats = EntityStats(gt_count=len(g_graph.m_sections))
     rep_stats = EntityStats(gt_count=len(g_graph.sg_sections))
     rep_scope_stats = EntityStats(gt_count=len(g_graph.sg_sections))
@@ -121,14 +179,14 @@ def count_single_sample_entities(
         }
 
     # Ground truth entity counts
-    sub_stats.gt_count = len(g_graph.atom_labels)
+    sub_stats.gt_count = len(g_markush_labels)
     pos_stats.gt_count = len(g_graph.m_sections)
     rep_stats.gt_count = len(g_graph.sg_sections)
     rep_scope_stats.gt_count = len(g_graph.sg_sections)
     rep_sub_stats.gt_count = len(g_graph.sg_sections)
 
     if p_graph is None or not p_graph.valid or p_graph.mol is None or not g_graph.valid or g_graph.mol is None:
-        sub_stats.pred_count = len(p_graph.atom_labels) if p_graph else 0
+        sub_stats.pred_count = len(p_markush_labels)
         pos_stats.pred_count = len(p_graph.m_sections) if p_graph else 0
         rep_stats.pred_count = len(p_graph.sg_sections) if p_graph else 0
         rep_scope_stats.pred_count = len(p_graph.sg_sections) if p_graph else 0
@@ -147,7 +205,7 @@ def count_single_sample_entities(
             "repeat_variations": rep_stats.to_dict(),
         }
 
-    sub_stats.pred_count = len(p_graph.atom_labels)
+    sub_stats.pred_count = len(p_markush_labels)
     pos_stats.pred_count = len(p_graph.m_sections)
     rep_stats.pred_count = len(p_graph.sg_sections)
     rep_scope_stats.pred_count = len(p_graph.sg_sections)
@@ -156,19 +214,19 @@ def count_single_sample_entities(
     # Align scaffold atoms
     g_to_p = align_markush_graphs(g_graph, p_graph)
 
-    # 1. Substituent Text / Superatoms matching
+    # 1. Substituent Variation matching (Markush variable placeholders only)
     matched_p_labels = set()
     matched_g_labels = set()
-    for g_idx, g_lbl in g_graph.atom_labels.items():
+    for g_idx, g_lbl in g_markush_labels.items():
         p_idx = g_to_p.get(g_idx)
-        if p_idx is not None and p_idx in p_graph.atom_labels:
-            p_lbl = p_graph.atom_labels[p_idx]
+        if p_idx is not None and p_idx in p_markush_labels:
+            p_lbl = p_markush_labels[p_idx]
             if _normalize_label(g_lbl) == _normalize_label(p_lbl):
                 matched_g_labels.add(g_idx)
                 matched_p_labels.add(p_idx)
 
-    rem_g = [_normalize_label(lbl) for idx, lbl in g_graph.atom_labels.items() if idx not in matched_g_labels]
-    rem_p = [_normalize_label(lbl) for idx, lbl in p_graph.atom_labels.items() if idx not in matched_p_labels]
+    rem_g = [_normalize_label(lbl) for idx, lbl in g_markush_labels.items() if idx not in matched_g_labels]
+    rem_p = [_normalize_label(lbl) for idx, lbl in p_markush_labels.items() if idx not in matched_p_labels]
     rem_tp = 0
     for g_lbl in rem_g:
         if g_lbl in rem_p:
@@ -177,17 +235,32 @@ def count_single_sample_entities(
 
     sub_stats.tp = len(matched_g_labels) + rem_tp
 
-    # 2. Position Variations (M-sections) matching
+    # 2. Position Variations (M-sections) matching with `*` <-> `*C` anchor normalization
     matched_p_m = set()
     for m_gt in g_graph.m_sections:
         conn_p = g_to_p.get(m_gt.connector)
         ring_p = {g_to_p[a] for a in m_gt.atoms if a in g_to_p}
+        found = False
+        # Pass 1: Direct connector + ring atom alignment match
         for p_idx, m_pred in enumerate(p_graph.m_sections):
             if p_idx in matched_p_m:
                 continue
             if m_pred.connector == conn_p and m_pred.atoms == ring_p:
                 matched_p_m.add(p_idx)
+                found = True
                 break
+        if found or len(ring_p) != len(m_gt.atoms):
+            continue
+        # Pass 2: Cross-convention anchor equivalence (`*.` single-atom vs `*C.` two-atom stick)
+        gt_lbl = _get_connector_equiv_label(g_graph, m_gt.connector)
+        for p_idx, m_pred in enumerate(p_graph.m_sections):
+            if p_idx in matched_p_m:
+                continue
+            if m_pred.atoms == ring_p:
+                pr_lbl = _get_connector_equiv_label(p_graph, m_pred.connector)
+                if gt_lbl == pr_lbl or (gt_lbl in ("*", "c") and pr_lbl in ("*", "c")):
+                    matched_p_m.add(p_idx)
+                    break
     pos_stats.tp = len(matched_p_m)
 
     # 3. Repeat Variations (Sg-sections) matching

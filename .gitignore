@@ -38,12 +38,16 @@ data/*
 data/benchmark/**
 !data/benchmark/**/
 !data/benchmark/**/gt.csv
+!data/benchmark/**/split_metadata.csv
 
 experiments/*
 !experiments/eval/
 experiments/eval/*
 !experiments/eval/*.csv
 !experiments/eval/*.json
+!experiments/ablation/
+experiments/ablation/*
+!experiments/ablation/*.csv
 
 runs/
 

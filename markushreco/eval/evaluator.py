@@ -33,6 +33,7 @@ from markushreco.eval.metrics import (
 from markushreco.eval.superatom_helper import (
     expand_all_superatoms_in_cxsmiles,
     markush_equal_with_superatom_fairness,
+    normalize_placeholder_carbon_anchors,
     normalize_sg_subscripts,
     normalize_unlabeled_stick_anchors,
 )
@@ -146,50 +147,72 @@ class MarkushEvaluator:
 
                     if num_rings_pred <= 6 and num_rings_gt <= 6:
                         try:
-                            exp_pred = expand_all_superatoms_in_cxsmiles(pred_cxsmiles)
-                            exp_gt = expand_all_superatoms_in_cxsmiles(gt_cxsmiles)
-                            raw_cand_preds = [
-                                pred_cxsmiles, exp_pred,
-                                normalize_unlabeled_stick_anchors(pred_cxsmiles, to_wildcard=True),
-                                normalize_unlabeled_stick_anchors(pred_cxsmiles, to_wildcard=False),
-                                normalize_sg_subscripts(pred_cxsmiles),
-                                normalize_sg_subscripts(exp_pred),
-                            ]
-                            raw_cand_gts = [
-                                gt_cxsmiles, exp_gt,
-                                normalize_sg_subscripts(gt_cxsmiles),
-                                normalize_sg_subscripts(exp_gt),
-                            ]
+                            def _normalize_all(cx: str) -> str:
+                                cur = cx
+                                if "m:" in cur:
+                                    cur = normalize_placeholder_carbon_anchors(cur) or cur
+                                cur = expand_all_superatoms_in_cxsmiles(cur) or cur
+                                if "Sg:" in cur:
+                                    cur = normalize_sg_subscripts(cur) or cur
+                                return cur
 
-                            cand_pred_canons = list(dict.fromkeys(cc for cp in raw_cand_preds if cp and (cc := canonicalize_markush(cp))))
-                            cand_gt_canons = list(dict.fromkeys(gc for cg in raw_cand_gts if cg and (gc := canonicalize_markush(cg))))
+                            def _build_fair_candidates(cx: str) -> list[str]:
+                                cands: list[str] = []
+                                norm_full = _normalize_all(cx)
+                                if norm_full:
+                                    cands.append(norm_full)
+                                if "m:" in cx:
+                                    pr = normalize_placeholder_carbon_anchors(cx)
+                                    if pr and pr not in cands:
+                                        cands.append(pr)
+                                exp = expand_all_superatoms_in_cxsmiles(cx)
+                                if exp and exp not in cands:
+                                    cands.append(exp)
+                                if cx not in cands:
+                                    cands.append(cx)
+                                if "m:" in cx:
+                                    for fn in (
+                                        lambda s: normalize_unlabeled_stick_anchors(s, to_wildcard=True),
+                                        lambda s: normalize_unlabeled_stick_anchors(s, to_wildcard=False),
+                                    ):
+                                        alt = fn(norm_full) or fn(cx)
+                                        if alt and alt not in cands:
+                                            cands.append(alt)
+                                return list(dict.fromkeys(
+                                    cc for cp in cands if cp and (cc := canonicalize_markush(cp))
+                                ))
 
+                            cand_pred_canons = _build_fair_candidates(pred_cxsmiles)
+                            cand_gt_canons = _build_fair_candidates(gt_cxsmiles)
+
+                            # Prioritize matched-pair transformations first to avoid Cartesian blowup
+                            pair_queue: list[tuple[str, str]] = []
                             seen_pairs: set[tuple[str, str]] = {(pred_canon, gt_canon)} if (pred_canon and gt_canon) else set()
+                            for c_canon in cand_pred_canons:
+                                for g_canon in cand_gt_canons:
+                                    if (c_canon, g_canon) not in seen_pairs:
+                                        seen_pairs.add((c_canon, g_canon))
+                                        pair_queue.append((c_canon, g_canon))
+
                             best_key = (int(inchi_equality), tanimoto)
-                            for c_canon in cand_pred_canons[:3]:
+                            for c_canon, g_canon in pair_queue[:8]:
                                 if get_process_rss_mb() > 1800:
                                     break
-                                for g_canon in cand_gt_canons[:2]:
-                                    if (c_canon, g_canon) in seen_pairs:
-                                        continue
-                                    seen_pairs.add((c_canon, g_canon))
-                                    s2 = compute_markush_prediction_quality(
-                                        c_canon, g_canon,
-                                        remove_stereo=remove_stereo,
-                                        remove_double_bond_stereo=remove_double_bond_stereo,
-                                        protocol="mg2",
-                                    )
-                                    s2_inchi, s2_tani = bool(s2.get("inchi_equality", False)), float(s2.get("tanimoto", 0.0))
-                                    if s2.get("cxsmi_equality"):
-                                        is_mg2_official, inchi_equality, tanimoto = True, s2_inchi, max(tanimoto, s2_tani)
-                                        r_score, m_score, sg_score = s2.get("r"), s2.get("m"), s2.get("sg")
-                                        break
-                                    if (int(s2_inchi), s2_tani) > best_key:
-                                        best_key = (int(s2_inchi), s2_tani)
-                                        inchi_equality, tanimoto = s2_inchi, s2_tani
-                                        r_score, m_score, sg_score = s2.get("r"), s2.get("m"), s2.get("sg")
-                                if is_mg2_official:
+                                s2 = compute_markush_prediction_quality(
+                                    c_canon, g_canon,
+                                    remove_stereo=remove_stereo,
+                                    remove_double_bond_stereo=remove_double_bond_stereo,
+                                    protocol="mg2",
+                                )
+                                s2_inchi, s2_tani = bool(s2.get("inchi_equality", False)), float(s2.get("tanimoto", 0.0))
+                                if s2.get("cxsmi_equality"):
+                                    is_mg2_official, inchi_equality, tanimoto = True, s2_inchi, max(tanimoto, s2_tani)
+                                    r_score, m_score, sg_score = s2.get("r"), s2.get("m"), s2.get("sg")
                                     break
+                                if (int(s2_inchi), s2_tani) > best_key:
+                                    best_key = (int(s2_inchi), s2_tani)
+                                    inchi_equality, tanimoto = s2_inchi, s2_tani
+                                    r_score, m_score, sg_score = s2.get("r"), s2.get("m"), s2.get("sg")
                         except Exception as e:
                             logger.debug("Fair candidate MG2 evaluation error: %s", e)
 

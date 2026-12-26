@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Evaluation CXSMILES superatom and abbreviation fallback expansion tool."""
+"""Evaluation CXSMILES superatom and abbreviation fallback expansion tool.
+
+Uses RDKit graph-level fragment splicing at explicit `*` attachment points
+(backed by CSV_ABBREVIATIONS_MAP and the MolScribe-derived condensed formula
+parser) so superatoms expand cleanly regardless of SMILES orientation, ring
+closures, or multiplicity, while remapping `$...$`, `m:`, `Sg:`, and `atomProp:`
+indices via RDKit's `_smilesAtomOutputOrder`.
+"""
 
 from __future__ import annotations
 
@@ -13,149 +20,202 @@ from markushreco.eval.anchor_normalizer import (
     normalize_placeholder_carbon_anchors,
 )
 
-_M_SEC_RE = re.compile(r"m:(\d+):([0-9.]+)")
 _M_PART_RE = re.compile(r"m:(\d+):([0-9.]+)")
 _DOLLAR_SEC_RE = re.compile(r"\$([^$]*)\$")
-_DUMMY_PATTERN_RE = re.compile(r"\[\d*\*\]|\[\*\]|\*")
-_SG_PREFIX_RE = re.compile(r"(^|[,|])Sg:n:([0-9,]+):")
-_SG_SUBSCRIPT_RE = re.compile(r"(Sg:n:[0-9,]+:)([^:|,]+)(:)")
 _SG_PART_RE = re.compile(r"(Sg:[^:]+:)([0-9,]+)(.*)")
-_SG_PART_COLON_RE = re.compile(r"(Sg:[^:]+:)([0-9,]+)(:.*)")
 _SG_NORM_HT_RE = re.compile(r'(Sg:[^:|]+:[0-9,]+(?::[^:|]+)?):+ht(?::+)?')
 _SG_NORM_N_HT_RE = re.compile(r'(Sg:[^:|]+:[0-9,]+):n:ht')
+_CX_SECTION_SPLIT_RE = re.compile(
+    r",(?=(?:\$|m:|Sg:|atomProp:|LN:|c:|t:|C:|H:|r:|lp:|rb:|s:|u:))"
+)
 
-_CURATED_ORIENTATIONS: dict[str, tuple[str, str, int]] = {
-    # label: (left_attach_smi, right_attach_smi, atom_delta)
-    "NO2": ("[N+](=O)[O-]", "O=[N+]([O-])", 2),
-    "O2N": ("[N+](=O)[O-]", "O=[N+]([O-])", 2),
-    "COOH": ("C(=O)O", "OC(=O)", 2),
-    "HOOC": ("C(=O)O", "OC(=O)", 2),
-    "CO2H": ("C(=O)O", "OC(=O)", 2),
-    "OMe": ("OC", "CO", 1),
-    "OCH3": ("OC", "CO", 1),
-    "H3CO": ("OC", "CO", 1),
-    "MeO": ("OC", "CO", 1),
-    "OEt": ("OCC", "CCO", 2),
-    "EtO": ("OCC", "CCO", 2),
-    "MeO2C": ("C(=O)OC", "COC(=O)", 3),
-    "COOMe": ("C(=O)OC", "COC(=O)", 3),
-    "CO2Me": ("C(=O)OC", "COC(=O)", 3),
-    "EtO2C": ("C(=O)OCC", "CCOC(=O)", 4),
-    "COOEt": ("C(=O)OCC", "CCOC(=O)", 4),
-    "CO2Et": ("C(=O)OCC", "CCOC(=O)", 4),
-    "Ac": ("C(=O)C", "CC(=O)", 2),
-    "OBn": ("OCc1ccccc1", "c1ccccc1CO", 7),
-    "Bn": ("Cc1ccccc1", "c1ccccc1C", 6),
-    "Ph": ("c1ccccc1", "c1ccccc1", 5),
-    "SO3H": ("S(=O)(=O)O", "OS(=O)(=O)", 3),
-    "CF3": ("C(F)(F)F", "C(F)(F)F", 3),
-    "CN": ("C#N", "N#C", 1),
-    "NC": ("C#N", "N#C", 1),
-    "SO2Me": ("S(=O)(=O)C", "CS(=O)(=O)", 3),
-    "Ms": ("S(=O)(=O)C", "CS(=O)(=O)", 3),
-    "CH2": ("C", "C", 0),
-    "[CH2]": ("C", "C", 0),
-}
-
-_DYNAMIC_EXPAND_CACHE: dict[str, tuple[str, str, int]] = {}
+# Markush variable letters and special placeholders that must NEVER be expanded as superatoms
+_NON_EXPANDABLE_MARKUSH_LABELS: frozenset[str] = frozenset({
+    "A", "B", "D", "E", "G", "J", "L", "M", "Q", "R", "T", "U", "V", "W", "X", "Y", "Z",
+    "Ar", "Het", "Hal", "Alk", "PG", "LG", "_AP", "*",
+})
 
 
-def get_superatom_expansion(label: str) -> tuple[str, str, int] | None:
-    """Get superatom expansion config (left_smi, right_smi, atom_delta) integrating CSV_ABBREVIATIONS_MAP."""
-    if not label:
+@lru_cache(maxsize=2048)
+def _resolve_superatom_fragment(label: str, degree: int) -> tuple[str, int] | None:
+    """Resolve a superatom/abbreviation label to a fragment SMILES with `*` attachment(s).
+
+    Returns ``(frag_smiles_with_star, expected_degree)`` or ``None`` if not expandable.
+    """
+    if not label or degree not in (1, 2):
         return None
-    if label in _CURATED_ORIENTATIONS:
-        return _CURATED_ORIENTATIONS[label]
-    if label in _DYNAMIC_EXPAND_CACHE:
-        return _DYNAMIC_EXPAND_CACHE[label]
-    if label in CSV_ABBREVIATIONS_MAP:
-        raw_smi = CSV_ABBREVIATIONS_MAP[label]
-        clean_smi = raw_smi.replace("*", "").strip()
-        if clean_smi:
-            frag = Chem.MolFromSmiles(clean_smi)
-            if frag:
-                delta = frag.GetNumAtoms() - 1
-                spec = (clean_smi, clean_smi, delta)
-                _DYNAMIC_EXPAND_CACHE[label] = spec
-                return spec
+    s = label.strip()
+    if s.startswith("[") and s.endswith("]"):
+        s = s[1:-1].strip()
+    if not s or s in _NON_EXPANDABLE_MARKUSH_LABELS:
+        return None
+
+    # 1. Curated abbreviations dictionary (2,800+ entries with explicit `*` attachments)
+    raw_smi = CSV_ABBREVIATIONS_MAP.get(s)
+    if raw_smi:
+        star_cnt = raw_smi.count("*")
+        if star_cnt == degree:
+            return (raw_smi, degree)
+        if degree == 1 and star_cnt == 0:
+            return (f"*{raw_smi}", 1)
+        return None
+
+    # 2. Fallback: dynamic condensed formula parser (reuses MolScribe-derived chemistry engine)
+    if degree == 1 and len(s) >= 2:
+        try:
+            from markushreco.chemistry.serialization.cxsmiles_helpers import (
+                _is_markush_rgroup_label,
+                _try_expand_formula,
+            )
+            if _is_markush_rgroup_label(s):
+                return None
+            exp_smi = _try_expand_formula(s)
+            if exp_smi and "*" not in exp_smi:
+                # _try_expand_formula guarantees atom 0 is the attachment atom
+                return (f"*{exp_smi}", 1)
+        except Exception:
+            return None
     return None
 
 
-def _get_used_ring_numbers(smiles: str) -> set[int]:
-    """Extract all ring closure numbers present in a SMILES core."""
-    used: set[int] = set()
-    in_bracket = False
-    i = 0
-    n = len(smiles)
-    while i < n:
-        ch = smiles[i]
-        if ch == "[":
-            in_bracket = True
-            i += 1
-        elif ch == "]":
-            in_bracket = False
-            i += 1
-        elif not in_bracket:
-            if ch == "%" and i + 2 < n and smiles[i + 1 : i + 3].isdigit():
-                used.add(int(smiles[i + 1 : i + 3]))
-                i += 3
-            elif ch.isdigit():
-                used.add(int(ch))
-                i += 1
-            else:
-                i += 1
+def get_superatom_expansion(label: str) -> tuple[str, str, int] | None:
+    """Backward-compatible helper returning (frag_smi, frag_smi, atom_delta) if expandable."""
+    spec = _resolve_superatom_fragment(label, 1)
+    if spec is None:
+        return None
+    frag_smi = spec[0].replace("*", "").strip()
+    frag = Chem.MolFromSmiles(frag_smi) if frag_smi else None
+    if frag is None:
+        return None
+    return (frag_smi, frag_smi, frag.GetNumAtoms() - 1)
+
+
+def _parse_frag_for_splice(frag_smi: str, degree: int) -> tuple[Chem.Mol, list[int]] | None:
+    """Parse a `*`-tagged fragment SMILES into ``(clean_mol_without_dummies, attach_atom_indices)``."""
+    params = Chem.SmilesParserParams()
+    params.removeHs = False
+    frag = Chem.MolFromSmiles(frag_smi, params)
+    if frag is None:
+        return None
+    dummy_idxs = [a.GetIdx() for a in frag.GetAtoms() if a.GetAtomicNum() == 0]
+    if len(dummy_idxs) != degree:
+        return None
+
+    attach_old: list[int] = []
+    for d_idx in dummy_idxs:
+        nbrs = frag.GetAtomWithIdx(d_idx).GetNeighbors()
+        if len(nbrs) != 1:
+            return None
+        attach_old.append(nbrs[0].GetIdx())
+
+    dummy_set = set(dummy_idxs)
+    rw = Chem.RWMol()
+    old_to_new: dict[int, int] = {}
+    for a in frag.GetAtoms():
+        idx = a.GetIdx()
+        if idx in dummy_set:
+            continue
+        na = Chem.Atom(a.GetAtomicNum())
+        na.SetFormalCharge(a.GetFormalCharge())
+        na.SetIsotope(a.GetIsotope())
+        na.SetChiralTag(a.GetChiralTag())
+        na.SetNumExplicitHs(a.GetNumExplicitHs())
+        na.SetNoImplicit(a.GetNoImplicit())
+        na.SetIsAromatic(a.GetIsAromatic())
+        old_to_new[idx] = rw.AddAtom(na)
+
+    for b in frag.GetBonds():
+        u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+        if u in dummy_set or v in dummy_set:
+            continue
+        rw.AddBond(old_to_new[u], old_to_new[v], b.GetBondType())
+
+    clean = rw.GetMol()
+    if clean.GetNumAtoms() == 0:
+        return None
+    return clean, [old_to_new[a] for a in attach_old]
+
+
+def _parse_atom_output_order(mol: Chem.Mol) -> list[int]:
+    """Parse RDKit's _smilesAtomOutputOrder robustly across RDKit 2024-2026 formats."""
+    raw = mol.GetProp("_smilesAtomOutputOrder")
+    return [int(tok) for tok in raw.strip("[]() \t\r\n").split(",") if tok.strip()]
+
+
+def _build_expanded_mol(
+    mol: Chem.Mol,
+    labels: list[str],
+    expansions: dict[int, tuple[Chem.Mol, list[int]]],
+) -> tuple[Chem.Mol, dict[int, list[int]], dict[int, list[int]], list[str]] | None:
+    """Graph-splice all selected superatom expansions into a new RDKit Mol in a single pass."""
+    rw = Chem.RWMol()
+    old_to_all: dict[int, list[int]] = {}
+    old_to_attach: dict[int, list[int]] = {}
+    new_labels: list[str] = []
+
+    for a in mol.GetAtoms():
+        oid = a.GetIdx()
+        if oid in expansions:
+            frag, attach_idxs = expansions[oid]
+            f_map: dict[int, int] = {}
+            added: list[int] = []
+            for fa in frag.GetAtoms():
+                na = Chem.Atom(fa.GetAtomicNum())
+                na.SetFormalCharge(fa.GetFormalCharge())
+                na.SetIsotope(fa.GetIsotope())
+                na.SetChiralTag(fa.GetChiralTag())
+                na.SetNumExplicitHs(fa.GetNumExplicitHs())
+                na.SetNoImplicit(fa.GetNoImplicit())
+                na.SetIsAromatic(fa.GetIsAromatic())
+                nid = rw.AddAtom(na)
+                f_map[fa.GetIdx()] = nid
+                added.append(nid)
+                new_labels.append("")
+            for fb in frag.GetBonds():
+                rw.AddBond(f_map[fb.GetBeginAtomIdx()], f_map[fb.GetEndAtomIdx()], fb.GetBondType())
+            old_to_all[oid] = added
+            old_to_attach[oid] = [f_map[ai] for ai in attach_idxs]
         else:
-            i += 1
-    return used
+            na = Chem.Atom(a.GetAtomicNum())
+            na.SetFormalCharge(a.GetFormalCharge())
+            na.SetIsotope(a.GetIsotope())
+            na.SetChiralTag(a.GetChiralTag())
+            na.SetNumExplicitHs(a.GetNumExplicitHs())
+            na.SetNoImplicit(a.GetNoImplicit())
+            na.SetIsAromatic(a.GetIsAromatic())
+            nid = rw.AddAtom(na)
+            old_to_all[oid] = [nid]
+            old_to_attach[oid] = [nid]
+            new_labels.append(labels[oid] if oid < len(labels) else "")
 
-
-def _safe_renumber_rings(frag_smi: str, used_rings: set[int]) -> str:
-    """Renumber ring closures in fragment SMILES to avoid collisions with used_rings."""
-    frag_rings = _get_used_ring_numbers(frag_smi)
-    conflicts = frag_rings & used_rings
-    if not conflicts:
-        return frag_smi
-
-    avail = [r for r in range(99, 9, -1) if r not in used_rings and r not in frag_rings]
-    mapping: dict[int, str] = {}
-    for r in frag_rings:
-        if avail:
-            mapping[r] = f"%{avail.pop(0)}"
-
-    out: list[str] = []
-    in_bracket = False
-    i = 0
-    n = len(frag_smi)
-    while i < n:
-        ch = frag_smi[i]
-        if ch == "[":
-            in_bracket = True
-            out.append(ch)
-            i += 1
-        elif ch == "]":
-            in_bracket = False
-            out.append(ch)
-            i += 1
-        elif not in_bracket:
-            if ch == "%" and i + 2 < n and frag_smi[i + 1 : i + 3].isdigit():
-                r = int(frag_smi[i + 1 : i + 3])
-                out.append(mapping.get(r, frag_smi[i : i + 3]))
-                i += 3
-            elif ch.isdigit():
-                r = int(ch)
-                out.append(mapping.get(r, ch))
-                i += 1
-            else:
-                out.append(ch)
-                i += 1
+    attach_cursor: dict[int, int] = {oid: 0 for oid in expansions}
+    for b in mol.GetBonds():
+        u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+        if u in expansions:
+            nu = old_to_attach[u][attach_cursor[u]]
+            attach_cursor[u] += 1
         else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
+            nu = old_to_attach[u][0]
+        if v in expansions:
+            nv = old_to_attach[v][attach_cursor[v]]
+            attach_cursor[v] += 1
+        else:
+            nv = old_to_attach[v][0]
+        if nu == nv:
+            return None
+        rw.AddBond(nu, nv, b.GetBondType())
+
+    new_mol = rw.GetMol()
+    try:
+        test_copy = Chem.Mol(new_mol)
+        Chem.SanitizeMol(test_copy)
+    except Exception:
+        return None
+    return new_mol, old_to_all, old_to_attach, new_labels
 
 
-def _try_expand_superatom_in_cxsmiles(cxsmiles: str) -> str | None:
-    """Fallback helper to expand common condensed superatoms (e.g., NO2, COOH, OMe, etc.) in CXSMILES for evaluation."""
+def _expand_cxsmiles_graph(cxsmiles: str) -> str | None:
+    """Expand all expandable superatoms/abbreviations in CXSMILES via RDKit graph splicing."""
     if not cxsmiles:
         return None
     try:
@@ -171,77 +231,69 @@ def _try_expand_superatom_in_cxsmiles(cxsmiles: str) -> str | None:
         params = Chem.SmilesParserParams()
         params.removeHs = False
         mol = Chem.MolFromSmiles(core, params)
-        if not mol:
+        if mol is None:
             return None
 
-        matches = list(_DUMMY_PATTERN_RE.finditer(core))
-        if not matches:
-            return None
-
-        dummy_atoms_in_mol = [a.GetIdx() for a in mol.GetAtoms() if a.GetAtomicNum() == 0]
-        used_rings = _get_used_ring_numbers(core)
-
-        # Collect candidate superatom expansion targets
-        candidates = []
-        for idx, lbl in enumerate(labels):
-            if not lbl:
+        candidates: dict[int, tuple[Chem.Mol, list[int]]] = {}
+        for a in mol.GetAtoms():
+            if a.GetAtomicNum() != 0:
                 continue
-            spec = get_superatom_expansion(lbl)
-            if spec is not None and idx in dummy_atoms_in_mol:
-                candidates.append((idx, lbl, spec))
+            oid = a.GetIdx()
+            if oid >= len(labels) or not labels[oid]:
+                continue
+            deg = a.GetDegree()
+            spec = _resolve_superatom_fragment(labels[oid], deg)
+            if spec is None:
+                continue
+            parsed = _parse_frag_for_splice(spec[0], spec[1])
+            if parsed is not None:
+                candidates[oid] = parsed
 
         if not candidates:
             return None
 
-        target_idx = -1
-        target_label = None
-        atom_delta = 0
-        core_replaced = None
+        built = _build_expanded_mol(mol, labels, candidates)
+        if built is None and len(candidates) > 1:
+            valid_cands: dict[int, tuple[Chem.Mol, list[int]]] = {}
+            for oid, frag_info in candidates.items():
+                trial = dict(valid_cands)
+                trial[oid] = frag_info
+                if _build_expanded_mol(mol, labels, trial) is not None:
+                    valid_cands[oid] = frag_info
+            if valid_cands:
+                built = _build_expanded_mol(mol, labels, valid_cands)
+                candidates = valid_cands
 
-        for c_idx, c_lbl, (left_smi, right_smi, delta) in candidates:
-            dummy_order = dummy_atoms_in_mol.index(c_idx)
-            if dummy_order >= len(matches):
-                continue
-            cand = matches[dummy_order]
-            cand_start = cand.start()
-            is_right_attach = (cand_start == 0 or (cand_start > 0 and core[cand_start - 1] == "."))
-            orientations = [right_smi, left_smi] if is_right_attach else [left_smi, right_smi]
-
-            for exp_smi in orientations:
-                exp_smi_clean = _safe_renumber_rings(exp_smi, used_rings)
-                cand_core = core[:cand.start()] + exp_smi_clean + core[cand.end():]
-                test_mol = Chem.MolFromSmiles(cand_core, Chem.SmilesParserParams())
-                if test_mol and test_mol.GetNumAtoms() == mol.GetNumAtoms() + delta:
-                    core_replaced = cand_core
-                    target_idx = c_idx
-                    target_label = c_lbl
-                    atom_delta = delta
-                    break
-            if core_replaced:
-                break
-
-        if not core_replaced:
+        if built is None:
             return None
 
-        new_ext_sections = []
-        for part in ext.split(","):
+        new_mol, old_to_all, old_to_attach, new_labels = built
+        new_core = Chem.MolToSmiles(new_mol, canonical=False, isomericSmiles=True)
+        out_order = _parse_atom_output_order(new_mol)
+        if len(out_order) != new_mol.GetNumAtoms():
+            return None
+        out_pos = {new_idx: pos for pos, new_idx in enumerate(out_order)}
+
+        ext_parts = _CX_SECTION_SPLIT_RE.split(ext)
+        new_ext_sections: list[str] = []
+        for part in ext_parts:
+            if not part:
+                continue
             if part.startswith("$") and part.endswith("$"):
-                sub_labels = []
-                for i, lbl in enumerate(labels):
-                    if i == target_idx:
-                        sub_labels.extend([""] * (atom_delta + 1))
-                    else:
-                        sub_labels.append(lbl)
-                if any(sub_labels):
-                    new_ext_sections.append("$" + ";".join(sub_labels) + "$")
+                remapped_lbls = [new_labels[new_idx] for new_idx in out_order]
+                if any(remapped_lbls):
+                    new_ext_sections.append("$" + ";".join(remapped_lbls) + "$")
             elif part.startswith("m:"):
                 m_match = _M_PART_RE.match(part)
                 if m_match:
                     start = int(m_match.group(1))
-                    rings = [int(x) for x in m_match.group(2).split(".")]
-                    new_start = start + atom_delta if start > target_idx else start
-                    new_rings = [r + atom_delta if r > target_idx else r for r in rings]
-                    new_ext_sections.append(f"m:{new_start}:{'.'.join(map(str, new_rings))}")
+                    rings = [int(x) for x in m_match.group(2).split(".") if x]
+                    if start in old_to_attach:
+                        new_start = out_pos[old_to_attach[start][0]]
+                        new_rings = [out_pos[ni] for r in rings if r in old_to_all for ni in old_to_all[r]]
+                        new_ext_sections.append(f"m:{new_start}:{'.'.join(map(str, new_rings))}")
+                    else:
+                        new_ext_sections.append(part)
                 else:
                     new_ext_sections.append(part)
             elif part.startswith("Sg:"):
@@ -250,14 +302,7 @@ def _try_expand_superatom_in_cxsmiles(cxsmiles: str) -> str | None:
                     prefix = sg_m.group(1)
                     sg_atoms = [int(x) for x in sg_m.group(2).split(",") if x]
                     suffix = sg_m.group(3)
-                    new_sg_atoms = []
-                    for x in sg_atoms:
-                        if x == target_idx:
-                            new_sg_atoms.extend(range(target_idx, target_idx + atom_delta + 1))
-                        elif x > target_idx:
-                            new_sg_atoms.append(x + atom_delta)
-                        else:
-                            new_sg_atoms.append(x)
+                    new_sg_atoms = [out_pos[ni] for x in sg_atoms if x in old_to_all for ni in old_to_all[x]]
                     new_ext_sections.append(f"{prefix}{','.join(map(str, new_sg_atoms))}{suffix}")
                 else:
                     new_ext_sections.append(part)
@@ -269,33 +314,31 @@ def _try_expand_superatom_in_cxsmiles(cxsmiles: str) -> str | None:
                         idx_str, rest = entry.split(".", 1)
                         if idx_str.isdigit():
                             idx = int(idx_str)
-                            if idx == target_idx:
+                            if idx in candidates:
                                 continue
-                            new_idx = idx + atom_delta if idx > target_idx else idx
-                            new_entries.append(f"{new_idx}.{rest}")
-                        else:
-                            new_entries.append(entry)
-                    else:
-                        new_entries.append(entry)
+                            if idx in old_to_attach:
+                                new_entries.append(f"{out_pos[old_to_attach[idx][0]]}.{rest}")
+                                continue
+                    new_entries.append(entry)
                 if new_entries:
                     new_ext_sections.append("atomProp:" + ":".join(new_entries))
             else:
                 new_ext_sections.append(part)
 
         new_ext = ",".join(new_ext_sections)
-        return f"{core_replaced} |{new_ext}|" if new_ext else core_replaced
+        return f"{new_core} |{new_ext}|" if new_ext else new_core
     except Exception:
         return None
 
 
-@lru_cache(maxsize=2048)
-def expand_all_superatoms_in_cxsmiles(cxsmiles: str, max_rounds: int = 5) -> str:
-    """Iteratively expand all expandable superatoms/abbreviations in CXSMILES until convergence."""
+@lru_cache(maxsize=4096)
+def expand_all_superatoms_in_cxsmiles(cxsmiles: str, max_rounds: int = 2) -> str:
+    """Expand all expandable superatoms/abbreviations in CXSMILES via RDKit graph splicing."""
     if not cxsmiles or not isinstance(cxsmiles, str):
         return ""
     cur = str(cxsmiles).strip()
     for _ in range(max_rounds):
-        nxt = _try_expand_superatom_in_cxsmiles(cur)
+        nxt = _expand_cxsmiles_graph(cur)
         if not nxt or nxt == cur:
             break
         cur = nxt
@@ -402,4 +445,3 @@ def normalize_sg_subscripts(cx: str) -> str:
     cx = _SG_NORM_HT_RE.sub(r'\1:ht', cx)
     cx = _SG_NORM_N_HT_RE.sub(r'\1:ht', cx)
     return cx
-

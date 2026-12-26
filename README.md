@@ -5,27 +5,29 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Dataset: Markush-RFG](https://img.shields.io/badge/HuggingFace-Markush--RFG-yellow.svg)](https://huggingface.co/datasets/yuanjier/MarkushRFG)
+[![Dataset: MarkushElem-OBB](https://img.shields.io/badge/HuggingFace-MarkushElem--OBB-yellow.svg)](https://huggingface.co/datasets/yuanjier/MarkushElem-OBB)
 [![Models: MarkushReco](https://img.shields.io/badge/HuggingFace-MarkushReco-orange.svg)](https://huggingface.co/yuanjier/MarkushReco)
 
 Official implementation of **MarkushReco**, an optical chemical structure recognition (OCSR) framework for Markush structures in chemical patents and academic articles.
 
-MarkushReco decouples coordinate-preserving 2D molecular graph perception from deterministic geometric and chemical-valence reconstruction. Instead of flattening 2D diagrams into coordinate-free 1D token sequences, the pipeline runs three perception modules (`MolScribe-Markush` ~88M, `MarkushElem-OBB` based on `YOLOv11m-OBB` ~20.9M, and `PP-OCRv6 Small Rec` ~5.2M; ~114M parameters in total) followed by planar ray-casting, valence-conservation checks, and cut-edge restricted graph search. It outputs standard ChemAxon **CXSMILES** covering substituent variations, cross-ring position variations (`m:`), and bracketed frequency variations (`Sg:n:`), while retaining atom-level 2D pixel coordinates for in-situ interactive verification (`tools/pipeline_annotator/`) and full-page document parsing workflows.
+MarkushReco decouples coordinate-preserving 2D molecular graph perception from deterministic geometric and chemical-valence reconstruction. Instead of flattening 2D diagrams into coordinate-free 1D token sequences, the pipeline runs three perception modules (`MolScribe-Markush` 95.56M, `MarkushElem-OBB` based on `YOLOv11m-OBB` 20.95M, and `PP-OCRv6 Small Rec` 5.27M; 121.8M parameters in total) followed by planar ray-casting, valence-conservation checks, and cut-edge restricted graph search. It outputs standard ChemAxon **CXSMILES** covering substituent variations, cross-ring position variations (`m:`), and bracketed frequency variations (`Sg:n:`), while retaining atom-level 2D pixel coordinates for in-situ interactive verification (`tools/pipeline_annotator/`) and full-page document parsing workflows.
 
 ## Benchmark Results
 
-Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning IP5-M ($N=878$), USPTO-M ($N=74$), Journal-M ($N=49$), and MolRecBench-Wild ($N=4,636$; stratified into MRB-A $1,917$, MRB-B $1,798$, and MRB-C $921$) using unified syntax adapters and shared evaluation scripts:
+Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning USPTO-M ($N=74$), IP5-M ($N=878$), Journal-M ($N=49$), and MolRecBench-Wild ($N=4,636$; deterministic Markush subset `MRB-M` $N=1,141$ extracted via `tools/filter_mrb_markush.py`) using unified syntax adapters and micro-averaged pooled reporting:
 
-| Model | Six-Subset Macro Strict Match (%) | Pooled Full (5,637) Strict Match (%) | Pooled Scaffold InChI (%) | Substituent / Position / Freq-Scope / Freq-Overall $F_1$ (%) | Mean HED / $\le 2$ Edits (%) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| MarkushGrapher-2 | 44.57 | 47.95 | 59.82 | 62.6 / 31.0 / 32.1 / 21.6 | 7.74 / 58.6 |
-| MarkushGlyph | 45.74 | 44.90 | 62.32 | 72.3 / 29.5 / 26.4 / 21.0 | 7.55 / 56.3 |
-| MolParser-Mobile V2 | 50.34 | 53.47 | 61.88 | 50.4 / 35.4 / 36.2 / 25.8 | 7.46 / 61.7 |
-| **MarkushReco (Ours)** | **66.47** | **63.38** | **77.42** | **80.2 / 69.5 / 66.3 / 51.0** | **3.77 / 77.0** |
+| Model | All-Markush (2,142) Strict / InChI (%) | Pooled Full (5,637) Strict / InChI (%) | Substituent / Position / Freq-Scope / Freq-Overall $F_1$ (%) | Mean HED / $\le 2$ Edits (%) |
+| :--- | :---: | :---: | :---: | :---: |
+| MarkushGrapher-2 | 49.72 / 67.88 | 54.80 / 64.43 | 76.5 / 55.9 / 35.1 / 24.1 | 7.27 / 63.0 |
+| MarkushGlyph | 48.97 / 69.09 | 52.21 / 65.94 | 79.3 / 48.2 / 33.9 / 26.1 | 6.94 / 61.4 |
+| MolParser-Mobile V2 | 52.89 / 68.30 | 62.76 / 72.08 | 74.3 / 57.9 / 36.2 / 25.8 | 5.61 / 70.7 |
+| **MarkushReco (Ours)** | **62.98 / 80.02** | **63.88 / 77.59** | **81.8 / 75.4 / 66.3 / 51.0** | **3.74 / 77.2** |
 
-- MarkushReco ranks first on all six evaluation subsets under both Strict Graph Match and Subgraph Score, with exact two-sided paired McNemar's tests confirming $p < 10^{-51}$ against all three baselines on the pooled 5,637 benchmark ($p < 10^{-26}$ on the 1,001-sample Markush-Dense union), while attaining **58.6%** Frequency-Subscript $F_1$ and **51.0%** Frequency-Overall $F_1$ (nearly $2\times$ the runner-up at 25.8%).
-- Median Human Edit Distance (HED) is **0.0 operations** across all 5,637 figures, with **77.0%** of predictions requiring at most two edits and severe failures ($>5$ edits) reduced to **14.8%**.
-- End-to-end inference on the 5,024 MolRecBench-Wild figures takes **1,436.86 s** (`0.286 s/image`, `3.50 images/s`) on a single 12 GB NVIDIA GeForce RTX 3060 GPU.
-- Ground-truth tables (`data/benchmark/*/gt.csv`) and per-model prediction files (`experiments/eval/*.csv`) are included for reproduction.
+- MarkushReco ranks first across all 2,142 authentic Markush structures (**62.98%** Strict Match and **80.02%** Scaffold InChI on `All-Markush`, +10.09 to +14.01 pp, exact two-sided McNemar $p < 10^{-19}$ against all three baselines), leads every dedicated patent and journal benchmark (USPTO-M 78.38%, IP5-M 66.86%, Journal-M 79.59% by 10.20–20.27 pp), and retains the highest accuracy on the full 5,637 pooled benchmark (**63.88%** vs. MolParser-Mobile V2 62.76%, $p = 0.064$; $p < 10^{-50}$ vs. MarkushGrapher-2 and MarkushGlyph), while leading all five fine-grained entity $F_1$ categories (including **58.6%** Frequency-Subscript $F_1$ and **51.0%** Frequency-Overall $F_1$, nearly $2\times$ the runner-up at 26.1%).
+- Under stereochemistry-aware evaluation (`remove_stereo=False`), MarkushReco widens its full-benchmark lead to **53.72%** vs. MolParser-Mobile V2 **47.56%** (+6.16 pp) and outperforms all baselines on MolRecBench-Wild (**51.83%** vs. 48.53%).
+- Median Human Edit Distance (HED) is **0.0 operations** across all 5,637 figures (mean **3.74** vs. 5.61–7.27 for baselines), with **77.2%** of predictions exact or within two edits and severe failures ($>5$ edits) reduced to **14.6%**.
+- Controlled end-to-end inference on a single 24 GB NVIDIA GeForce RTX 3090 GPU (512-image MolRecBench-Wild subset, 3-repeat median) reaches **26.01 images/s** (single-stream p50 `0.494 s/image`), running **7.7×** faster than MarkushGlyph (`3.36 images/s`) and **49×** faster than MarkushGrapher-2 (`0.53 images/s`).
+- All ground-truth tables (`data/benchmark/*/gt.csv`), zero-dependency split metadata (`data/benchmark/molrecbench_wild_4636/split_metadata.csv`), deterministic `MRB-M` filter (`tools/filter_mrb_markush.py`), per-model prediction CSVs (`experiments/eval/*.csv`), 6-group ablation predictions (`experiments/ablation/*.csv`), and the one-click table reproduction script (`tools/reproduce_paper_tables.py`) are included in this repository.
 
 ## Checkpoints and External Resources
 
@@ -39,16 +41,17 @@ huggingface-cli download yuanjier/MarkushReco molScribe_markush.pth yolo_obb_v2.
 
 ### Companion Models and Datasets
 
-| Component | Repository / Source | License | Role |
-| :--- | :--- | :--- | :--- |
-| Markush-RFG (118,539 graphs) | [yuanjier/MarkushRFG](https://huggingface.co/datasets/yuanjier/MarkushRFG) | CC BY-NC-SA 4.0 | Coordinate-aligned fine-tuning corpus |
-| MolScribe (base architecture & 1m680k init) | [thomas0809/MolScribe](https://github.com/thomas0809/MolScribe) | MIT | Molecular graph perception backbone |
-| Ultralytics YOLOv11m-OBB | [ultralytics/ultralytics](https://github.com/ultralytics/ultralytics) | AGPL-3.0 | Oriented Markush-element detector |
-| PP-OCRv6 Small Rec (ONNX) | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 | Localized short-text OCR (~5.2M) |
-| MolDetv2 (optional Tier 2) | [dptech-corp/MolParser](https://github.com/dptech-corp/MolParser) | Apache-2.0 | Full-page molecular region detection |
-| SoMarkAI/OXR (optional Tier 2) | [SoMarkAI/OXR](https://github.com/SoMarkAI/OXR) | OXR License | D-FINE document layout analysis |
-| OPSIN (optional Tier 2) | [dan2097/opsin](https://github.com/dan2097/opsin) | MIT | IUPAC name-to-SMILES fallback |
-| Evaluation Benchmarks | [MarkushGrapher](https://huggingface.co/datasets/ds4sd/MarkushGrapher), [MolRecBench-Wild](https://github.com/opendatalab/MinerU.Chem) | Upstream | Public patent and literature test splits |
+| Component | Repository / Source | Role |
+| :--- | :--- | :--- |
+| Markush-RFG (118,539 graphs) | [yuanjier/MarkushRFG](https://huggingface.co/datasets/yuanjier/MarkushRFG) | Coordinate-aligned fine-tuning corpus |
+| MarkushElem-OBB (20k synth + 750 real + 999 extra) | [yuanjier/MarkushElem-OBB](https://huggingface.co/datasets/yuanjier/MarkushElem-OBB) | 6-class OBB pre-training, fine-tuning, and training records |
+| MolScribe (base architecture & 1m680k init) | [thomas0809/MolScribe](https://github.com/thomas0809/MolScribe) | Molecular graph perception backbone |
+| Ultralytics YOLOv11m-OBB | [ultralytics/ultralytics](https://github.com/ultralytics/ultralytics) | Oriented Markush-element detector |
+| PP-OCRv6 Small Rec (ONNX) | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Localized short-text OCR (5.27M) |
+| MolDetv2 (optional Tier 2) | [dptech-corp/MolParser](https://github.com/dptech-corp/MolParser) | Full-page molecular region detection |
+| SoMarkAI/OXR (optional Tier 2) | [SoMarkAI/OXR](https://github.com/SoMarkAI/OXR) | D-FINE document layout analysis |
+| OPSIN (optional Tier 2) | [dan2097/opsin](https://github.com/dan2097/opsin) | IUPAC name-to-SMILES fallback |
+| Evaluation Benchmarks | [MarkushGrapher](https://huggingface.co/datasets/ds4sd/MarkushGrapher), [MolRecBench-Wild](https://github.com/opendatalab/MinerU.Chem) | Public patent and literature test splits |
 
 ## Installation
 
@@ -112,13 +115,20 @@ with MarkushRecognizer() as recognizer:
 
 ### Reproducing Benchmark Results
 
-Run `tools/evaluate.py` on the archived ground-truth tables (`data/benchmark/`) and model predictions (`experiments/eval/`):
+To reproduce **all manuscript and Supporting Information tables** (Table 1, Table S3 with Wilson 95% CIs & McNemar $p$-values, Table S4, Table S5 stereochemistry-aware, Fig. 8 progressive ablation, Fig. 9 HED, and SI Section S2.2 318 pattern-based R-groups) in one command from the archived repository CSVs:
 
 ```bash
-python tools/evaluate.py --gt data/benchmark/ip5/gt.csv --pred experiments/eval/ip5_markushreco.csv
-python tools/evaluate.py --gt data/benchmark/uspto_markush/gt.csv --pred experiments/eval/uspto_markush_markushreco.csv
-python tools/evaluate.py --gt data/benchmark/journal/gt.csv --pred experiments/eval/journal_markushreco.csv
-python tools/evaluate.py --gt data/benchmark/molrecbench_wild_4636/gt.csv --pred experiments/eval/molrecbench_markushreco.csv
+python tools/reproduce_paper_tables.py --out-dir experiments/reproduced_tables --workers 2
+```
+
+For quick per-dataset evaluation with `tools/evaluate.py` (pass `--include-mg2` for Subgraph Score and bidirectional-expanded Scaffold InChI, and `--stereo` for stereochemistry-aware Table S5 scoring):
+
+```bash
+python tools/evaluate.py --gt data/benchmark/uspto_markush/gt.csv --pred experiments/eval/uspto_markush_markushreco.csv --include-mg2
+python tools/evaluate.py --gt data/benchmark/ip5/gt.csv --pred experiments/eval/ip5_markushreco.csv --include-mg2
+python tools/evaluate.py --gt data/benchmark/journal/gt.csv --pred experiments/eval/journal_markushreco.csv --include-mg2
+python tools/evaluate.py --gt data/benchmark/molrecbench_markush/gt.csv --pred experiments/eval/molrecbench_markushreco.csv --include-mg2
+python tools/evaluate.py --gt data/benchmark/molrecbench_wild_4636/gt.csv --pred experiments/eval/molrecbench_markushreco.csv --include-mg2
 ```
 
 Additional walkthrough notebooks are provided in [tutorials/](tutorials/).
@@ -142,12 +152,15 @@ MarkushReco/
 │   ├── eval/                    # Strict Graph Match, Scaffold InChI, Entity F1, and HED evaluators
 │   ├── pipeline/                # Post-processing modules and document workflow stages
 │   └── vision/                  # Model wrappers (MolScribe-Markush, MarkushElem-OBB, PP-OCRv6)
-├── tools/                       # Standalone evaluation CLI and in-situ verification workbench
-│   ├── evaluate.py              # Four-source benchmark evaluator
+├── tools/                       # Standalone evaluation CLI, one-click table reproduction, MRB-M filter, and workbench
+│   ├── evaluate.py              # Four-source benchmark evaluator (--include-mg2, --stereo)
+│   ├── reproduce_paper_tables.py # One-click reproduction of all manuscript & SI tables
+│   ├── filter_mrb_markush.py    # Deterministic MRB-M (N=1,141) subset extractor
 │   └── pipeline_annotator/      # FastAPI + HTML5 Canvas in-situ verification interface
 ├── tutorials/                   # Jupyter walkthroughs
-├── data/benchmark/              # Four-source ground-truth CSVs (gt.csv)
-└── experiments/eval/            # Per-model prediction CSVs across 5,637 figures
+├── data/benchmark/              # Four-source ground-truth CSVs (gt.csv) and MRB split_metadata.csv
+├── experiments/eval/            # Per-model prediction CSVs across 5,637 figures
+└── experiments/ablation/        # 6-group progressive ablation prediction CSVs across 5,637 figures
 ```
 
 ## Acknowledgements
@@ -168,8 +181,7 @@ This work builds on open-source software and public benchmarks developed by the 
 ## License
 
 - **MarkushReco source code**: Released under the [Apache License 2.0](LICENSE).
-- **Markush-RFG dataset**: Hosted at [yuanjier/MarkushRFG](https://huggingface.co/datasets/yuanjier/MarkushRFG) under **CC BY-NC-SA 4.0**, inherited from the upstream `MolParser-Real` dataset.
-- **Third-party components**: Adapted code under `external/molscribe/` and `external/opsin/` retains its original **MIT License** notices; `PP-OCR` remains under **Apache-2.0**. Separately installed runtime packages (`ultralytics`, `PyMuPDF`, `mineru` under **AGPL-3.0**) and user-cloned optional modules (`OXR` under the **OXR License**) are not bundled or re-licensed under Apache-2.0 and remain subject to their respective upstream licenses.
+- **Fine-tuned checkpoints & curated datasets**: Hosted on Hugging Face ([MarkushReco](https://huggingface.co/yuanjier/MarkushReco), [Markush-RFG](https://huggingface.co/datasets/yuanjier/MarkushRFG), and [MarkushElem-OBB](https://huggingface.co/datasets/yuanjier/MarkushElem-OBB)) under **CC BY-NC-SA 4.0**.
 
 ## Citation
 

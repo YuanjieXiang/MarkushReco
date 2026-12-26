@@ -82,6 +82,7 @@ def _evaluate_and_display_all(
     output_path: str | Path | None = None,
     verbose: bool = False,
     include_mg2: bool = False,
+    remove_stereo: bool = True,
 ) -> dict[str, Any]:
     """Shared evaluation and multi-dimensional display helper."""
     gt_data = evaluator.load_data(gt_source)
@@ -110,6 +111,8 @@ def _evaluate_and_display_all(
         eval_models,
         eval_gt,
         common_keys_only=False,
+        remove_stereo=remove_stereo,
+        remove_double_bond_stereo=remove_stereo,
         include_mg2=include_mg2,
     )
     table_str = evaluator.format_summary_table(results, dataset_name=dataset_name)
@@ -159,13 +162,12 @@ def _find_gt_path(dataset_name: str, base_dir: Path) -> Path | None:
 
 def _find_candidate_models(b_dir: Path, dataset_name: str) -> dict[str, str]:
     """Find active candidate model prediction files for a dataset."""
+    prefix = "molrecbench" if dataset_name.startswith("molrecbench") else dataset_name
     specs = [
-        ("MarkushReco (MolScribe)", [b_dir / "eval" / f"{dataset_name}_v3.csv", b_dir / "run" / f"{dataset_name}_output.csv"]),
-        ("MarkushReco (MolNexTR)", [b_dir / "eval" / f"{dataset_name}_molnextr.csv", b_dir / "run" / f"{dataset_name}_output_molnextr_finetuned.csv"]),
-        ("MolScribe", [b_dir / "eval" / f"{dataset_name}_baseline.csv", b_dir / "run" / f"{dataset_name}_output_ms_finetuned.csv"]),
-        ("MarkushGlyph", [b_dir / "eval" / f"{dataset_name}_markushglyph.csv"]),
-        ("MarkushGrapher-2", [b_dir / "eval" / f"{dataset_name}_mg2.csv", b_dir / "run" / f"markushgrapher_{dataset_name}_output.csv"]),
-        ("MolParser", [b_dir / "eval" / f"{dataset_name}_molparser.csv", b_dir / "run" / f"molparser_{dataset_name}_output.csv"]),
+        ("MarkushGrapher-2", [b_dir / "eval" / f"{prefix}_markushgrapher.csv", b_dir / "eval" / f"{prefix}_mg2.csv"]),
+        ("MarkushGlyph", [b_dir / "eval" / f"{prefix}_markushglyph.csv"]),
+        ("MolParser-Mobile V2", [b_dir / "eval" / f"{prefix}_molparser.csv"]),
+        ("MarkushReco (Ours)", [b_dir / "eval" / f"{prefix}_markushreco.csv", b_dir / "eval" / f"{prefix}_v3.csv"]),
     ]
     models = {}
     for name, paths in specs:
@@ -182,6 +184,7 @@ def evaluate_from_base_dir(
     evaluator: MarkushEvaluator,
     verbose: bool = False,
     include_mg2: bool = False,
+    remove_stereo: bool = True,
 ) -> dict[str, Any] | None:
     """Evaluate standard benchmark layout in base_dir."""
     b_dir = Path(base_dir)
@@ -207,6 +210,7 @@ def evaluate_from_base_dir(
         common_keys_only=True,
         verbose=verbose,
         include_mg2=include_mg2,
+        remove_stereo=remove_stereo,
     )
 
 
@@ -216,10 +220,17 @@ def evaluate_combined_benchmark(
     output_path: str | Path | None = None,
     verbose: bool = False,
     include_mg2: bool = False,
+    remove_stereo: bool = True,
+    all_markush_only: bool = False,
 ) -> dict[str, Any] | None:
-    """Evaluate the complete combined benchmark across journal, uspto_markush, and ip5 (1001 samples)."""
+    """Evaluate the combined four-source benchmark (All-Markush N=2,142 or Pooled Full N=5,637)."""
     b_dir = Path(base_dir)
-    datasets = ["journal", "uspto_markush", "ip5"]
+    datasets = (
+        ["uspto_markush", "ip5", "journal", "molrecbench_markush"]
+        if all_markush_only
+        else ["uspto_markush", "ip5", "journal", "molrecbench_wild_4636"]
+    )
+    label = "All-Markush (2,142 Samples)" if all_markush_only else "Pooled Full (5,637 Samples)"
     combined_gt: dict[str, str] = {}
     combined_models: dict[str, dict[str, str]] = {}
 
@@ -228,9 +239,11 @@ def evaluate_combined_benchmark(
         if not gt_path:
             print(f"[-] Cannot run combined benchmark: missing GT for {d}")
             return None
-        combined_gt.update(evaluator.load_data(gt_path))
+        for k, v in evaluator.load_data(gt_path).items():
+            combined_gt[f"{d}__{k}"] = v
         for name, p in _find_candidate_models(b_dir, d).items():
-            combined_models.setdefault(name, {}).update(evaluator.load_data(p))
+            for k, v in evaluator.load_data(p).items():
+                combined_models.setdefault(name, {})[f"{d}__{k}"] = v
 
     active_models = {k: v for k, v in combined_models.items() if len(v) > 0}
     if not active_models:
@@ -238,18 +251,19 @@ def evaluate_combined_benchmark(
         return None
 
     print(f"\n=======================================================")
-    print(f" Evaluating full benchmark (Combined Benchmark: 1001 samples)")
+    print(f" Evaluating {label}")
     print(f"=======================================================")
 
     return _evaluate_and_display_all(
         evaluator,
         active_models,
         combined_gt,
-        dataset_name="Combined Benchmark (1001 Samples)",
-        common_keys_only=True,
+        dataset_name=label,
+        common_keys_only=False,
         output_path=output_path,
         verbose=verbose,
         include_mg2=include_mg2,
+        remove_stereo=remove_stereo,
     )
 
 
@@ -260,16 +274,18 @@ def main() -> int:
     parser.add_argument("--gt", type=str, help="Path to Ground Truth CSV or JSONL file")
     parser.add_argument("--pred", nargs="+", help="Path(s) to prediction CSV/JSONL files (Model=path.csv)")
     parser.add_argument("--base-dir", type=str, default=None, help="Base directory with dataset GTs and outputs")
-    parser.add_argument("--dataset", type=str, default=None, help="Dataset: 'journal', 'uspto_markush', 'ip5', 'all'")
+    parser.add_argument("--dataset", type=str, default=None, help="Dataset: 'uspto_markush', 'ip5', 'journal', 'molrecbench_markush', 'molrecbench_wild_4636', 'all_markush', 'combined', 'all'")
     parser.add_argument("--output", type=str, default=None, help="Output path to save evaluation summary (JSON or CSV)")
     parser.add_argument("--dataset-name", type=str, default="Markush Evaluation", help="Display title for table")
     parser.add_argument("--all-gt", action="store_true", help="Evaluate all GT samples even if missing in predictions")
     parser.add_argument("-w", "--workers", type=int, default=1, help="Number of parallel worker processes")
     parser.add_argument("--verbose", action="store_true", help="Enable detailed progress logging")
-    parser.add_argument("--include-mg2", action="store_true", help="Compute legacy MG2 MCS metric (default: False)")
+    parser.add_argument("--include-mg2", action="store_true", help="Compute Subgraph Score & bidirectional-expanded Scaffold InChI (default: False)")
+    parser.add_argument("--stereo", action="store_true", help="Enforce tetrahedral and E/Z stereochemistry (Table S5 protocol)")
     parser.add_argument("--max-mem-mb", type=int, default=2048, help="Max OS memory limit in MiB (default: 2048)")
 
     args = parser.parse_args()
+    remove_stereo = not args.stereo
     apply_system_resource_limits(args.workers or 1)
     enforce_process_memory_limit(args.max_mem_mb)
 
@@ -277,17 +293,19 @@ def main() -> int:
 
     # Mode 1: Base directory multi-dataset evaluation
     if args.base_dir and (args.dataset or not args.gt):
-        if args.dataset in ("combined", "overall", "total"):
+        if args.dataset in ("all_markush", "combined", "overall", "total"):
             evaluate_combined_benchmark(
                 args.base_dir,
                 evaluator,
                 output_path=args.output,
                 verbose=args.verbose,
                 include_mg2=args.include_mg2,
+                remove_stereo=remove_stereo,
+                all_markush_only=(args.dataset == "all_markush"),
             )
             return 0
 
-        datasets = ["journal", "uspto_markush", "ip5"] if (args.dataset in ("all", None)) else [args.dataset]
+        datasets = ["uspto_markush", "ip5", "journal", "molrecbench_markush", "molrecbench_wild_4636"] if (args.dataset in ("all", None)) else [args.dataset]
         all_results: dict[str, Any] = {}
         for d in datasets:
             res = evaluate_from_base_dir(
@@ -296,16 +314,29 @@ def main() -> int:
                 evaluator,
                 verbose=args.verbose,
                 include_mg2=args.include_mg2,
+                remove_stereo=remove_stereo,
             )
             if res:
                 all_results[d] = res
 
         if args.dataset in ("all", None):
+            am_res = evaluate_combined_benchmark(
+                args.base_dir,
+                evaluator,
+                verbose=args.verbose,
+                include_mg2=args.include_mg2,
+                remove_stereo=remove_stereo,
+                all_markush_only=True,
+            )
+            if am_res:
+                all_results["all_markush"] = am_res
             comb_res = evaluate_combined_benchmark(
                 args.base_dir,
                 evaluator,
                 verbose=args.verbose,
                 include_mg2=args.include_mg2,
+                remove_stereo=remove_stereo,
+                all_markush_only=False,
             )
             if comb_res:
                 all_results["combined"] = comb_res
@@ -336,6 +367,7 @@ def main() -> int:
         output_path=args.output,
         verbose=args.verbose,
         include_mg2=args.include_mg2,
+        remove_stereo=remove_stereo,
     )
     return 0
 
