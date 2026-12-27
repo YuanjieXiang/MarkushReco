@@ -20,14 +20,14 @@
 | :--- | :---: | :---: | :---: | :---: |
 | MarkushGrapher-2 | 49.72 / 67.88 | 54.80 / 64.43 | 76.5 / 55.9 / 35.1 / 24.1 | 7.27 / 63.0 |
 | MarkushGlyph | 48.97 / 69.09 | 52.21 / 65.94 | 79.3 / 48.2 / 33.9 / 26.1 | 6.94 / 61.4 |
-| MolParser-Mobile V2 | 52.89 / 68.30 | 62.76 / 72.08 | 74.3 / 57.9 / 36.2 / 25.8 | 5.61 / 70.7 |
+| MolParser-Mobile V2 | 54.44 / 67.83 | 63.47 / 72.04 | 74.9 / 57.7 / 38.3 / 27.1 | 5.57 / 70.9 |
 | **MarkushReco（本文）** | **62.98 / 80.02** | **63.88 / 77.59** | **81.8 / 75.4 / 66.3 / 51.0** | **3.74 / 77.2** |
 
-- MarkushReco 在全部四源 2,142 例真实马库什汇总（`All-Markush`：**62.98%** 严格匹配与 **80.02%** 母核 InChI，领先 +10.09 至 +14.01 pp，精确双侧 McNemar 检验对三款基线均 $p < 10^{-19}$）、全部三个定向专利与期刊基准（USPTO-M 78.38%、IP5-M 66.86%、Journal-M 79.59%，各集领先最强基线 10.20–20.27 pp）上均显著领先，并在 5,637 全集汇总上以 **63.88%** 位居首位（显著领先 MarkushGrapher-2 与 MarkushGlyph，$p < 10^{-50}$；数值小幅领先 MolParser-Mobile V2 62.76%，$p = 0.064$），同时在全部五项细粒度实体 $F_1$ 指标上全面领跑（频率角标 $F_1$ **58.6%**、频率综合 $F_1$ **51.0%**，接近次优基线 26.1% 的两倍）。
-- 在保留立体化学考核（`remove_stereo=False`）下，MarkushReco 全集领先优势扩大至 **53.72%** 对 MolParser-Mobile V2 **47.56%**（+6.16 pp），并在 MolRecBench-Wild 全集上反超全部基线（**51.83%** 对 48.53%）。
-- 在 5,637 幅测试图像上，人工编辑距离（HED）中位数为 **0.0 步**（均值 **3.74**，基线为 5.61–7.27），**77.2%** 的结果精确匹配或最多需 2 步微调即可完全修正，重度错误（$>5$ 步）比例降至 **14.6%**。
+- MarkushReco 在全部四源 2,142 例真实马库什汇总（`All-Markush`：**62.98%** 严格匹配与 **80.02%** 母核 InChI，较 MarkushGrapher-2、MarkushGlyph 与 MolParser-Mobile V2 分别领先 +13.26、+14.01 与 +8.54 pp，精确双侧 McNemar 检验对三款基线均 $p < 10^{-14}$）、全部三个定向专利与期刊基准（USPTO-M 78.38%、IP5-M 66.86%、Journal-M 79.59%，分别领先最强基线 20.27、12.19 与 8.16 pp）上均显著领先，并在 5,637 全集汇总上以 **63.88%** 位居首位（显著领先 MarkushGrapher-2 与 MarkushGlyph，$p < 10^{-50}$；数值小幅领先 MolParser-Mobile V2 63.47%，$p = 0.512$），同时在全部五项细粒度实体 $F_1$ 指标上全面领跑（频率角标 $F_1$ **58.6%**、频率综合 $F_1$ **51.0%**，接近次优基线 27.1% 的两倍）。
+- 在保留立体化学考核（`remove_stereo=False`）下，MarkushReco 全集领先优势扩大至 **53.72%** 对 MolParser-Mobile V2 **47.68%**（+6.04 pp），并在 MolRecBench-Wild 全集上反超全部基线（**51.83%** 对 48.40%）。
+- 在 5,637 幅测试图像上，人工编辑距离（HED）中位数为 **0.0 步**（均值 **3.74**，三款基线依次为 7.27、6.94 与 5.57），**77.2%** 的结果精确匹配或最多需 2 步微调即可完全修正，重度错误（$>5$ 步）比例降至 **14.6%**。
 - 在单张 24 GB NVIDIA GeForce RTX 3090 上对 MolRecBench-Wild 同 512 张随机子集开展受控端到端测速（3 次重复中位数），MarkushReco 峰值吞吐达 **26.01 图/秒**（单流 p50 延迟 `0.494 s/图`），分别快于 MarkushGlyph（`3.36 图/秒`）约 **7.7 倍**、快于 MarkushGrapher-2（`0.53 图/秒`）约 **49 倍**。
-- 仓库完整内置四源真值表（`data/benchmark/*/gt.csv`）、零外部依赖切分元数据（`data/benchmark/molrecbench_wild_4636/split_metadata.csv`）、确定性 `MRB-M` 筛选脚本（`tools/filter_mrb_markush.py`）、四模型预测结果（`experiments/eval/*.csv`）、六组渐进消融预测（`experiments/ablation/*.csv`）以及一键全表复现脚本（`tools/reproduce_paper_tables.py`）。
+- 仓库完整内置四源真值表（`data/benchmark/*/gt.csv`）、零外部依赖切分元数据（`data/benchmark/molrecbench_wild_4636/split_metadata.csv`）、确定性 `MRB-M` 筛选脚本（`tools/filter_mrb_markush.py`）、MolParser E-SMILES 对齐转换与审计脚本（`tools/convert_molparser_esmiles.py`、`tools/audit_esmiles_adapter.py`）、四模型预测结果（`experiments/eval/*.csv`）、六组渐进消融预测（`experiments/ablation/*.csv`）以及一键全表复现脚本（`tools/reproduce_paper_tables.py`）。
 
 ## 模型权重与外部资源
 
