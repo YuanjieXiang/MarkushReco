@@ -16,7 +16,7 @@ MarkushReco decouples coordinate-preserving 2D molecular graph perception from d
 
 Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning USPTO-M ($N=74$), IP5-M ($N=878$), Journal-M ($N=49$), and MolRecBench-Wild ($N=4,636$; deterministic Markush subset `MRB-M` $N=1,141$ extracted via `tools/filter_mrb_markush.py`) using unified syntax adapters and micro-averaged pooled reporting:
 
-| Model | All-Markush (2,142) Strict / InChI (%) | Pooled Full (5,637) Strict / InChI (%) | Substituent / Position / Freq-Scope / Freq-Overall $F_1$ (%) | Mean HED / $\le 2$ Edits (%) |
+| Model | All-Markush (2,142) Strict / InChI (%) | Pooled Full (5,637) Strict / InChI (%) | Substituent / Position / Freq-Scope / Freq-Overall $F_1$ (%) | Mean GED / $\le 2$ Edits (%) |
 | :--- | :---: | :---: | :---: | :---: |
 | MarkushGrapher-2 | 49.72 / 67.88 | 54.80 / 64.43 | 76.5 / 55.9 / 35.1 / 24.1 | 7.27 / 63.0 |
 | MarkushGlyph | 48.97 / 69.09 | 52.21 / 65.94 | 79.3 / 48.2 / 33.9 / 26.1 | 6.94 / 61.4 |
@@ -25,7 +25,7 @@ Evaluated on a four-source benchmark of **5,637 real chemical figures** spanning
 
 - MarkushReco ranks first across all 2,142 authentic Markush structures (**62.98%** Strict Match and **80.02%** Scaffold InChI on `All-Markush`, outperforming MarkushGrapher-2, MarkushGlyph, and MolParser-Mobile V2 by +13.26, +14.01, and +8.54 pp, exact two-sided McNemar $p < 10^{-14}$ against all three baselines), leads USPTO-M (78.38%), IP5-M (66.86%), and Journal-M (79.59%) by 20.27, 12.19, and 8.16 pp over the strongest competing baseline, respectively, and retains the highest accuracy on the full 5,637 pooled benchmark (**63.88%** vs. MolParser-Mobile V2 63.47%, $p = 0.512$; $p < 10^{-50}$ vs. MarkushGrapher-2 and MarkushGlyph), while leading all five fine-grained entity $F_1$ categories (including **58.6%** Frequency-Subscript $F_1$ and **51.0%** Frequency-Overall $F_1$, nearly $2\times$ the runner-up at 27.1%).
 - Under stereochemistry-aware evaluation (`remove_stereo=False`), MarkushReco widens its full-benchmark lead to **53.72%** vs. MolParser-Mobile V2 **47.68%** (+6.04 pp) and outperforms all baselines on MolRecBench-Wild (**51.83%** vs. 48.40%).
-- Median Human Edit Distance (HED) is **0.0 operations** across all 5,637 figures (mean **3.74** vs. 7.27, 6.94, and 5.57 for MarkushGrapher-2, MarkushGlyph, and MolParser-Mobile V2), with **77.2%** of predictions exact or within two edits and severe failures ($>5$ edits) reduced to **14.6%**.
+- Median Graph Edit Distance (GED) is **0.0 operations** across all 5,637 figures (mean **3.74** vs. 7.27, 6.94, and 5.57 for MarkushGrapher-2, MarkushGlyph, and MolParser-Mobile V2), with **77.2%** of predictions exact or within two edits and severe failures ($>5$ edits) reduced to **14.6%**.
 - Controlled end-to-end inference on a single 24 GB NVIDIA GeForce RTX 3090 GPU (512-image MolRecBench-Wild subset, 3-repeat median) reaches **26.01 images/s** (single-stream p50 `0.494 s/image`), running **7.7×** faster than MarkushGlyph (`3.36 images/s`) and **49×** faster than MarkushGrapher-2 (`0.53 images/s`).
 - All ground-truth tables (`data/benchmark/*/gt.csv`), zero-dependency split metadata (`data/benchmark/molrecbench_wild_4636/split_metadata.csv`), deterministic `MRB-M` filter (`tools/filter_mrb_markush.py`), MolParser E-SMILES adapter & audit scripts (`tools/convert_molparser_esmiles.py`, `tools/audit_esmiles_adapter.py`), per-model prediction CSVs (`experiments/eval/*.csv`), 6-group ablation predictions (`experiments/ablation/*.csv`), and the one-click table reproduction script (`tools/reproduce_paper_tables.py`) are included in this repository.
 
@@ -115,7 +115,7 @@ with MarkushRecognizer() as recognizer:
 
 ### Reproducing Benchmark Results
 
-To reproduce **all manuscript and Supporting Information tables** (Table 1, Table S3 with Wilson 95% CIs & McNemar $p$-values, Table S4, Table S5 stereochemistry-aware, Fig. 8 progressive ablation, Fig. 9 HED, and SI Section S2.2 318 pattern-based R-groups) in one command from the archived repository CSVs:
+To reproduce **all manuscript and Supporting Information tables** (Table 1, Table S3 with Wilson 95% CIs & McNemar $p$-values, Table S4, Table S5 stereochemistry-aware, Fig. 8 progressive ablation, Fig. 9 GED, and SI Section S2.2 318 pattern-based R-groups) in one command from the archived repository CSVs:
 
 ```bash
 python tools/reproduce_paper_tables.py --out-dir experiments/reproduced_tables --workers 2
@@ -149,7 +149,7 @@ MarkushReco/
 │   ├── api/                     # MarkushRecognizer facade and builders
 │   ├── chemistry/               # Cheminformatics core, variations, OPSIN bridge, rendering
 │   ├── core/                    # Geometry utilities, contracts, asset manager
-│   ├── eval/                    # Strict Graph Match, Scaffold InChI, Entity F1, and HED evaluators
+│   ├── eval/                    # Strict Graph Match, Scaffold InChI, Entity F1, and GED evaluators
 │   ├── pipeline/                # Post-processing modules and document workflow stages
 │   └── vision/                  # Model wrappers (MolScribe-Markush, MarkushElem-OBB, PP-OCRv6)
 ├── tools/                       # Standalone evaluation CLI, one-click table reproduction, MRB-M filter, and workbench
